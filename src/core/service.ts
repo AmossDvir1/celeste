@@ -249,6 +249,8 @@ export class SessionService {
 
   /** Each session's waiting messages, folded from its log the first time they are asked for and kept up to date by `commit`. */
   private readonly queues = new Map<string, QueueState>()
+  /** Keyed by the agent answering first, which can be the chat's other moon. */
+  private readonly pendingTitles = new Map<string, { id: string; provisional: string; text: string }>()
   /** A queue held for a vendor's limit goes on by itself at the reset. One timer for each session. */
   private readonly limitTimers = new Map<string, ReturnType<typeof setTimeout>>()
   /** The last limit written in a session, so one that comes back at once (a message sent into it) is not written again. */
@@ -306,6 +308,7 @@ export class SessionService {
 
   close(): void {
     this.flushAllBursts()
+    this.pendingTitles.clear()
     for (const [id, live] of this.live) {
       void live.session.close()
       this.live.delete(id)
@@ -705,7 +708,7 @@ export class SessionService {
     const context = this.contextOf(row, input.context)
     this.store.linkAttachments(input.attachments.map((a) => a.id), id)
     this.record(id, { type: 'user.message', text: input.text, attachments: input.attachments, ...(context.length ? { context } : {}) }, this.live.get(id) ?? { text: '' })
-    if (row.lastSeq === 0 && !row.spawn && this.opts.titler && input.text.trim().length >= 3) void this.autoTitle(id, row.vendor, row.title, input.text)
+    this.deferTitle(row, input.text, row.moons?.childId ?? id)
     const cwd = row.cwd
     if (!this.opts.snapshots || row.mode !== 'develop' || !cwd) return undefined
     // In the chat's one queue of saves, so what the pen is told later waits for it.
@@ -884,7 +887,15 @@ export class SessionService {
     this.live.set(id, live)
     void (async () => {
       try {
-        for await (const event of session.events) this.record(id, event, live)
+        for await (const event of session.events) {
+          this.record(id, event, live)
+          // Both SDKs report turn.started before launching the agent. Let its first output through before competing for startup.
+          if (event.type === 'turn.started' || event.type === 'usage.updated') continue
+          const pending = this.pendingTitles.get(id)
+          if (!pending || this.live.get(id) !== live) continue
+          this.pendingTitles.delete(id)
+          if (event.type !== 'turn.failed' && event.type !== 'turn.interrupted') void this.autoTitle(pending.id, pending.provisional, pending.text)
+        }
       } catch (err) {
         console.error('[core] agent stream failed', err)
       }
@@ -1039,8 +1050,7 @@ export class SessionService {
     this.store.linkAttachments(input.attachments.map((a) => a.id), id)
     this.record(id, { type: 'user.message', text: from.logText ?? input.text, attachments: input.attachments, ...(context.length ? { context } : {}), ...(from.from ? { from: from.from } : {}) }, live)
 
-    // The first message names the session: the sidebar shows a short title in place of its first words, a moment later. A helper is named by its parent.
-    if (row.lastSeq === 0 && !row.spawn && this.opts.titler && input.text.trim().length >= 3 ) void this.autoTitle(id, row.vendor, row.title, input.text)
+    this.deferTitle(row, input.text, id)
 
     // What the agent is told: the person's words, then (if the folder was reverted) a note about that, then the answers of helpers that ended,
     // then the files they added, and for a helper the line that says what it is.
@@ -1262,16 +1272,23 @@ export class SessionService {
     }
   }
 
+  private deferTitle(row: SessionRow, text: string, agentId: string): void {
+    if (row.lastSeq !== 0 || row.spawn || !this.opts.titler || text.trim().length < 3) return
+    this.pendingTitles.set(agentId, { id: row.id, provisional: row.title, text })
+  }
+
   /**
    * Asks a small model of the session's own vendor for a title and puts it in place of the first words. It is only ever a
    * nicety: if the model cannot be asked, takes too long, or answers with something that is not a title, nothing changes, and
    * if the person renamed the session in the meantime their name stays.
    */
-  private async autoTitle(id: string, vendor: VendorId, provisional: string, text: string): Promise<void> {
+  private async autoTitle(id: string, provisional: string, text: string): Promise<void> {
     const titler = this.opts.titler
     if (!titler) return
     try {
-      const title = cleanTitle(await withTimeout(titler.title(vendor, text), NAMING_TIMEOUT_MS, 'Naming took too long.'))
+      const current = this.sessionRow(id)
+      if (!current || current.title !== provisional) return
+      const title = cleanTitle(await withTimeout(titler.title(current.vendor, text), NAMING_TIMEOUT_MS, 'Naming took too long.'))
       const row = this.store.getSession(id)
       if (!title || !row || row.deletedAt !== null || row.title !== provisional || title === provisional) return
       this.store.patchSession(id, { title })
@@ -1626,7 +1643,9 @@ export class SessionService {
   }
 
   private interrupt(id: string): void {
-    this.requireSession(id)
+    const row = this.requireSession(id)
+    this.pendingTitles.delete(id)
+    if (row.moons) this.pendingTitles.delete(row.moons.childId)
     this.declineToolApprovals(id)
     this.opts.onSessionStopped?.(id)
     const live = this.live.get(id)
@@ -1644,6 +1663,7 @@ export class SessionService {
 
   private stopRuntime(id: string): void {
     this.flushBurst(id)
+    this.pendingTitles.delete(id)
     const live = this.live.get(id)
     if (!live) return
     void live.session.interrupt()

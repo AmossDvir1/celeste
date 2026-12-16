@@ -11,6 +11,13 @@ describe('choosing the model that names a session', () => {
     expect(cheapest([model('claude:default', 'Default'), model('claude:opus', 'Opus'), model('claude:haiku', 'Haiku')])?.id).toBe('claude:haiku')
   })
 
+  it('does not mistake Gemini for mini when Copilot lists no mini models', () => {
+    const neon = model('gemini-4-neon', 'Gemini 4 Neon')
+    expect(cheapest([neon])).toBeUndefined()
+    expect(cheapest([neon, model('mai-code-2-flash'), model('claude-haiku-5.5')])?.id).toBe('mai-code-2-flash')
+    expect(cheapest([model('gemini-4-flash'), model('gpt-5.4-mini')])?.id).toBe('gpt-5.4-mini')
+  })
+
   it('prefers the plain version of a small model', () => {
     expect(cheapest([model('claude-haiku-4.5-thinking'), model('claude-haiku-4.5')])?.id).toBe('claude-haiku-4.5')
   })

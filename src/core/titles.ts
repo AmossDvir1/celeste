@@ -11,8 +11,8 @@ export interface Titler {
   title(vendor: VendorId, text: string): Promise<string | undefined>
 }
 
-/** Words in a model's name that mean it is the small, quick, cheap one of its family, best first. */
-const SMALL = [/nano/i, /mini/i, /flash/i, /lite/i, /haiku/i, /small/i]
+/** Match whole size labels, best first: "Gemini" is not a "mini" model. */
+const SMALL = ['nano', 'mini', 'flash', 'lite', 'haiku', 'small']
 
 /**
  * The model to ask: the smallest-looking one the vendor lists, going by its name, since the vendors do not say what a model costs.
@@ -20,7 +20,7 @@ const SMALL = [/nano/i, /mini/i, /flash/i, /lite/i, /haiku/i, /small/i]
  */
 export function cheapest(models: ModelInfo[]): ModelInfo | undefined {
   for (const word of SMALL) {
-    const found = models.filter((m) => !/^(claude:)?(auto|default)$/i.test(m.id) && word.test(`${m.id} ${m.label}`))
+    const found = models.filter((m) => !/^(claude:)?(auto|default)$/i.test(m.id) && `${m.id} ${m.label}`.toLowerCase().split(/[^a-z0-9]+/).includes(word))
     // Of several, the one with the shortest name is usually the plain version (haiku, not haiku-extended-thinking).
     if (found.length) return [...found].sort((a, b) => a.id.length - b.id.length)[0]
   }
