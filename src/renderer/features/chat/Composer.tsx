@@ -313,6 +313,7 @@ export function Composer({
 
       <textarea
         ref={areaRef}
+        dir="auto"
         value={text}
         rows={1}
         placeholder={placeholder}

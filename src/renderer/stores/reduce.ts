@@ -416,8 +416,22 @@ export function resolveAsk(s: Session, requestId: string, answers: AskAnswers): 
  */
 export function foldEvents(s: Session, events: StoredEvent[]): Session {
   let next = s
-  for (const { seq, at, event } of events) {
+  for (let i = 0; i < events.length; i++) {
+    let { seq, event } = events[i]
     if (seq <= next.foldedSeq) continue
+    // Keep the first timestamp (thinking starts or ends there) but copy the timeline only once per run.
+    const at = events[i].at
+    if (event.type === 'message.delta' || event.type === 'thinking.delta') {
+      let text = event.text
+      while (i + 1 < events.length) {
+        const part = events[i + 1]
+        if (part.seq <= seq || part.event.type !== event.type) break
+        text += part.event.text
+        seq = part.seq
+        i++
+      }
+      event = { ...event, text }
+    }
     next = { ...reduceEvent(next, event, at), updatedAt: movesSession(event) ? at : next.updatedAt, foldedSeq: seq, lastSeq: Math.max(next.lastSeq, seq) }
   }
   return next

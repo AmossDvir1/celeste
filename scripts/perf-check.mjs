@@ -49,7 +49,7 @@ const reply = (n, long = false) =>
     ...(long
       ? Array.from({ length: 14 }, (_, i) => `Paragraph ${i + 1} of the long reply: the quick brown fox jumps over the lazy dog while the build runs in the background, and nothing else changes.`).flatMap((p) => [p, ''])
       : []),
-    n === TURNS ? 'END-OF-LOG' : `That covers part ${n}.`
+    n === TURNS ? 'END-OF-LOG\n\n![Tap](https://pictures.example/tap.svg)' : `That covers part ${n}.`
   ].join('\n')
 
 const pieces = (text, size) => text.match(new RegExp(`[\\s\\S]{1,${size}}`, 'g')) ?? []
@@ -115,6 +115,11 @@ try {
 
   app = await launch({ width: 1280, height: 860, theme: null, profile, copilotKnowsNoOne: true, env: api.env })
   const { page } = app
+  const requests = []
+  await page.route('https://pictures.example/**', (route) => {
+    requests.push(route.request().headers())
+    return route.fulfill({ contentType: 'image/svg+xml', body: '<svg xmlns="http://www.w3.org/2000/svg" width="1800" height="2400"><rect width="100%" height="100%" fill="green"/></svg>' })
+  })
   await page.getByRole('heading', { level: 1 }).first().waitFor({ timeout: 20_000 })
   await claudeReady(page).catch(() => undefined)
   await page.evaluate(() => {
@@ -148,6 +153,18 @@ try {
   console.log(`opening: ${Math.round(open.ms)} ms until the end of it is drawn; the window was frozen for ${Math.round(open.busy)} ms (worst single freeze ${Math.round(open.worst)} ms); ${open.nodes} elements on the page`)
   check(open.ms < 4000, `a long conversation opens in under 4 s (${Math.round(open.ms)} ms)`)
   check(open.worst < 1000, `and never freezes the window for a second at once (${Math.round(open.worst)} ms)`)
+  check(requests.length === 0, 'opening the conversation does not contact the image site')
+  await page.getByRole('button', { name: /Show images from pictures.example/ }).click()
+  const preview = page.getByRole('button', { name: 'Enlarge image: Tap' })
+  await preview.locator('img').evaluate((img) => img.decode())
+  check(requests.length > 0 && requests.every((h) => !h.referer), 'pictures load without a referring page')
+  check((await preview.boundingBox()).height <= 320, 'a tall image fits the reply')
+  await preview.click()
+  const full = page.getByRole('dialog', { name: 'Tap', exact: true })
+  await full.locator('img').evaluate((img) => img.decode())
+  check((await full.locator('img').boundingBox()).height > 320, 'the picture opens full screen')
+  await page.keyboard.press('Escape')
+  await full.waitFor({ state: 'detached' })
 
   // 2. A long reply arriving in small pieces, into the long conversation.
   const stream = async (label) => {

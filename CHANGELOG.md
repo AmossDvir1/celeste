@@ -35,6 +35,8 @@ All notable changes to Celeste. The format follows [Keep a Changelog](https://ke
 
 ### Fixed
 
+- On the computer, **Show images** loads a site's pictures in a reply instead of showing broken icons. Click a preview to enlarge it.
+- Long conversations open with fewer messages drawn at once and replay text in batches. Scroll up for earlier messages.
 - Large pictures in replies no longer push phone chats sideways. Tap a preview to see the whole picture full screen, then pinch or double-tap to zoom.
 - **A long tool call of Celeste's ended after five minutes in a Claude chat**, whatever the ten-minute limit Celeste gave it (Claude Code also ends a call that sends nothing for five minutes). It now ends at ten.
 - **A card nobody answered stops asking when you press Stop.** Its buttons used to stay on screen and do nothing.

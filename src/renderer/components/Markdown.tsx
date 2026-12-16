@@ -1,7 +1,8 @@
-import { memo, useMemo, useState, type ReactNode } from 'react'
+import { createContext, memo, useContext, useMemo, useState, type ReactNode } from 'react'
+import { createPortal } from 'react-dom'
 import ReactMarkdown, { type Components } from 'react-markdown'
 import remarkGfm from 'remark-gfm'
-import { Check, Copy } from 'lucide-react'
+import { Check, Copy, ImageIcon, X } from 'lucide-react'
 import { openLink } from '@/lib/links'
 import { splitMarkdown } from '@/lib/markdown-chunks'
 import { OpenFence, Visual } from '@/features/visuals/Visual'
@@ -31,7 +32,66 @@ function CodeBlock({ code, lang }: { code: string; lang?: string }) {
   )
 }
 
+const ImageSites = createContext<{ sites: Set<string>; allow: (origin: string) => void } | null>(null)
+
+function ReplyImage({ src, alt, title }: { src: string; alt: string; title?: string }) {
+  const sites = useContext(ImageSites)
+  const [failed, setFailed] = useState(false)
+  const [open, setOpen] = useState(false)
+  const url = URL.parse(src)
+  if (!url || url.protocol !== 'https:' || url.username || url.password) return <>{alt || 'Image unavailable'}</>
+  if (!sites?.sites.has(url.origin) || failed) {
+    return (
+      <button
+        type="button"
+        className="inline-flex max-w-full items-center gap-2 rounded-lg border border-edge px-3 py-2 text-sm text-ink-muted hover:bg-hover"
+        title={src}
+        onClick={(e) => {
+          e.preventDefault()
+          e.stopPropagation()
+          sites?.allow(url.origin)
+          setFailed(false)
+        }}
+      >
+        <ImageIcon size={16} className="shrink-0" />
+        <span className="wrap-anywhere">{failed ? 'Image unavailable. Retry' : 'Show images'} from {url.host}{alt && ` · ${alt}`}</span>
+      </button>
+    )
+  }
+  return (
+    <>
+      <button
+        type="button"
+        className="max-w-full cursor-zoom-in align-middle"
+        aria-label={alt ? `Enlarge image: ${alt}` : 'Enlarge image'}
+        onClick={(e) => {
+          e.preventDefault()
+          e.stopPropagation()
+          setOpen(true)
+        }}
+      >
+        <img src={src} referrerPolicy="no-referrer" loading="lazy" decoding="async" alt={alt} title={title}
+          className="max-h-[min(40vh,320px)] max-w-full rounded-xl object-contain" onError={() => setFailed(true)} />
+      </button>
+      {open && createPortal(
+        <dialog
+          ref={(el) => { if (el && !el.open) el.showModal() }}
+          aria-label={alt || 'Image'}
+          className="m-auto flex h-full max-h-none w-full max-w-none cursor-zoom-out items-center justify-center bg-black/90 p-5"
+          onClick={(e) => { e.stopPropagation(); e.currentTarget.close() }}
+          onClose={() => setOpen(false)}
+        >
+          <img src={src} referrerPolicy="no-referrer" alt={alt} className="max-h-full max-w-full object-contain" />
+          <button type="button" aria-label="Close image" className="absolute top-4 right-4 rounded-full bg-black/70 p-2 text-white"><X /></button>
+        </dialog>,
+        document.body
+      )}
+    </>
+  )
+}
+
 const components: Components = {
+  img: ({ src, alt, title }) => typeof src === 'string' ? <ReplyImage key={src} src={src} alt={alt ?? ''} title={title} /> : <>{alt}</>,
   h1: ({ children }) => <h1 className="mt-5 mb-2 text-xl font-semibold text-ink first:mt-0">{children}</h1>,
   h2: ({ children }) => <h2 className="mt-5 mb-2 text-[17px] font-semibold text-ink first:mt-0">{children}</h2>,
   h3: ({ children }) => <h3 className="mt-4 mb-1.5 text-[15px] font-semibold text-ink first:mt-0">{children}</h3>,
@@ -97,11 +157,15 @@ const Piece = memo(function Piece({ text, first }: { text: string; first: boolea
 
 export const Markdown = memo(function Markdown({ children }: { children: string }) {
   const pieces = useMemo(() => splitMarkdown(children), [children])
+  const [sites, setSites] = useState(() => new Set<string>())
+  const images = useMemo(() => ({ sites, allow: (origin: string) => setSites((prev) => new Set(prev).add(origin)) }), [sites])
   return (
-    <div className="selectable text-[15px] leading-[1.7] text-ink">
-      {pieces.map((p, i) => (
-        <Piece key={i} text={p} first={i === 0} />
-      ))}
-    </div>
+    <ImageSites.Provider value={images}>
+      <div className="selectable text-[15px] leading-[1.7] text-ink">
+        {pieces.map((p, i) => (
+          <Piece key={i} text={p} first={i === 0} />
+        ))}
+      </div>
+    </ImageSites.Provider>
   )
 })

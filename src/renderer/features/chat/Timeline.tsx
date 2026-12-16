@@ -532,8 +532,8 @@ const blockId = (b: Block) => (b.kind === 'group' ? b.id : b.item.id)
 const holds = (b: Block, id: string) => (b.kind === 'group' ? b.items.some((i) => i.id === id) : b.item.id === id)
 
 /** How many blocks a long conversation opens with at the bottom, and how many more each "earlier" brings. */
-const FIRST = 60
-const PAGE = 40
+const FIRST = 30
+const PAGE = 20
 /** The newest blocks are always drawn in full; older ones are only drawn while they are near the screen. */
 const LIVE_TAIL = 12
 
@@ -561,6 +561,7 @@ function Earlier({ hidden, onMore, root }: { hidden: number; onMore: () => void;
 
 export function Timeline({
   session,
+  following,
   scroller,
   onApproval,
   onAsk,
@@ -568,6 +569,7 @@ export function Timeline({
   compact = false
 }: {
   session: Session
+  following: boolean
   /** The element that scrolls, to keep what is being read in place when earlier messages are added above it. */
   scroller?: RefObject<HTMLDivElement | null>
   onApproval: (requestId: string, allow: boolean, always?: boolean, minutes?: number, again?: string) => void
@@ -593,10 +595,11 @@ export function Timeline({
   const liveMoons = useMemo(() => {
     const ids = new Set<string>()
     if (!running) return ids
-    const lastUser = session.items.map((it) => it.kind).lastIndexOf('user')
-    session.items.forEach((it, i) => {
-      if (i > lastUser && it.kind === 'moonsTalk') ids.add(it.id)
-    })
+    for (let i = session.items.length - 1; i >= 0; i--) {
+      const it = session.items[i]
+      if (it.kind === 'user') break
+      if (it.kind === 'moonsTalk') ids.add(it.id)
+    }
     return ids
   }, [running, session.items])
   const blocks = useMemo(() => {
@@ -612,8 +615,8 @@ export function Timeline({
   const [reviewing, setReviewing] = useState<string | null>(null)
   // Only the newest revert can be undone, and only until the person says something else: after that, files have moved on.
   const lastReverted = useMemo(() => {
-    const last = session.items.map((it) => it.kind).lastIndexOf('reverted')
-    return last >= 0 && !session.items.slice(last).some((it) => it.kind === 'user') ? session.items[last]?.id : undefined
+    const last = session.items.findLast((it) => it.kind === 'user' || it.kind === 'reverted')
+    return last?.kind === 'reverted' ? last.id : undefined
   }, [session.items])
   const idle = session.status === 'idle'
   // In a helper: the chat that started it, by its name now (it may have been renamed), else as the helper's log first said it.
@@ -633,11 +636,17 @@ export function Timeline({
   // A long conversation is drawn from near its end; what is above is held back until the reader goes there. The first block that
   // is drawn is remembered by its id, so what is drawn does not shift as the conversation grows.
   const [from, setFrom] = useState<string | null>(null)
-  const index = from === null ? Math.max(0, blocks.length - FIRST) : Math.max(0, blocks.findIndex((b) => holds(b, from)))
+  const tail = Math.max(0, blocks.length - FIRST)
+  const start = from === null ? -1 : blocks.findLastIndex((b) => holds(b, from))
+  // Only trim on growth or returning to the bottom. A short page may itself trigger Earlier.
+  const previous = useRef({ length: blocks.length, following })
+  const trim = following && (!previous.current.following || blocks.length > previous.current.length)
+  const index = start < 0 || (trim && tail - start >= PAGE) ? tail : start
   const first = blocks[index]
   useLayoutEffect(() => {
-    if (from === null && first) setFrom(blockId(first))
-  }, [from, first])
+    previous.current = { length: blocks.length, following }
+    if (first && from !== blockId(first)) setFrom(blockId(first))
+  }, [from, first, blocks.length, following])
   const opened = useRef<number | null>(null)
   if (opened.current === null && blocks.length > 0) opened.current = index
   const hold = useRef<{ height: number; top: number } | null>(null)

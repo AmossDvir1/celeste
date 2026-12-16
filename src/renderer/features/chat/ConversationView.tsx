@@ -155,11 +155,11 @@ export function ConversationView({ sessionId, compact = false }: { sessionId: st
   if (!session) return null
   const model = lookupModel(byId, session.model, session.vendor)
   const busy = session.status !== 'idle'
-  const lastUser = [...session.items].reverse().find((i) => i.kind === 'user')
   const develop = session.mode === 'develop'
   const onChatGptPlan = model?.vendor === 'openai' && vendors.openai.status === 'connected' && vendors.openai.method === 'browser'
 
   const retry = () => {
+    const lastUser = session.items.findLast((i) => i.kind === 'user')
     if (lastUser?.kind === 'user') send(session.mode, { text: lastUser.text, attachments: lastUser.attachments, ...(lastUser.context ? { context: lastUser.context } : {}) })
   }
 
@@ -241,6 +241,7 @@ export function ConversationView({ sessionId, compact = false }: { sessionId: st
           <div className={cn('mx-auto w-full max-w-[820px]', compact ? 'px-3 py-3 text-[14px]' : 'px-6 pt-6', !compact && (session.moons ? 'pb-13' : 'pb-6'))}>
             <Timeline
               key={sessionId}
+              following={following}
               compact={compact}
               scroller={scroller}
               session={session}

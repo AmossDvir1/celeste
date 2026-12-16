@@ -29,6 +29,21 @@ const blank = (over: Partial<Session> = {}): Session => ({
 const log = (...events: [number, LogEvent][]): StoredEvent[] => events.map(([at, event], i) => ({ seq: i + 1, at, event }))
 
 describe('replaying a log', () => {
+  it('combines consecutive tokens without moving thinking boundaries or replaying duplicate tokens', () => {
+    const events = log(
+      [100, { type: 'thinking.delta', text: 'a' }],
+      [200, { type: 'thinking.delta', text: 'b' }],
+      [300, { type: 'message.delta', text: 'c' }],
+      [400, { type: 'message.delta', text: 'd' }]
+    )
+    const s = foldEvents(blank(), [...events, events[3]])
+    expect(s.items).toMatchObject([
+      { kind: 'thinking', text: 'ab', startedAt: 100, endedAt: 300 },
+      { kind: 'assistant', text: 'cd' }
+    ])
+    expect(s).toMatchObject({ lastSeq: 4, foldedSeq: 4, updatedAt: 0 })
+  })
+
   it('rebuilds how long the assistant thought and how long a tool ran from the recorded times', () => {
     const s = foldEvents(
       blank(),
