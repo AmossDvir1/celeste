@@ -122,7 +122,7 @@ export function drawSky(S: SkyDraw, f: Frame): void {
   S.rx += (rxTarget - S.rx) * (two ? 1 : k)
   const cy0 = ch ? L.cy : phone ? 54 : L.cy - 20
   const cy = cy0 + (1 - S.rise) * 210
-  const ry = two ? 3 : phone ? 15 : ch ? 30 : 26
+  const ry = two ? 3 : ch || phone ? L.ry : L.ry - 4
 
   // The sky: stars, and the glow of the horizon in both colors.
   for (const s of STARS) {
@@ -278,7 +278,8 @@ export function drawSky(S: SkyDraw, f: Frame): void {
   // Two reviews compared: what both found glows between them.
   if (two && ch && S.conj > 0.4) {
     const q = seg(S.conj, 0.5, 0.95)
-    const y = cy - R0 * 1.15
+    // Never so high that the top of the sky, which fades, dims it.
+    const y = Math.max(cy - R0 * 1.15, 48)
     const gl = c.createRadialGradient(S.cx, y, 4, S.cx, y, 62)
     gl.addColorStop(0, `rgba(255,255,255,${0.55 * q})`)
     gl.addColorStop(0.4, `rgba(${cols[0].g},${0.35 * q})`)

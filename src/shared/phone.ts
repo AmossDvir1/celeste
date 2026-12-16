@@ -13,6 +13,7 @@
 
 import type { Effort, ModelInfo } from './agent'
 import type { CorePush, SessionSummary } from './api'
+import type { MoonPattern } from './moons'
 import type { InputDef } from './workflow'
 
 export const PHONE_PROTOCOL = 1
@@ -116,6 +117,17 @@ export interface PhoneBootstrap {
   sessions: SessionSummary[]
   /** Where to find this computer away from home, when it has a relay. The phone keeps it with its pairing. */
   relay?: PhoneRelayInfo | null
+  /** It can start a chat with two moons from a phone. An older Celeste does not say so, and would make an ordinary chat of it. */
+  moons?: boolean
+}
+
+/**
+ * The session a new one from the phone is like (its model, its effort, how it asks): the newest of the same kind, else of any kind, that the person
+ * started and that works. A helper or a second moon has a model and a mode given to it, and two reviews are always in plan mode.
+ */
+export function likeNewest<T extends Pick<SessionSummary, 'mode' | 'updatedAt' | 'parentId' | 'moons'>>(sessions: T[], mode: 'chat' | 'develop'): T | undefined {
+  const own = sessions.filter((s) => !s.parentId && s.moons?.pattern !== 'reviews').sort((x, y) => y.updatedAt - x.updatedAt)
+  return own.find((s) => s.mode === mode) ?? own[0]
 }
 
 /** A project the phone may start a Develop session in: one the person already used for Develop on the computer. */
@@ -141,7 +153,10 @@ export interface PhoneModelChoice {
 
 /** How the phone starts a session. A Develop session needs one of `phone.projects`; a phone can never name another folder. */
 export type PhoneNewSession = ({ mode: 'chat' } | { mode: 'develop'; project: string; /** Work in a separate copy (a git worktree) on a new branch. */ copy?: boolean }) &
-  PhoneModelChoice
+  PhoneModelChoice & {
+    /** A chat with two agents (docs/plans/TWO_MOONS_PLAN.md): what they do, and the model of the OTHER one (the chat's own is the pen's). Left out, it uses the same. */
+    moons?: { pattern: MoonPattern } & PhoneModelChoice
+  }
 
 /**
  * Phone abilities: what the assistant may ask the phone to do (docs/PHONE_PLAN.md, step A2). Each is switched on in the app,

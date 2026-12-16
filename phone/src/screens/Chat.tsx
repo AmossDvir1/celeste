@@ -37,20 +37,21 @@ import { Picture } from '../Pictures'
 import { canSteer, heldText, type QueueAction, type QueueState, type SendMode } from '@shared/queue'
 import { clockText } from '@shared/usage'
 import { describeDuration } from '@shared/desktop'
-import type { PhoneModelChoice, PhoneNewSession, PhoneProject } from '@shared/phone'
+import { likeNewest, type PhoneModelChoice, type PhoneNewSession, type PhoneProject } from '@shared/phone'
 import type { TimelineItem } from '@/stores/types'
-import { moonName, withoutBlock, type MoonPattern } from '@shared/moons'
+import { moonName, otherSeat, withoutBlock, type MoonPattern } from '@shared/moons'
 import { formatDuration } from '@/lib/format'
 import { groupLabel, toBlocks, type ThinkingItem, type ToolItem } from '@/features/chat/blocks'
 import { useApp } from '../store'
 import { Arc, Shimmer, buzz, greeting, rise } from '../ui'
 import { ModelChip } from '../ModelPicker'
+import { MentionRow, MoonWho, MoonsButton, MoonsChip, MoonsSky, MoonsThread, liveTalk, moonsParent, type MoonsDraft } from '../Moons'
 import { AutoScroll } from '../AutoScroll'
 import { continueNumbering } from '@shared/numbering'
 import { AddButton } from '../AddMenu'
 import { Chips, ProjectFiles, pastedFiles, useAttachments } from '../Attach'
 import { WatchScreen } from '../Watch'
-import { FileCards } from '../Files'
+import { FileCards, MarkdownImage } from '../Files'
 
 const TOOL_ICON: Record<ToolKind, LucideIcon> = {
   read: FileText,
@@ -74,13 +75,31 @@ export function Chat({ id }: { id: string }) {
   const [watching, setWatching] = useState(false)
   const [confirming, setConfirming] = useState(false)
 
-  const blocks = useMemo(() => toBlocks(s?.items ?? [], s?.mode ?? 'chat'), [s?.items, s?.mode])
+  const blocks = useMemo(() => {
+    const all = toBlocks(s?.items ?? [], s?.mode ?? 'chat')
+    const live = s?.moons ? liveTalk(s) : null
+    return live?.size ? all.filter((b) => !(b.kind === 'item' && live.has(b.item.id))) : all
+  }, [s?.items, s?.mode, s?.moons, s?.moonsTurn])
 
   // Follow the conversation as it grows, unless the person scrolled up to read.
   useLayoutEffect(() => {
     const el = box.current
     if (el && stick.current) el.scrollTop = el.scrollHeight
-  }, [s?.items, s?.activity])
+  }, [blocks, s?.activity])
+  // Also when the room for it changes: the sky of two moons opens under it, or the keyboard comes up.
+  const room = useRef(0)
+  const there = !!s
+  useLayoutEffect(() => {
+    const el = box.current
+    if (!el || typeof ResizeObserver === 'undefined') return
+    room.current = el.clientHeight
+    const ro = new ResizeObserver(() => {
+      room.current = el.clientHeight
+      if (stick.current) el.scrollTop = el.scrollHeight
+    })
+    ro.observe(el)
+    return () => ro.disconnect()
+  }, [there])
 
   if (!s) {
     return (
@@ -101,12 +120,21 @@ export function Chat({ id }: { id: string }) {
   const liveDesktop = [...s.items].reverse().find((it): it is Extract<TimelineItem, { kind: 'desktop' }> => it.kind === 'desktop' && it.where !== 'phone')
   const usingComputer = liveDesktop && !liveDesktop.ended ? liveDesktop : null
   // What Celeste is doing, shown right under the newest message, as on the computer.
-  const showActivity = s.activity && !(last?.kind === 'thinking' && last.endedAt === undefined) && !(s.activity.working === false && (pendingAsk || pendingApproval))
-  const placeholder = answerable ? 'Type your answer' : pendingApproval || pendingAsk ? 'Answer above, or type to skip it' : working ? 'Message to send next' : 'Message Celeste'
+  // With two moons the sky says it.
+  const showActivity = s.activity && !s.moons && !(last?.kind === 'thinking' && last.endedAt === undefined) && !(s.activity.working === false && (pendingAsk || pendingApproval))
+  const placeholder = answerable ? 'Type your answer' : pendingApproval || pendingAsk ? 'Answer above, or type to skip it' : working ? 'Message to send next' : s.moons ? 'Message both, or @ for one' : 'Message Celeste'
+  const about = s.moons ? `${moonName(s.moons.pattern, 0)} and ${moonName(s.moons.pattern, 1)}` : where
 
   return (
     <>
-      <Head title={s.title || 'New chat'} sub={`${where} · on ${computer}`} onBack={() => go({ name: 'home', tab: 'chats' }, 'back')} onDelete={() => setConfirming(true)} live={online} />
+      <Head
+        title={s.title || 'New chat'}
+        sub={`${about} · on ${computer}`}
+        onBack={() => go({ name: 'home', tab: 'chats' }, 'back')}
+        onDelete={() => setConfirming(true)}
+        live={online}
+        extra={s.moons && <MoonsButton session={s} moons={s.moons} />}
+      />
       {confirming &&
         createPortal(
           <DeleteSheet
@@ -130,10 +158,12 @@ export function Chat({ id }: { id: string }) {
             )}
             {watching && usingComputer && <WatchScreen onClose={() => setWatching(false)} />}
             <div
-              className="content"
+              className={`content${s.moons ? ' mo-thread' : ''}`}
         ref={box}
         onScroll={(e) => {
           const el = e.currentTarget
+          // A scroll that comes together with a change of the room is not the person's: the observer above puts the end back.
+          if (room.current && el.clientHeight !== room.current) return
           stick.current = el.scrollHeight - el.scrollTop - el.clientHeight < 80
         }}
       >
@@ -159,8 +189,10 @@ export function Chat({ id }: { id: string }) {
           </div>
         )}
       </div>
+      {s.moons && <MoonsSky session={s} moons={s.moons} />}
       <QueueBar sessionId={id} queue={s.queue} working={working} />
       <Composer
+        moonPattern={answerable ? undefined : s.moons?.pattern}
         disabled={!online}
         working={working && !answerable}
         canSteer={canSteer(s.vendor)}
@@ -189,7 +221,7 @@ export function Chat({ id }: { id: string }) {
   )
 }
 
-function Head({ title, sub, onBack, onDelete, live }: { title: string; sub: string; onBack: () => void; onDelete?: () => void; live: boolean }) {
+function Head({ title, sub, onBack, onDelete, live, extra }: { title: string; sub: string; onBack: () => void; onDelete?: () => void; live: boolean; /** Before the delete button. */ extra?: ReactNode }) {
   return (
     <div className="chathead">
       <button className="iconbtn" aria-label="Back" onClick={onBack}>
@@ -202,6 +234,7 @@ function Head({ title, sub, onBack, onDelete, live }: { title: string; sub: stri
           {sub}
         </div>
       </div>
+      {extra}
       {onDelete && (
         <button className="iconbtn" aria-label="Delete this chat" onClick={onDelete}>
           <Trash2 size={20} />
@@ -414,6 +447,7 @@ const AssistantText = memo(function AssistantText({ text, sessionId }: { text: s
     <ReactMarkdown
       remarkPlugins={[remarkGfm]}
       components={{
+        img: MarkdownImage,
         a: ({ href, children }) => <a href={href} target="_blank" rel="noreferrer">{children}</a>,
         pre: ({ node, children }) => (visualOf(node) ? <>{children}</> : <pre>{children}</pre>),
         code: ({ className, children }) => {
@@ -474,13 +508,13 @@ const Item = memo(function Item({ it, sessionId, detailed }: { it: TimelineItem;
     case 'helper':
       return <HelperRow it={it} />
     case 'spawned':
-      return <SpawnedNotice parentId={it.parentId} parentTitle={it.parentTitle} />
+      return <SpawnedNotice sessionId={sessionId} parentId={it.parentId} parentTitle={it.parentTitle} />
     case 'moonsHand':
     case 'moonsTalk':
     case 'moonsPlan':
     case 'moonsCompare':
     case 'moonsEnded':
-      return <MoonsRow it={it} sessionId={sessionId} />
+      return <MoonsThread it={it} sessionId={sessionId} />
   }
 })
 
@@ -491,104 +525,32 @@ function AssistantRow({ text, sessionId }: { text: string; sessionId: string }) 
   if (moons && !shown.trim()) return null
   return (
     <div className="m-ai">
+      {moons && <MoonWho sessionId={sessionId} />}
       <AssistantText text={shown} sessionId={sessionId} />
     </div>
   )
 }
 
-const findingLine = (f: { text: string; file?: string; line?: number }): string => `${f.file ? `${f.file}${f.line !== undefined ? `:${f.line}` : ''}: ` : ''}${f.text}`
-
-/** Two Moons in the thread, as plain rows: a line for a hand-over or an end, the talk as lines with the name, the plan and the comparison as lists. */
-function MoonsRow({ it, sessionId }: { it: Extract<TimelineItem, { kind: 'moonsHand' | 'moonsTalk' | 'moonsPlan' | 'moonsCompare' | 'moonsEnded' }>; sessionId: string }) {
-  const pattern: MoonPattern = useApp((s) => s.sessions[sessionId]?.moons?.pattern ?? 'build')
-  if (it.kind === 'moonsHand') return <div className="notice">{moonName(pattern, it.from)} hands {it.what} to {moonName(pattern, it.to)}.</div>
-  if (it.kind === 'moonsTalk') {
-    return (
-      <div className="m-ai">
-        {it.messages.map((m) => (
-          <p key={m.id}>
-            <b>{moonName(pattern, m.seat)}</b>
-            {m.file ? ` (${m.file}${m.line !== undefined ? `:${m.line}` : ''})` : ''}: {m.text}
-            {m.fixed ? ' Fixed.' : ''}
-          </p>
-        ))}
-      </div>
-    )
-  }
-  if (it.kind === 'moonsPlan') {
-    return (
-      <div className="m-ai">
-        <p>{it.say}</p>
-        <ol>
-          {it.steps.map((step, i) => (
-            <li key={i}>{step}</li>
-          ))}
-        </ol>
-        {it.agreed && <p className="small faint">You agreed.</p>}
-      </div>
-    )
-  }
-  if (it.kind === 'moonsCompare') {
-    const one = moonName(pattern, 0)
-    const two = moonName(pattern, 1)
-    return (
-      <div className="m-ai">
-        {it.both.length + it.first.length + it.second.length === 0 && <p>Neither found anything.</p>}
-        {it.both.length > 0 && <p><b>Found by both</b></p>}
-        <ul>
-          {it.both.map((f, i) => (
-            <li key={`b${i}`}>{findingLine(f)}</li>
-          ))}
-        </ul>
-        {it.first.length > 0 && <p><b>Only {one}</b></p>}
-        <ul>
-          {it.first.map((f, i) => (
-            <li key={`f${i}`}>{findingLine(f)}</li>
-          ))}
-        </ul>
-        {it.second.length > 0 && <p><b>Only {two}</b></p>}
-        <ul>
-          {it.second.map((f, i) => (
-            <li key={`s${i}`}>{findingLine(f)}</li>
-          ))}
-        </ul>
-      </div>
-    )
-  }
-  const left = it.left ?? 0
-  const text =
-    it.why === 'rounds'
-      ? `Two rounds are done, and ${left} ${left === 1 ? 'note is' : 'notes are'} left. Say what you want to do.`
-      : it.why === 'declined'
-        ? 'The plan was not agreed. Say what to change.'
-        : it.why === 'stopped'
-          ? 'You stopped this run.'
-          : it.why === 'failed'
-            ? `The run could not go on.${it.note ? ` ${it.note}` : ''}`
-            : it.why === 'unread'
-              ? 'The answer could not be read as notes, so it is shown as it is.'
-              : (it.note ?? '')
-  return <div className="notice">{text}</div>
-}
-
 /** In a helper: what the assistant of the chat that started it wrote. Not the person's words, so not drawn as theirs. */
 function FromParent({ text, sessionId }: { text: string; sessionId: string }) {
   const title = useApp((s) => s.sessions[s.sessions[sessionId]?.parentId ?? '']?.title)
+  const moons = useApp((s) => moonsParent(s.sessions, s.sessions[sessionId])?.moons)
   return (
     <div className="m-ai">
-      <div className="small faint">From {title ?? 'the assistant that started this helper'}</div>
+      <div className="small faint">From {moons ? `Celeste, for ${moonName(moons.pattern, otherSeat(moons.pattern))}` : (title ?? 'the assistant that started this helper')}</div>
       {text}
     </div>
   )
 }
 
 /** The top of a helper's chat: whose helper it is, with a way back. */
-function SpawnedNotice({ parentId, parentTitle }: { parentId: string; parentTitle: string }) {
+function SpawnedNotice({ sessionId, parentId, parentTitle }: { sessionId: string; parentId: string; parentTitle: string }) {
   const title = useApp((s) => s.sessions[parentId]?.title)
   const exists = useApp((s) => s.sessions[parentId] !== undefined)
+  const moons = useApp((s) => moonsParent(s.sessions, s.sessions[sessionId])?.moons)
   return (
     <div className="notice">
-      Helper started by the assistant in {title ?? parentTitle}. Its last answer goes back there.
+      {moons ? `The ${moonName(moons.pattern, otherSeat(moons.pattern))} of ${title ?? parentTitle}. The two work together there.` : `Helper started by the assistant in ${title ?? parentTitle}. Its last answer goes back there.`}
       {exists && (
         <button className="btn text sm" onClick={() => void useApp.getState().openChat(parentId)}>
           Go there
@@ -830,6 +792,17 @@ function useListEnter(setText: (t: string) => void) {
   return onKeyDown
 }
 
+function useComposerArea(text: string) {
+  const ta = useRef<HTMLTextAreaElement>(null)
+  useLayoutEffect(() => {
+    const el = ta.current
+    if (!el) return
+    el.style.height = '42px'
+    el.style.height = `${Math.min(el.scrollHeight, 140)}px`
+  }, [text])
+  return ta
+}
+
 function Composer({
   disabled,
   working,
@@ -839,7 +812,8 @@ function Composer({
   placeholder = 'Message Celeste',
   canAttach = true,
   projectSession,
-  extra
+  extra,
+  moonPattern
 }: {
   disabled: boolean
   /** A turn is running, so a message waits its turn (or stops it and goes now). */
@@ -855,20 +829,16 @@ function Composer({
   projectSession?: string
   /** Shown above the box: the model. */
   extra?: ReactNode
+  /** A chat with two moons: typing "@" offers them. */
+  moonPattern?: MoonPattern
 }) {
   const [text, setText] = useState('')
   const [sending, setSending] = useState(false)
   const [context, setContext] = useState<ContextRef[]>([])
   const [picking, setPicking] = useState(false)
   const att = useAttachments()
-  const ta = useRef<HTMLTextAreaElement>(null)
+  const ta = useComposerArea(text)
   const onListEnter = useListEnter(setText)
-  useEffect(() => {
-    const el = ta.current
-    if (!el) return
-    el.style.height = '42px'
-    el.style.height = `${Math.min(el.scrollHeight, 140)}px`
-  }, [text])
   const ready = (!!text.trim() || att.ids.length > 0 || context.length > 0) && !att.sending
   const send = async (mode: SendMode = 'queue') => {
     if (!ready || sending) return
@@ -898,10 +868,20 @@ function Composer({
           )}
         </div>
       )}
+      {moonPattern && (
+        <MentionRow
+          pattern={moonPattern}
+          text={text}
+          onPick={(t) => {
+            setText(t)
+            ta.current?.focus()
+          }}
+        />
+      )}
       <Chips files={att.files} context={context} onRemoveFile={att.remove} onRemoveContext={(p) => setContext((c) => c.filter((x) => x.path !== p))} />
       <div className="composer">
         {canAttach && <AddButton onPick={att.add} />}
-        <textarea ref={ta} rows={1} placeholder={placeholder} value={text} onChange={(e) => setText(e.target.value)} onKeyDown={onListEnter} onPaste={canAttach ? (e) => pastedFiles(e, att.add) : undefined} />
+        <textarea ref={ta} dir="auto" rows={1} placeholder={placeholder} value={text} onChange={(e) => setText(e.target.value)} onKeyDown={onListEnter} onPaste={canAttach ? (e) => pastedFiles(e, att.add) : undefined} />
         {working && ready ? (
           <>
             <button className="sendbtn now" aria-label="Stop and send now" disabled={sending} onClick={() => void send('stop')}>
@@ -1028,10 +1008,10 @@ export function NewChat() {
   const [copy, setCopy] = useState(false)
   // The model starts as the computer would pick it (the newest session of the same kind) until the person chooses one.
   const [choice, setChoice] = useState<PhoneModelChoice | null>(null)
+  const [moons, setMoons] = useState<MoonsDraft | null>(null)
   const sessions = useApp((s) => s.sessions)
   const usual = (() => {
-    const all = Object.values(sessions).sort((x, y) => y.updatedAt - x.updatedAt)
-    const like = all.find((x) => x.mode === mode) ?? all[0]
+    const like = likeNewest(Object.values(sessions), mode)
     return like ? { model: like.model, effort: like.effort, vendor: like.vendor } : null
   })()
   const shown = choice?.model ? { model: choice.model, effort: choice.effort ?? null } : usual
@@ -1045,7 +1025,7 @@ export function NewChat() {
       () => setProjects([])
     )
   }, [mode, projects, link])
-  const how: PhoneNewSession = { ...(mode === 'develop' && project ? { mode: 'develop' as const, project, copy } : { mode: 'chat' as const }), ...(choice ?? {}) }
+  const how: PhoneNewSession = { ...(mode === 'develop' && project ? { mode: 'develop' as const, project, copy } : { mode: 'chat' as const }), ...(choice ?? {}), ...(moons ? { moons: { pattern: moons.pattern, ...(moons.other ?? {}) } } : {}) }
   const chip = shown ? (
     <ModelChip value={shown} vendor={choice ? undefined : usual?.vendor} onChange={setChoice} />
   ) : (
@@ -1129,7 +1109,10 @@ export function NewChat() {
           </div>
         )}
       </div>
-      <SeededComposer key={draft ?? ''} seed={draft ?? ''} disabled={!online || (mode === 'develop' && !project)} how={how} extra={chip} />
+      <SeededComposer key={draft ?? ''} seed={draft ?? ''} disabled={!online || (mode === 'develop' && !project)} how={how} extra={<>
+            {chip}
+            <MoonsChip draft={moons} onChange={setMoons} pen={shown} penVendor={choice ? undefined : usual?.vendor} onPen={setChoice} />
+          </>} />
     </>
   )
 }
@@ -1138,6 +1121,7 @@ function SeededComposer({ seed, disabled, how, extra }: { seed: string; disabled
   const [text, setText] = useState(seed)
   const [sending, setSending] = useState(false)
   const att = useAttachments()
+  const ta = useComposerArea(text)
   const onListEnter = useListEnter(setText)
   const ready = (!!text.trim() || att.ids.length > 0) && !att.sending
   return (
@@ -1146,7 +1130,7 @@ function SeededComposer({ seed, disabled, how, extra }: { seed: string; disabled
       <Chips files={att.files} context={[]} onRemoveFile={att.remove} onRemoveContext={() => undefined} />
       <div className="composer">
         <AddButton onPick={att.add} />
-        <textarea rows={1} autoFocus={!!seed} placeholder="Message Celeste" value={text} onChange={(e) => setText(e.target.value)} onKeyDown={onListEnter} onPaste={(e) => pastedFiles(e, att.add)} />
+        <textarea ref={ta} dir="auto" rows={1} autoFocus={!!seed} placeholder="Message Celeste" value={text} onChange={(e) => setText(e.target.value)} onKeyDown={onListEnter} onPaste={(e) => pastedFiles(e, att.add)} />
         <button
           className={`sendbtn${ready ? ' ready' : ''}`}
           aria-label="Send"

@@ -56,6 +56,7 @@
     "verify:workflows-ai": "electron-vite build && node scripts/workflows-ai-check.mjs",
     "verify:desktop": "electron-vite build && node scripts/desktop-check.mjs",
     "verify:phone": "electron-vite build && npm --prefix phone run build && node scripts/phone-check.mjs",
+    "verify:phone-moons": "electron-vite build && npm --prefix phone run build && node scripts/phone-moons-check.mjs",
     "verify:relay": "node scripts/relay-check.mjs",
     "verify:watch": "node scripts/watch-check.mjs",
     "verify:browser": "electron-vite build && node scripts/browser-check.mjs",

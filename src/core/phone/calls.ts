@@ -5,6 +5,7 @@
 import type { AttachmentInfo, ContextRef, Effort, ModelInfo, VendorId } from '@shared/agent'
 import type { CoreApi, SessionSummary } from '@shared/api'
 import {
+  likeNewest,
   PHONE_ATTACH_PART,
   PHONE_CONTEXT_MAX,
   PHONE_UPLOAD_MAX_BYTES,
@@ -20,6 +21,7 @@ import {
   type PhoneUploadPart,
   type PhoneWorkflow
 } from '@shared/phone'
+import { isMoonPattern } from '@shared/moons'
 import { checkInputs, type InputDef, type WorkflowFull } from '@shared/workflow'
 import { readFilePart } from './file'
 
@@ -271,7 +273,7 @@ export function phoneCalls(
       }
       case 'phone.hello': {
         const b = a['app.bootstrap']()
-        const reply: PhoneBootstrap = { computer: computerName(), version: b.version, userName: b.settings.userName, theme: b.settings.theme, sessions: b.sessions }
+        const reply: PhoneBootstrap = { computer: computerName(), version: b.version, userName: b.settings.userName, theme: b.settings.theme, sessions: b.sessions, moons: true }
         return reply
       }
       case 'phone.projects':
@@ -282,10 +284,12 @@ export function phoneCalls(
         if (!text.trim() && !sent.length) throw new Error('Write something first.')
         const how = (params[1] as PhoneNewSession | undefined) ?? { mode: 'chat' }
         const b = a['app.bootstrap']()
-        const newest = (mode: 'chat' | 'develop') => b.sessions.filter((s) => s.mode === mode).sort((x, y) => y.updatedAt - x.updatedAt)[0]
         const title = titleFromText(text.trim() ? text : (sent[0]?.name ?? ''))
         // A model the phone picked is checked before anything is made, a separate copy included.
         const picked = how.model ? await checkChoice(a, kept, how) : null
+        // Two Moons: what they do is one of the four, and the other moon's model is one the computer offers, checked the same way.
+        if (how.moons && !isMoonPattern(how.moons.pattern)) throw new Error('This computer does not know that kind of chat with two moons.')
+        const otherMoon = how.moons?.model ? await checkChoice(a, kept, how.moons) : null
         let place: { cwd?: string; branch?: string } = {}
         if (how.mode === 'develop') {
           // Only a folder the person already used for Develop on the computer: a phone never names a new one.
@@ -299,17 +303,20 @@ export function phoneCalls(
         }
         // It carries on with the assistant and model of the newest session of the same kind, else the newest of any kind,
         // else the person's defaults.
-        const like = newest(how.mode) ?? newest(how.mode === 'chat' ? 'develop' : 'chat')
+        const like = likeNewest(b.sessions, how.mode)
         const model = picked?.model.id ?? like?.model ?? b.settings.defaults.model
         const vendor = picked?.model.vendor ?? like?.vendor ?? (model.startsWith('claude') ? 'claude' : 'copilot')
+        const effort = picked ? picked.effort : (like?.effort ?? null)
         const created: SessionSummary = a['sessions.create']({
           vendor,
           mode: how.mode,
           title,
           model,
-          effort: picked ? picked.effort : (like?.effort ?? null),
-          approval: like?.approval ?? b.settings.defaults.approval,
-          ...place
+          effort,
+          // Plan mode is for one piece of work, and the phone neither shows nor changes it: a chat started there would only ever plan.
+          approval: like && like.approval !== 'plan' ? like.approval : b.settings.defaults.approval,
+          ...place,
+          ...(how.moons ? { moons: { pattern: how.moons.pattern, vendor: otherMoon?.model.vendor ?? vendor, model: otherMoon?.model.id ?? model, effort: otherMoon ? otherMoon.effort : effort } } : {})
         })
         a['sessions.send'](created.id, { text, attachments: sent })
         used(phoneId, sent)

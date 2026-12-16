@@ -1,5 +1,5 @@
 import { PATTERNS, moonName, type MoonPattern, type MoonRole, type Seat } from '@shared/moons'
-import { useThemeName } from '@/features/visuals/chat'
+import { useThemeName } from '@/lib/theme-name'
 import { avatarFor } from './avatars'
 import { useCharacters } from './instance'
 import { roleColor, type MoonColor, type MoonTheme } from './palette'

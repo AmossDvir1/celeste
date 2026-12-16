@@ -17,8 +17,8 @@ export interface SceneActions {
 
 type Vars = CSSProperties & Record<`--${string}`, string | number>
 
-const Header = ({ left, right }: { left: string; right?: React.ReactNode }) => (
-  <div className="moons-f">
+const Header = ({ left, right, className }: { left: string; right?: React.ReactNode; className?: string }) => (
+  <div className={cn('moons-f', className)}>
     {left}
     {right !== undefined && <em>{right}</em>}
   </div>
@@ -37,7 +37,7 @@ function EditScene({ scene }: { scene: Extract<Scene, { kind: 'edit' }> }) {
         right={
           scene.lines.length > 0 ? (
             <>
-              <span className="text-success">+{scene.added}</span> <span className="text-danger">−{scene.removed}</span>
+              <span className="moons-plus">+{scene.added}</span> <span className="moons-minus">−{scene.removed}</span>
             </>
           ) : undefined
         }
@@ -214,7 +214,7 @@ function CompareScene({ scene, name, seat }: { scene: Extract<Scene, { kind: 'co
   const mine = seat === 0 ? scene.first : scene.second
   return (
     <>
-      <Header left={`Only ${name}`} right={`${scene.both} found by both`} />
+      <Header className="cmp" left={`Only ${name}`} right={`${scene.both} found by both`} />
       {scene.rows.map((r, i) => (
         <div key={i} className="moons-row" style={{ '--delay': SEC(0.15 + i * 0.25) } as Vars}>
           {r}

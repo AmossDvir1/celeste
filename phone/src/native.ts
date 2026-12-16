@@ -222,6 +222,21 @@ export const cards = {
   cancel: (push: unknown): Promise<void> => (Native as unknown as { cancelRequests(o: { push: string }): Promise<void> }).cancelRequests({ push: JSON.stringify(push) }).catch(() => undefined)
 }
 
+const OPEN_PART = 768 * 1024
+
+/**
+ * Hands a file to another app: Android lists the ones that can open it and the person picks. It is copied to the app's cache first, in parts (the
+ * bridge to Android takes words, not bytes). Throws a sentence fit to show.
+ */
+export async function openWith(name: string, mime: string, blob: Blob): Promise<void> {
+  const n = Native as unknown as { keepFile(o: { name: string; data: string; first: boolean }): Promise<void>; openFile(o: { name: string; mime: string }): Promise<void> }
+  for (let at = 0, first = true; first || at < blob.size; at += OPEN_PART, first = false) {
+    const bytes = new Uint8Array(await blob.slice(at, at + OPEN_PART).arrayBuffer())
+    await n.keepFile({ name, data: toB64(bytes), first })
+  }
+  await n.openFile({ name, mime })
+}
+
 /** Notification ids are 32-bit numbers; requests have string ids. */
 function idFor(key: string): number {
   let h = 7

@@ -1,6 +1,6 @@
 import type { MoonPattern, Seat } from '@shared/moons'
 import { cn } from '@/lib/cn'
-import { MoonMark } from './MoonsCards'
+import { MoonMark } from './MoonMark'
 import { seatLook, useMoonTheme, type SeatLook } from './look'
 
 /** The two moons of a chat, or none when it is an ordinary one. */

@@ -6,11 +6,13 @@ import { create } from 'zustand'
 import type { AskAnswers, ContextRef } from '@shared/agent'
 import { UNDO_WINDOW_MS, type CorePush, type SessionSummary, type StoredEvent } from '@shared/api'
 import type { ProducedFile } from '@shared/produced'
+import { moonName, otherSeat, type MoonPattern } from '@shared/moons'
 import { EMPTY_QUEUE, type QueueAction, type SendMode } from '@shared/queue'
 import type { PhoneBootstrap, PhoneCancelPush, PhoneModelChoice, PhoneModels, PhoneNewSession, PhoneRequestPush } from '@shared/phone'
 import { PhoneLink, type LinkState, type PhonePairing } from '@shared/phone-client'
 import type { ScheduleSummary } from '@shared/schedule'
 import type { RunSummary } from '@shared/workflow'
+import { endedText } from '@/features/moons/ended'
 import { foldEvents, resolveApproval, resolveAsk } from '@/stores/reduce'
 import type { Session } from '@/stores/types'
 import { cards, clearNotification, discover, handlePhoneRequest, isNative, keepRunning, notificationsAllowed, notify, secure, shareLine } from './native'
@@ -89,6 +91,13 @@ export async function restorePairing(): Promise<void> {
 
 const fresh = (summary: SessionSummary): Session => ({ ...summary, items: [], activity: null, loaded: false, foldedSeq: 0, queue: EMPTY_QUEUE })
 
+/** A short note at the bottom (Toast.tsx). */
+export interface ToastNote {
+  text: string
+  at: number
+  action?: { label: string; run: () => void }
+}
+
 interface AppState {
   pairing: PhonePairing | null
   link: PhoneLink | null
@@ -105,7 +114,7 @@ interface AppState {
   screen: Screen
   nav: Nav
   prefs: Prefs
-  toast: { text: string; at: number; action?: { label: string; run: () => void } } | null
+  toast: ToastNote | null
   /** Set when the computer removed this phone. */
   removed: boolean
   /** The chat menu opened by a long press on Chats, at a point of the screen. Back closes it first. */
@@ -158,6 +167,12 @@ interface AppState {
 let unlisten: (() => void) | null = null
 let offlineSince = 0
 let searching = false
+/** How far the computer's clock is ahead of this phone's, seen from the newest event it pushed. */
+let ahead = 0
+/** The time on the computer, as well as the phone knows it: what it logs is told by its clock. */
+export const computerNow = (): number => Date.now() + ahead
+/** Why a chat with two moons cannot start: Celeste on the computer is from before they did from a phone. */
+export const noMoonsYet = (s: Pick<AppState, 'boot' | 'pairing'>): string => `Celeste on ${s.boot?.computer ?? s.pairing?.computer.name ?? 'your computer'} does not know Two Moons from a phone yet. Restart or update it there.`
 
 export const useApp = create<AppState>((set, get) => ({
   pairing: load<PhonePairing | null>(PAIRING_KEY, null),
@@ -190,6 +205,11 @@ export const useApp = create<AppState>((set, get) => ({
   },
 
   back: () => {
+    const image = document.querySelector<HTMLDialogElement>('dialog.viewer[open]')
+    if (image) {
+      image.close()
+      return true
+    }
     if (get().viewing) {
       set({ viewing: null })
       return true
@@ -303,6 +323,8 @@ export const useApp = create<AppState>((set, get) => ({
       // The open conversation may have moved on while the line was down.
       const screen = get().screen
       if (screen.name === 'chat' && sessions[screen.id]?.loaded) void loadLog(screen.id)
+      const second = screen.name === 'chat' ? sessions[screen.id]?.moons?.childId : undefined
+      if (second) void loadLog(second)
     } catch (err) {
       get().say(err instanceof Error ? err.message : 'Could not reach the computer.')
     }
@@ -311,7 +333,9 @@ export const useApp = create<AppState>((set, get) => ({
   openChat: async (id) => {
     get().go({ name: 'chat', id })
     void clearNotification(id)
-    if (!get().sessions[id]?.loaded) await loadLog(id)
+    const opened = get().sessions[id]
+    if (opened?.moons) ensureLoaded(opened.moons.childId)
+    if (!opened?.loaded) await loadLog(id)
   },
 
   send: async (id, text, attachments, context, mode) => {
@@ -335,9 +359,12 @@ export const useApp = create<AppState>((set, get) => ({
     const link = get().link
     if (!link) return
     try {
+      // An older Celeste would leave the second moon out and make an ordinary chat.
+      if (how?.moons && !get().boot?.moons) throw new Error(noMoonsYet(get()))
       const s = await link.call<SessionSummary>('phone.newChat', text, how ?? { mode: 'chat' }, attachments ?? [])
       set({ sessions: { ...get().sessions, [s.id]: fresh(s) } })
       get().go({ name: 'chat', id: s.id }, 'none')
+      if (s.moons) ensureLoaded(s.moons.childId)
       await loadLog(s.id)
     } catch (err) {
       get().say(err instanceof Error ? err.message : 'Could not start the chat.')
@@ -518,6 +545,7 @@ export const useApp = create<AppState>((set, get) => ({
         return
       }
       case 'event': {
+        ahead = push.stored.at - Date.now()
         tellPerson(push.sessionId, push.stored)
         const s = sessions[push.sessionId]
         if (!s?.loaded) return
@@ -576,6 +604,14 @@ async function readLog(id: string): Promise<void> {
   }
 }
 
+/** The second moon's log, for the sky of its chat. Read once; after that it follows what the computer pushes. */
+function ensureLoaded(id: string): void {
+  if (!useApp.getState().sessions[id]?.loaded && !loading.has(id)) void loadLog(id)
+}
+
+/** The name of a chat's second moon. */
+const secondName = (pattern: MoonPattern): string => moonName(pattern, otherSeat(pattern))
+
 /** A question or approval for the person: a notification when they are not looking at that chat. */
 function tellPerson(sessionId: string, stored: StoredEvent): void {
   const st = useApp.getState()
@@ -583,12 +619,18 @@ function tellPerson(sessionId: string, stored: StoredEvent): void {
   // With Stay connected on, the background service shows them while the app is not on screen.
   if (st.prefs.stay && document.hidden) return
   const e = stored.event
-  const title = st.sessions[sessionId]?.title ?? 'Celeste'
-  const looking = !document.hidden && st.screen.name === 'chat' && st.screen.id === sessionId
+  const s = st.sessions[sessionId]
+  // The second moon's questions belong to its chat: they are shown there (in the sky), under that chat's name.
+  const parent = s?.parentId ? st.sessions[s.parentId] : undefined
+  const home = parent?.moons?.childId === sessionId ? parent : undefined
+  const title = home ? `${home.title} · ${secondName(home.moons!.pattern)}` : (s?.title ?? 'Celeste')
+  const looking = !document.hidden && st.screen.name === 'chat' && (st.screen.id === sessionId || st.screen.id === home?.id)
   if (looking) return
   if (e.type === 'approval.requested') void notify(e.requestId, title, e.detail ? `${e.title}: ${e.detail}` : e.title, { sessionId, requestId: e.requestId, kind: 'approval' })
   else if (e.type === 'ask_user.requested') void notify(e.requestId, title, e.questions[0]?.question ?? 'Celeste has a question for you.', { sessionId, requestId: e.requestId, kind: 'ask' })
-  else if (e.type === 'turn.completed' && document.hidden) void notify(sessionId, title, 'Celeste finished.', { sessionId, kind: 'done' })
+  // Two Moons finish once, at the end of the run, not at each one's turn.
+  else if (e.type === 'moons.ended' && document.hidden) void notify(sessionId, title, e.why === 'agreed' ? 'Both agree it is done.' : endedText(e) || 'Celeste finished.', { sessionId, kind: 'done' })
+  else if (e.type === 'turn.completed' && document.hidden && !s?.moons && !home) void notify(sessionId, title, 'Celeste finished.', { sessionId, kind: 'done' })
 }
 
 /** Looks for the paired computer on the Wi-Fi again, in case it moved to another address. */

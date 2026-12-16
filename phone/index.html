@@ -4,6 +4,8 @@
     <meta charset="utf-8" />
     <meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover, interactive-widget=resizes-content" />
     <meta name="theme-color" content="#080c17" />
+    <!-- The only frame in the app is a page the assistant made (src/FileViewer.tsx). It stays that page: it cannot go to another address. -->
+    <meta http-equiv="Content-Security-Policy" content="frame-src blob:" />
     <title>Celeste</title>
   </head>
   <body>

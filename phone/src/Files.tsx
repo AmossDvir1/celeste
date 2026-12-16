@@ -1,21 +1,36 @@
-import { useEffect, useRef, useState } from 'react'
+import { useRef, useState, type ComponentProps } from 'react'
 import { createPortal } from 'react-dom'
-import { Archive, ChevronRight, File as FileIcon, FileImage, FileSpreadsheet, FileText, Globe, LoaderCircle, RotateCw, X } from 'lucide-react'
-import { fileKind, formatBytes, type FileKind, type ProducedFile } from '@shared/produced'
+import { Archive, ChevronRight, File as FileIcon, FileImage, FileSpreadsheet, FileText, Globe, X } from 'lucide-react'
+import { canOpenFile, fileKind, formatBytes, type FileKind, type ProducedFile } from '@shared/produced'
 import type { PhoneFilePart } from '@shared/phone'
+import { isNative } from './native'
 import { useApp } from './store'
 
 /*
  * Files and pictures the assistant made in a chat (docs/PHONE_PLAN.md, "Files and pictures from the agent"). The chat lists them
- * under the answer; a picture opens in a viewer. The computer sends a file in parts of about 1 MB (`phone.file`), because the relay,
+ * under the answer, and a tap opens one (FileViewer.tsx). The computer sends a file in parts of about 1 MB (`phone.file`), because the relay,
  * the direct link and a Wi-Fi call each refuse one large message, and the phone puts the parts back together here.
  */
 
 const ICON: Record<FileKind, typeof FileText> = { image: FileImage, document: FileText, text: FileText, data: FileSpreadsheet, web: Globe, archive: Archive, other: FileIcon }
-const nameOf = (path: string) => path.slice(path.lastIndexOf('/') + 1)
+export const nameOf = (path: string) => path.slice(path.lastIndexOf('/') + 1)
 
 /** A picture the phone can show: the kinds a WebView draws. */
 export const isPicture = (name: string) => /\.(png|jpe?g|gif|webp|bmp|svg)$/i.test(name)
+
+const WORDS = new Set('txt log csv tsv json jsonc yaml yml xml toml ini cfg js mjs cjs jsx ts tsx css scss less py rb php java kt c h cpp hpp cs go rs swift sh ps1 bat sql r lua dart vue svelte gradle properties gitignore env'.split(' '))
+
+/** How the phone shows a file: a picture, a web page, Markdown, plain words (code too), or not itself (`other`: another app may). */
+export function viewKind(name: string): 'picture' | 'page' | 'markdown' | 'text' | 'other' {
+  if (isPicture(name)) return 'picture'
+  const ext = name.slice(name.lastIndexOf('.') + 1).toLowerCase()
+  if (ext === 'html' || ext === 'htm') return 'page'
+  if (ext === 'md' || ext === 'markdown') return 'markdown'
+  return WORDS.has(ext) ? 'text' : 'other'
+}
+
+/** Whether a tap opens it: shown here, or handed to another app of the phone. */
+const opens = (name: string) => viewKind(name) !== 'other' || (isNative && canOpenFile(name))
 
 const PART_TIMEOUT_MS = 30_000
 const transient = (err: unknown) => err instanceof Error && (err.message.startsWith('Can’t reach') || err.message.includes('did not answer') || err.message === 'timeout')
@@ -41,12 +56,13 @@ const kept = new Map<string, Blob>()
 const KEPT_MAX = 6
 
 /**
- * A file of a chat, part by part. `progress` is called with 0 to 1 as parts arrive. A part that is not answered is asked for again
+ * A file of a chat, part by part. `progress` is called with 0 to 1 as parts arrive. `keep` holds it for the next time (a picture), and one over `max`
+ * bytes is refused. A part that is not answered is asked for again
  * (twice); a file that changes on the computer between parts is refused rather than joined into something that never existed.
  */
-export async function fetchChatFile(sessionId: string, file: ProducedFile, progress: (done: number) => void, signal: AbortSignal): Promise<Blob> {
-  const key = `${sessionId}|${file.path}|${file.size}`
-  const had = kept.get(key)
+export async function fetchChatFile(sessionId: string, path: string, size: number, progress: (done: number) => void, signal: AbortSignal, how: { keep?: boolean; max?: number } = {}): Promise<Blob> {
+  const key = `${sessionId}|${path}|${size}`
+  const had = how.keep ? kept.get(key) : undefined
   if (had) return had
   const link = useApp.getState().link
   if (!link) throw new Error('Not connected to the computer.')
@@ -57,7 +73,7 @@ export async function fetchChatFile(sessionId: string, file: ProducedFile, progr
     for (let attempt = 0; part === null; attempt++) {
       if (signal.aborted) throw new DOMException('Cancelled', 'AbortError')
       try {
-        part = await withTimeout(link.call<PhoneFilePart>('phone.file', sessionId, file.path, n), PART_TIMEOUT_MS)
+        part = await withTimeout(link.call<PhoneFilePart>('phone.file', sessionId, path, n), PART_TIMEOUT_MS)
       } catch (err) {
         if (attempt >= 2 || !transient(err)) throw err instanceof Error && err.message === 'timeout' ? new Error('The computer did not answer. Try again.') : err
       }
@@ -65,17 +81,19 @@ export async function fetchChatFile(sessionId: string, file: ProducedFile, progr
     if (signal.aborted) throw new DOMException('Cancelled', 'AbortError')
     if (first && part.size !== first.size) throw new Error('The file changed on the computer. Try again.')
     first ??= part
+    if (how.max !== undefined && part.size > how.max) throw new Error('That file is too large.')
     chunks.push(bytesOf(part.data) as Uint8Array<ArrayBuffer>)
     progress((n + 1) / part.parts)
     if (n + 1 >= part.parts) break
   }
   const blob = new Blob(chunks, { type: first.mime })
+  if (!how.keep) return blob
   kept.set(key, blob)
   while (kept.size > KEPT_MAX) kept.delete(kept.keys().next().value as string)
   return blob
 }
 
-/** The files the assistant made while answering, under the answer. A picture opens; the rest stay on the computer. */
+/** The files the assistant made while answering, under the answer. A tap opens one. */
 export function FileCards({ sessionId, files, more }: { sessionId: string; files: ProducedFile[]; more: number }) {
   const setViewing = useApp((s) => s.setViewing)
   return (
@@ -83,7 +101,7 @@ export function FileCards({ sessionId, files, more }: { sessionId: string; files
       {files.map((f) => {
         const name = nameOf(f.path)
         const Icon = ICON[fileKind(name)]
-        const pic = isPicture(name)
+        const tap = opens(name)
         const body = (
           <>
             <Icon size={17} />
@@ -92,13 +110,13 @@ export function FileCards({ sessionId, files, more }: { sessionId: string; files
               <div className="d">
                 {formatBytes(f.size)}
                 {f.status === 'added' ? ' · new' : ' · changed'}
-                {!pic && ' · on the computer'}
+                {!tap && ' · on the computer'}
               </div>
             </div>
-            {pic && <ChevronRight size={16} />}
+            {tap && <ChevronRight size={16} />}
           </>
         )
-        return pic ? (
+        return tap ? (
           <button key={f.path} className="m-tool tap" onClick={() => setViewing({ sessionId, file: f })}>
             {body}
           </button>
@@ -113,80 +131,54 @@ export function FileCards({ sessionId, files, more }: { sessionId: string; files
   )
 }
 
-type Load = { phase: 'loading'; done: number } | { phase: 'ready'; url: string } | { phase: 'failed'; message: string }
-
-/** The picture, full screen: fetched part by part with a progress bar, then pinched, dragged and double-tapped to zoom. */
-export function PictureViewer() {
-  const viewing = useApp((s) => s.viewing)
-  const setViewing = useApp((s) => s.setViewing)
-  const [load, setLoad] = useState<Load>({ phase: 'loading', done: 0 })
-  const [attempt, setAttempt] = useState(0)
-  const [bar, setBar] = useState(true)
-
-  useEffect(() => {
-    if (!viewing) return
-    setBar(true)
-    setLoad({ phase: 'loading', done: 0 })
-    const ctl = new AbortController()
-    let url = ''
-    fetchChatFile(viewing.sessionId, viewing.file, (done) => setLoad({ phase: 'loading', done }), ctl.signal).then(
-      (blob) => {
-        if (ctl.signal.aborted) return
-        url = URL.createObjectURL(blob)
-        setLoad({ phase: 'ready', url })
-      },
-      (err: unknown) => {
-        if (ctl.signal.aborted) return
-        setLoad({ phase: 'failed', message: err instanceof Error ? err.message : 'The picture could not be fetched.' })
-      }
-    )
-    return () => {
-      ctl.abort()
-      if (url) URL.revokeObjectURL(url)
-    }
-  }, [viewing, attempt])
-
-  if (!viewing) return null
-  const name = nameOf(viewing.file.path)
-  return createPortal(
-    <div className="viewer" role="dialog" aria-label={name}>
-      {load.phase === 'ready' && <ZoomImage src={load.url} alt={name} onTap={() => setBar((b) => !b)} />}
-      {load.phase === 'loading' && (
-        <div className="viewer-msg">
-          <LoaderCircle className="spin" size={26} />
-          <div>{load.done > 0 ? `Fetching ${Math.round(load.done * 100)}%` : 'Fetching from the computer'}</div>
-          <div className="viewer-track">
-            <div className="viewer-fill" style={{ width: `${Math.max(4, load.done * 100)}%` }} />
-          </div>
-        </div>
-      )}
-      {load.phase === 'failed' && (
-        <div className="viewer-msg">
-          <div>{load.message}</div>
-          <button className="btn" onClick={() => setAttempt((n) => n + 1)}>
-            <RotateCw size={16} /> Try again
-          </button>
-        </div>
-      )}
-      <div className={`viewer-bar${bar || load.phase !== 'ready' ? '' : ' hide'}`}>
-        <div className="grow">
-          <div className="l">{name}</div>
-          <div className="d">{formatBytes(viewing.file.size)}</div>
-        </div>
-        <button className="iconbtn" aria-label="Close" onClick={() => setViewing(null)}>
-          <X size={22} />
-        </button>
-      </div>
-    </div>,
-    document.body
-  )
-}
-
 const MAX_ZOOM = 8
 const clamp = (v: number, lo: number, hi: number) => Math.min(hi, Math.max(lo, v))
 
+export function MarkdownImage({ src, alt = '', title }: ComponentProps<'img'>) {
+  const dialog = useRef<HTMLDialogElement>(null)
+  const [open, setOpen] = useState(false)
+  const [bar, setBar] = useState(true)
+  if (!src || typeof src !== 'string') return <>{alt}</>
+  return (
+    <>
+      <button
+        type="button"
+        className="image-preview"
+        aria-label={alt ? `View full screen: ${alt}` : 'View image full screen'}
+        onClick={(e) => {
+          e.preventDefault()
+          setBar(true)
+          setOpen(true)
+        }}
+      >
+        <img src={src} alt={alt} title={title} />
+      </button>
+      {open && createPortal(
+        <dialog
+          className="viewer"
+          aria-label={alt || 'Image'}
+          ref={(el) => {
+            dialog.current = el
+            if (el && !el.open) el.showModal()
+          }}
+          onClose={() => setOpen(false)}
+        >
+          <ZoomImage src={src} alt={alt} onTap={() => setBar((b) => !b)} />
+          <div className={`viewer-bar${bar ? '' : ' hide'}`}>
+            <div className="grow l">{alt}</div>
+            <button className="iconbtn" aria-label="Close image" onClick={() => dialog.current?.close()}>
+              <X size={22} />
+            </button>
+          </div>
+        </dialog>,
+        document.body
+      )}
+    </>
+  )
+}
+
 /** An image that zooms with two fingers, drags when zoomed, and zooms in and out on a double tap. One tap is `onTap`. */
-function ZoomImage({ src, alt, onTap }: { src: string; alt: string; onTap: () => void }) {
+export function ZoomImage({ src, alt, onTap }: { src: string; alt: string; onTap: () => void }) {
   const box = useRef<HTMLDivElement>(null)
   const img = useRef<HTMLImageElement>(null)
   // Scale and offset from the middle of the box; kept out of React state so a gesture never waits for a render.

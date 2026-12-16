@@ -8,7 +8,7 @@
 const COLUMN = 820
 
 export interface SkyLayout {
-  /** Narrow: the moons are above the card, not beside it. */
+  /** The moons are above the cards, not beside them. */
   phone: boolean
   H: number
   /** From the edges to the caption, the track and the card's outer edge. */
@@ -19,6 +19,8 @@ export interface SkyLayout {
   cx: number
   cy: number
   rx: number
+  /** How far the orbit goes up and down. */
+  ry: number
   r: number
   /** When they talk: how far each is from its edge, their height, and the box of the conversation between them. */
   talk: { x: number; y: number; left: number; right: number; top: number; bottom: number }
@@ -34,6 +36,7 @@ export function skyLayout(W: number, windowHeight: number): SkyLayout {
       cx: W / 2,
       cy: 84,
       rx: 86,
+      ry: 15,
       r: 27,
       talk: { x: 56, y: 336 - 78, left: 12, right: 12, top: 8, bottom: 124 }
     }
@@ -52,8 +55,30 @@ export function skyLayout(W: number, windowHeight: number): SkyLayout {
     cx,
     cy: low ? 112 : 136,
     rx: wide ? 92 : 86,
+    ry: 30,
     r: low ? 35 : wide ? 41 : 37,
     talk: { x, y: low ? 146 : 180, left: x + 78, right: x + 78, top: 8, bottom: 44 }
+  }
+}
+
+/**
+ * The sky on a phone's screen, which is as narrow as it is short of room: its height goes with what it shows. One moon works: both are small, beside the
+ * card. Two work: above their cards. They talk: the conversation has the width, and they stand under it.
+ */
+export function touchSky(W: number, stage: 'one' | 'two' | 'both' | 'talk'): SkyLayout {
+  const above = stage === 'two'
+  const H = stage === 'talk' ? 304 : above ? 268 : 204
+  return {
+    phone: above,
+    H,
+    pad: 14,
+    card: above ? { top: 116, height: 112, left: 12, side: 12 } : { top: 12, height: 148, left: 156, side: 12 },
+    cx: above ? W / 2 : 78,
+    cy: above ? 66 : 94,
+    rx: 38,
+    ry: 18,
+    r: above || stage === 'talk' ? 24 : 26,
+    talk: { x: 46, y: H - 62, left: 10, right: 10, top: 4, bottom: 98 }
   }
 }
 

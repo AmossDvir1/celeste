@@ -18,6 +18,7 @@ import android.provider.Settings;
 import android.util.Base64;
 
 import androidx.core.content.ContextCompat;
+import androidx.core.content.FileProvider;
 
 import com.getcapacitor.JSArray;
 import com.getcapacitor.JSObject;
@@ -26,6 +27,8 @@ import com.getcapacitor.PluginCall;
 import com.getcapacitor.PluginMethod;
 import com.getcapacitor.annotation.CapacitorPlugin;
 
+import java.io.File;
+import java.io.FileOutputStream;
 import java.net.Inet4Address;
 import java.net.InetAddress;
 import java.nio.charset.StandardCharsets;
@@ -348,6 +351,66 @@ public class CelesteNativePlugin extends Plugin {
     public void openAccessibility(PluginCall call) {
         getContext().startActivity(new Intent(android.provider.Settings.ACTION_ACCESSIBILITY_SETTINGS).addFlags(Intent.FLAG_ACTIVITY_NEW_TASK));
         call.resolve();
+    }
+
+    /** Where a file waits for the app that opens it: the app's own cache, emptied when the next one comes. */
+    private File openedDir() {
+        return new File(getContext().getCacheDir(), "opened");
+    }
+
+    /** The file's own name and nothing more: what the computer calls it never names a folder here. */
+    private static String plainName(String name) {
+        String n = name == null ? "" : name.replaceAll("[\\\\/:*?\"<>|\\x00-\\x1f]", "_");
+        while (n.startsWith(".")) n = n.substring(1);
+        if (n.length() > 120) n = n.substring(n.length() - 120);
+        return n.isEmpty() ? "file" : n;
+    }
+
+    /** One part of a file that is about to be opened with another app (see openFile). */
+    @PluginMethod
+    public void keepFile(PluginCall call) {
+        boolean first = Boolean.TRUE.equals(call.getBoolean("first", false));
+        try {
+            File dir = openedDir();
+            if (first) {
+                File[] old = dir.listFiles();
+                if (old != null) for (File f : old) f.delete();
+                dir.mkdirs();
+            }
+            try (FileOutputStream out = new FileOutputStream(new File(dir, plainName(call.getString("name"))), !first)) {
+                out.write(Base64.decode(call.getString("data", ""), Base64.DEFAULT));
+            }
+            call.resolve();
+        } catch (Exception e) {
+            call.reject("The file could not be kept on the phone.");
+        }
+    }
+
+    /** Opens the file kept above with an app the person picks. That app may read this one file. Never an app to install. */
+    @PluginMethod
+    public void openFile(PluginCall call) {
+        String name = plainName(call.getString("name"));
+        File file = new File(openedDir(), name);
+        int dot = name.lastIndexOf('.');
+        String ext = dot < 0 ? "" : name.substring(dot + 1).toLowerCase(java.util.Locale.ROOT);
+        String mime = android.webkit.MimeTypeMap.getSingleton().getMimeTypeFromExtension(ext);
+        if (mime == null) mime = call.getString("mime", "");
+        if (mime == null || mime.isEmpty()) mime = "application/octet-stream";
+        if (!file.isFile() || ext.startsWith("apk") || ext.equals("xapk") || mime.equals("application/vnd.android.package-archive")) {
+            call.reject("This file cannot be opened on the phone.");
+            return;
+        }
+        try {
+            Uri uri = FileProvider.getUriForFile(getContext(), getContext().getPackageName() + ".fileprovider", file);
+            Intent view = new Intent(Intent.ACTION_VIEW).setDataAndType(uri, mime).addFlags(Intent.FLAG_GRANT_READ_URI_PERMISSION);
+            view.setClipData(ClipData.newRawUri("", uri));
+            Intent pick = Intent.createChooser(view, "Open with").addFlags(Intent.FLAG_GRANT_READ_URI_PERMISSION);
+            if (getActivity() != null) getActivity().startActivity(pick);
+            else getContext().startActivity(pick.addFlags(Intent.FLAG_ACTIVITY_NEW_TASK));
+            call.resolve();
+        } catch (Exception e) {
+            call.reject("No app could open this file.");
+        }
     }
 
     /** Opens Celeste's App info page, where Android's "Allow restricted settings" lives. */

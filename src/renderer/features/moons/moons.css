@@ -11,7 +11,8 @@
   position: relative;
   flex: none;
   height: 0;
-  overflow: hidden;
+  /* Clipped, not hidden: a hidden box can still be scrolled (by focus, or a scroll into view), and the second card waits beside it. */
+  overflow: clip;
   transition: height 0.7s cubic-bezier(0.3, 0.8, 0.2, 1);
 }
 
@@ -85,8 +86,15 @@
   text-overflow: ellipsis;
   white-space: nowrap;
 }
-.moons-cap-label.is-still {
+.moons-cap-label .is-still,
+.moons-line-text.is-still {
   color: var(--c-ink);
+}
+.moons-line-text {
+  min-width: 0;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
 }
 
 .moons-track {
@@ -306,6 +314,12 @@
   color: var(--c-ink-faint);
   font-style: normal;
   font-weight: 400;
+}
+.moons-plus {
+  color: var(--c-success);
+}
+.moons-minus {
+  color: var(--c-danger);
 }
 .moons-ln {
   height: 17px;
@@ -628,6 +642,53 @@
   text-overflow: ellipsis;
   white-space: nowrap;
   animation: moons-fade 0.4s ease-out var(--delay) both;
+}
+
+/* On a phone's screen: everything a little closer, and the steps as dots. */
+.moons-touch .moons-canvas {
+  -webkit-mask-image: linear-gradient(to right, transparent, #000 18px, #000 calc(100% - 18px), transparent), linear-gradient(transparent, #000 16px, #000 82%, transparent);
+  mask-image: linear-gradient(to right, transparent, #000 18px, #000 calc(100% - 18px), transparent), linear-gradient(transparent, #000 16px, #000 82%, transparent);
+}
+.moons-touch .moons-sc {
+  padding: 9px 12px;
+}
+.moons-touch .moons-bb {
+  font-size: 14.5px;
+}
+.moons-touch .moons-cap {
+  bottom: 8px;
+  font-size: 13px;
+}
+.moons-touch .moons-sum b {
+  font-size: 19px;
+  font-weight: 400;
+}
+/* The number both found is between the moons already. */
+.moons-touch .moons-f.cmp em {
+  display: none;
+}
+.moons-touch .moons-row {
+  display: -webkit-box;
+  white-space: normal;
+  -webkit-box-orient: vertical;
+  -webkit-line-clamp: 2;
+}
+.moons-touch .moons-btn {
+  min-height: 38px;
+  padding: 5px 16px;
+  border-radius: 19px;
+  font-size: 14px;
+}
+.moons-track.dots {
+  gap: 7px;
+}
+.moons-track.dots span {
+  position: absolute;
+  width: 1px;
+  height: 1px;
+  overflow: hidden;
+  clip-path: inset(50%);
+  white-space: nowrap;
 }
 
 /* Calm: no decoration moves. Phases, names and scenes still change, because they are information. */

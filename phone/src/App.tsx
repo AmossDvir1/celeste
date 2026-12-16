@@ -1,12 +1,12 @@
 import { useEffect } from 'react'
-import { Info } from 'lucide-react'
 import { useApp } from './store'
 import { Setup } from './screens/Setup'
 import { Home } from './screens/Home'
 import { Chat, NewChat } from './screens/Chat'
 import { GlowDefs } from './ui'
 import { CardSheet } from './CardSheet'
-import { PictureViewer } from './Files'
+import { FileViewer } from './FileViewer'
+import { Toast } from './Toast'
 
 function useTheme() {
   const pref = useApp((s) => s.prefs.theme)
@@ -37,18 +37,8 @@ export function App() {
         {screen.name === 'new' && <NewChat />}
       </div>
       <CardSheet />
-      <PictureViewer />
-      {toast && (
-        <div className="toast" key={toast.at}>
-          <Info size={18} />
-          <span>{toast.text}</span>
-          {toast.action && (
-            <button className="toast-act" onClick={toast.action.run}>
-              {toast.action.label}
-            </button>
-          )}
-        </div>
-      )}
+      <FileViewer />
+      {toast && <Toast key={toast.at} toast={toast} />}
     </div>
   )
 }

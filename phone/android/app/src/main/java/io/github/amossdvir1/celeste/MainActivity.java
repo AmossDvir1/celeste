@@ -2,8 +2,11 @@ package io.github.amossdvir1.celeste;
 
 import android.content.Intent;
 import android.os.Bundle;
+import android.webkit.WebResourceRequest;
+import android.webkit.WebView;
 
 import com.getcapacitor.BridgeActivity;
+import com.getcapacitor.BridgeWebViewClient;
 
 public class MainActivity extends BridgeActivity {
     /** Whether the app is on screen. The background service leaves notifications to the app while it is. */
@@ -13,6 +16,16 @@ public class MainActivity extends BridgeActivity {
     public void onCreate(Bundle savedInstanceState) {
         registerPlugin(CelesteNativePlugin.class);
         super.onCreate(savedInstanceState);
+        // A page an assistant made is shown in a frame (phone/src/FileViewer.tsx). A frame may not start apps of the phone by itself (tel:, intent:
+        // and the like, which Capacitor would hand to Android): only the app's own page may.
+        if (getBridge() != null) getBridge().setWebViewClient(new BridgeWebViewClient(getBridge()) {
+            @Override
+            public boolean shouldOverrideUrlLoading(WebView view, WebResourceRequest request) {
+                if (request.isForMainFrame()) return super.shouldOverrideUrlLoading(view, request);
+                String scheme = request.getUrl().getScheme();
+                return scheme == null || !(scheme.equals("blob") || scheme.equals("http") || scheme.equals("https") || scheme.equals("about") || scheme.equals("data"));
+            }
+        });
         if (savedInstanceState == null) shared(getIntent());
     }
 

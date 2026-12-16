@@ -3,9 +3,11 @@ import { createPortal } from 'react-dom'
 import { AlarmClock, AppWindow, Bell, CalendarClock, CalendarDays, ChevronRight, Hand, Code2, Images, Laptop, MapPin, MessageSquare, Monitor, Moon, Pencil, Phone, Pin, PinOff, Play, Plus, Search, ShieldOff, Smartphone, Sun, Trash2, Unplug, Wifi, Workflow } from 'lucide-react'
 import type { Session } from '@/stores/types'
 import { abilities, appVersion, notificationsAllowed, type AbilityState } from '../native'
+import { PATTERNS } from '@shared/moons'
 import type { PhoneWorkflow } from '@shared/phone'
 import { NeverAppsSheet } from '../NeverApps'
 import { RunSheet, StartSheet } from '../WorkflowSheets'
+import { MoonsDots, moonsDoing, moonsParent } from '../Moons'
 import { askNotifications, useApp, type Tab } from '../store'
 import { Arc, Logo, Shimmer, buzz, greeting, rise, when } from '../ui'
 import { DeleteSheet } from './Chat'
@@ -19,7 +21,7 @@ export function Home({ tab }: { tab: Tab }) {
   const arc = useRef<HTMLDivElement>(null)
   const [scrolled, setScrolled] = useState(false)
   const [compact, setCompact] = useState(false)
-  const waiting = useMemo(() => Object.values(sessions).filter((s) => s.status === 'waiting').length, [sessions])
+  const waiting = useMemo(() => new Set(Object.values(sessions).filter((s) => s.status === 'waiting').map((s) => moonsParent(sessions, s) ?? s)).size, [sessions])
   const busy = useMemo(() => Object.values(sessions).some((s) => s.status === 'working'), [sessions])
   const title = { chats: 'Chats', workflows: 'Workflows', phone: 'This phone' }[tab]
   const online = linkState === 'connected'
@@ -132,7 +134,8 @@ function Chats() {
   const list = useMemo(() => matching.filter((s) => !s.parentId), [matching])
   const pinned = useMemo(() => list.filter((s) => s.pinnedAt != null).sort((a, b) => (b.pinnedAt ?? 0) - (a.pinnedAt ?? 0)), [list])
   const rest = list.filter((s) => s.pinnedAt == null)
-  const waiting = matching.filter((s) => s.status === 'waiting')
+  // The second moon's question is answered in its chat, so that is the one counted and opened.
+  const waiting = [...new Set(matching.filter((s) => s.status === 'waiting').map((s) => moonsParent(sessions, s) ?? s))]
   const today = new Date().setHours(0, 0, 0, 0)
   const groups: [string, Session[]][] = [
     ['Today', rest.filter((s) => s.updatedAt >= today)],
@@ -295,7 +298,7 @@ function ChatRow({ s, pinned, i, onOpen, onHold }: { s: Session; pinned: boolean
         onOpen(e.currentTarget, s.id)
       }}
     >
-      <span className={`avatar${s.status === 'waiting' ? ' needs-av' : ''}`}>{s.mode === 'develop' ? <Code2 size={18} /> : <MessageSquare size={18} />}</span>
+      <span className={`avatar${s.status === 'waiting' ? ' needs-av' : ''}`}>{s.moons ? <MoonsDots pattern={s.moons.pattern} /> : s.mode === 'develop' ? <Code2 size={18} /> : <MessageSquare size={18} />}</span>
       <div style={{ flex: 1, minWidth: 0 }}>
         <div className="top">
           {pinned && <Pin size={12} className="pin-ic" role="img" aria-label="Pinned" />}
@@ -398,7 +401,9 @@ function WorkingDot() {
 }
 
 function Preview({ s }: { s: Session }) {
-  if (s.status === 'waiting')
+  const doing = useApp((st) => moonsDoing(st.sessions, s))
+  const asks = useApp((st) => !!s.moons && st.sessions[s.moons.childId]?.status === 'waiting')
+  if (s.status === 'waiting' || asks)
     return (
       <div className="prev needs-t">
         <span className="dot pink" style={{ width: 7, height: 7 }} />
@@ -408,11 +413,11 @@ function Preview({ s }: { s: Session }) {
   if (s.status === 'working')
     return (
       <div className="prev accent-t">
-        <Shimmer>Working…</Shimmer>
+        <Shimmer>{doing ?? 'Working…'}</Shimmer>
       </div>
     )
   const where = s.mode === 'develop' ? (s.cwd?.split(/[\\/]/).filter(Boolean).pop() ?? 'Develop') + (s.branch ? ` · ${s.branch}` : '') : 'Chat'
-  return <div className="prev">{where}</div>
+  return <div className="prev">{s.moons ? `${PATTERNS[s.moons.pattern].label} · ${where}` : where}</div>
 }
 
 function Runs() {

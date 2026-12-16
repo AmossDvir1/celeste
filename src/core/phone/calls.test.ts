@@ -291,6 +291,44 @@ describe('phone calls', () => {
       expect(created[2]).toMatchObject({ effort: null })
     })
 
+    it('starts a chat with two moons: the same model for both, or one of its own for the other', async () => {
+      const { api, created } = withModels([summary({ id: 'a', vendor: 'claude', model: 'claude:opus', effort: 'high' })], { claude: { account: 'k', method: 'key' }, copilot: { account: 'me', method: 'browser' } })
+      const call = phoneCalls(() => api, () => 'PC')
+      await call('phone.newChat', ['Build it', { mode: 'chat', moons: { pattern: 'build' } }])
+      expect(created[0]).toMatchObject({ vendor: 'claude', model: 'claude:opus', moons: { pattern: 'build', vendor: 'claude', model: 'claude:opus', effort: 'high' } })
+      await call('phone.newChat', ['Build it', { mode: 'chat', model: 'claude:opus', effort: 'low', moons: { pattern: 'bug', model: 'auto' } }])
+      expect(created[1]).toMatchObject({ vendor: 'claude', model: 'claude:opus', effort: 'low', moons: { pattern: 'bug', vendor: 'copilot', model: 'auto', effort: null } })
+      await call('phone.newChat', ['hi', { mode: 'chat' }])
+      expect(created[2]).not.toHaveProperty('moons')
+    })
+
+    it('a new chat is like the newest one the person started: never like a second moon or a helper, and never in plan mode', async () => {
+      const mine = summary({ id: 'mine', vendor: 'claude', model: 'claude:opus', effort: 'high', approval: 'auto', updatedAt: 10 })
+      const reviewer = summary({ id: 'kid', vendor: 'copilot', model: 'auto', effort: null, approval: 'plan', updatedAt: 20, parentId: 'mine' })
+      const reviews = summary({ id: 'two', vendor: 'copilot', model: 'auto', effort: null, approval: 'plan', updatedAt: 30, moons: { pattern: 'reviews', childId: 'x' } })
+      const on = { claude: { account: 'k', method: 'key' as const }, copilot: { account: 'me', method: 'browser' as const } }
+      const first = withModels([mine, reviewer, reviews], on)
+      await phoneCalls(() => first.api, () => 'PC')('phone.newChat', ['Build it', { mode: 'chat', moons: { pattern: 'build' } }])
+      expect(first.created[0]).toMatchObject({ vendor: 'claude', model: 'claude:opus', approval: 'auto', moons: { pattern: 'build', model: 'claude:opus' } })
+      // A chat the person put in plan mode gives its model, and the person's default for how it asks.
+      const second = withModels([summary({ ...mine, approval: 'plan' })], on)
+      await phoneCalls(() => second.api, () => 'PC')('phone.newChat', ['Build it', { mode: 'chat' }])
+      expect(second.created[0]).toMatchObject({ model: 'claude:opus', approval: 'ask' })
+    })
+
+    it('tells a phone that it can start two moons', async () => {
+      const { api } = withModels([], {})
+      expect(await phoneCalls(() => api, () => 'PC')('phone.hello', [])).toMatchObject({ moons: true })
+    })
+
+    it('refuses two moons it does not know, or a model the computer does not offer, before making anything', async () => {
+      const { api, created } = withModels([], { claude: { account: 'k', method: 'key' } })
+      const call = phoneCalls(() => api, () => 'PC')
+      await expect(call('phone.newChat', ['x', { mode: 'chat', moons: { pattern: 'takeover' } }])).rejects.toThrow(/does not know/)
+      await expect(call('phone.newChat', ['x', { mode: 'chat', moons: { pattern: 'build', model: 'auto' } }])).rejects.toThrow(/not available/)
+      expect(created).toHaveLength(0)
+    })
+
     it('refuses a model that is not offered, before making anything', async () => {
       const { api, created, sent } = withModels([], { claude: { account: 'k', method: 'key' } })
       await expect(phoneCalls(() => api, () => 'PC')('phone.newChat', ['hi', { mode: 'chat', model: 'auto' }])).rejects.toThrow(/not available/)

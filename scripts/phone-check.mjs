@@ -4,7 +4,7 @@
 // sends from the phone, starts a new chat from the phone, approves a command from the phone, and is cut off when removed.
 //   npm run verify:phone
 import { createServer } from 'node:http'
-import { mkdtempSync, readFileSync, rmSync, existsSync } from 'node:fs'
+import { mkdtempSync, readFileSync, rmSync, existsSync, writeFileSync } from 'node:fs'
 import { tmpdir } from 'node:os'
 import { extname, join, resolve } from 'node:path'
 import { FakeAnthropic } from '../src/core/adapters/claude/fake-anthropic.ts'
@@ -33,6 +33,23 @@ const site = createServer((req, res) => {
 await new Promise((r) => site.listen(0, '127.0.0.1', r))
 const phoneUrl = `http://127.0.0.1:${site.address().port}/`
 
+// Files as an assistant makes them in a chat's own folder: a page with its styles and script beside it, notes, data, and a document.
+const makerDir = mkdtempSync(join(tmpdir(), 'celeste-phone-maker-'))
+const maker = join(makerDir, 'make.cjs')
+const PAGE = `<!doctype html><html><head><title>Demo</title><link rel="stylesheet" href="css/look.css"></head><body><h1>Demo page</h1><p id="s">no script</p><p id="b">no script beside</p>
+<a id="out" href="https://example.com/away">Away</a> <a id="tel" href="tel:123">Call</a><script>localStorage.setItem('n', '7'); document.getElementById('s').textContent = 'stored ' + localStorage.getItem('n')</script><script src="beside.js"></script></body></html>`
+writeFileSync(
+  maker,
+  `const fs = require('fs'); fs.mkdirSync('css', { recursive: true })
+fs.writeFileSync('demo.html', ${JSON.stringify(PAGE)})
+fs.writeFileSync('css/look.css', 'h1 { color: rgb(1, 130, 60) }')
+fs.writeFileSync('beside.js', "document.getElementById('b').textContent = 'script beside ran'")
+fs.writeFileSync('notes.md', '# Notes heading\\n\\n- one **bold** point\\n')
+fs.writeFileSync('data.json', '{ "answer": 42 }')
+fs.writeFileSync('report.pdf', '%PDF-1.4 not really')
+console.log('files-made')`
+)
+
 const api = new FakeAnthropic((r) => {
   if (r.last.kind === 'tool_result') return [{ type: 'text', text: `Finished: ${r.last.text.trim()}` }]
   // A command that changes something, so Claude Code asks first (it runs read-only ones like echo without asking).
@@ -44,6 +61,7 @@ const api = new FakeAnthropic((r) => {
   // (The helper's task is asked first: the line Celeste adds to it names the chat that started it, whose name has the words PHONE HELPER in it.)
   if (r.last.text.includes('TASK PHONE')) return [{ type: 'tool_use', name: 'Bash', input: { command: 'mkdir made-by-helper && echo helper-from-the-phone', description: 'Make a folder' } }]
   if (r.last.text.includes('PHONE HELPER')) return [{ type: 'tool_use', name: 'mcp__celeste-devices__agent_start', input: { task: 'TASK PHONE please make the folder', title: 'Phoner', wait: true } }]
+  if (r.last.text.includes('MAKE FILES')) return [{ type: 'tool_use', name: 'Bash', input: { command: `node "${maker.replaceAll('\\', '/')}"`, description: 'Make the files' } }]
   if (r.last.text.includes('RUN IT')) return [{ type: 'tool_use', name: 'Bash', input: { command: 'mkdir made-on-approval && echo approved-from-the-phone', description: 'Make a folder' } }]
   // A diagram, a chart, steps and a drawing: the phone draws them too (phone/src/Pictures.tsx), and never shows their source.
   if (r.last.text.includes('DRAW FOR PHONE')) {
@@ -444,6 +462,99 @@ try {
   const shown = await answer.innerText()
   check('never the source of any of them', !/FORMSRC|SERVERSRC|SKETCHSRC|flowchart|mermaid|excalidraw|"shapes"|"steps"/.test(shown), shown)
   check('while an ordinary code block is still code', /const plain = 1/.test(shown))
+
+  console.log('\n# Files the assistant made, opened on the phone')
+  await phone.getByRole('button', { name: 'Back' }).click()
+  await phone.getByRole('button', { name: /New chat/ }).click()
+  await phone.getByPlaceholder('Message Celeste').fill('MAKE FILES please')
+  await phone.getByRole('button', { name: 'Send', exact: true }).click()
+  await phone.getByRole('button', { name: 'Approve' }).click({ timeout: 90_000 })
+  await phone.getByText(/Finished: files-made/).waitFor({ timeout: 90_000 })
+  await phone.locator('.filecards').waitFor({ timeout: 15_000 })
+  check('the files are cards under the answer, and those the phone can show open with a tap', (await phone.locator('.filecards button').count()) >= 4 && (await phone.getByRole('button', { name: /demo\.html/ }).count()) === 1, await phone.locator('.filecards').innerText())
+  check('a document waits on the computer where there is no Android to open it', (await phone.getByRole('button', { name: /report\.pdf/ }).count()) === 0 && /on the computer/.test(await phone.locator('.filecards').innerText()))
+  await phone.getByRole('button', { name: /demo\.html/ }).click()
+  const pageView = phone.getByRole('dialog', { name: 'demo.html' })
+  const frame = pageView.frameLocator('iframe.viewer-page')
+  await frame.getByRole('heading', { name: 'Demo page' }).waitFor({ timeout: 20_000 })
+  check('a web page is shown as a page, and its script runs, storage included', (await frame.locator('#s').innerText()) === 'stored 7', await frame.locator('#s').innerText())
+  check('with the styles and the script beside it', (await frame.locator('h1').evaluate((e) => getComputedStyle(e).color)) === 'rgb(1, 130, 60)' && (await frame.locator('#b').innerText()) === 'script beside ran', await frame.locator('#b').innerText())
+  // What the page may not do. The address is one that answers (the phone app's own), so only the policy can be what stops it.
+  const reach = await frame.locator('body').evaluate(async (b, url) => {
+    const tryIt = async (fn) => {
+      try {
+        await fn()
+        return 'could'
+      } catch (err) {
+        return 'not'
+      }
+    }
+    return {
+      app: await tryIt(() => parent.document.title),
+      storage: await tryIt(() => parent.localStorage.length),
+      top: await tryIt(() => void (top.location.href = 'https://example.com/')),
+      near: await tryIt(() => fetch(url, { mode: 'no-cors' })),
+      image: await new Promise((r) => {
+        const i = new Image()
+        i.onload = () => r('could')
+        i.onerror = () => r('not')
+        i.src = url + 'assets/x.png'
+      }),
+      bridge: typeof window.androidBridge + typeof window.Capacitor
+    }
+  }, phoneUrl)
+  check('it cannot reach the app, its storage, or anything on this phone or the Wi-Fi', reach.app === 'not' && reach.storage === 'not' && reach.near === 'not' && reach.image === 'not' && reach.bridge === 'undefinedundefined' && phone.url().startsWith(phoneUrl), JSON.stringify(reach))
+  await frame.locator('body').evaluate((b, url) => { location.href = url }, phoneUrl).catch(() => undefined)
+  await page.waitForTimeout(600)
+  check('and its frame cannot go to another address', !phone.frames().some((f) => f !== phone.mainFrame() && f.url().startsWith(phoneUrl)), phone.frames().map((f) => f.url()).join(' '))
+  await pageView.getByRole('button', { name: 'Close' }).click()
+  await phone.getByRole('button', { name: /demo\.html/ }).click()
+  await frame.getByRole('heading', { name: 'Demo page' }).waitFor({ timeout: 20_000 })
+  await phone.screenshot({ path: join(root, 'scripts', '.output', 'phone-file-page.png') })
+  await pageView.getByRole('button', { name: 'Close' }).click()
+  await pageView.waitFor({ state: 'detached' })
+  await phone.getByRole('button', { name: /notes\.md/ }).click()
+  const notes = phone.getByRole('dialog', { name: 'notes.md' })
+  await notes.getByRole('heading', { name: 'Notes heading' }).waitFor({ timeout: 15_000 })
+  check('Markdown is shown as it reads', (await notes.locator('strong').innerText()) === 'bold')
+  await page.waitForTimeout(400)
+  await phone.screenshot({ path: join(root, 'scripts', '.output', 'phone-file-notes.png') })
+  await notes.getByRole('button', { name: 'Close' }).click()
+  await phone.getByRole('button', { name: /data\.json/ }).click()
+  const data = phone.getByRole('dialog', { name: 'data.json' })
+  await data.getByText('"answer": 42').waitFor({ timeout: 15_000 })
+  check('data and code are shown as words', true)
+  await data.getByRole('button', { name: 'Close' }).click()
+
+  console.log('\n# A note at the bottom, swiped away')
+  await phone.getByRole('button', { name: 'Delete this chat' }).click()
+  await phone.getByRole('dialog', { name: 'Delete this chat?' }).getByRole('button', { name: 'Delete' }).click()
+  const toast = phone.locator('.toast')
+  await toast.waitFor({ timeout: 10_000 })
+  await phone.locator('.fab').waitFor({ timeout: 10_000 })
+  await page.waitForTimeout(700)
+  const [note, fab] = [await toast.boundingBox(), await phone.locator('.fab').boundingBox()]
+  check('it is above the New chat button, not on it', !!note && !!fab && note.y + note.height <= fab.y, JSON.stringify({ note, fab }))
+  await phone.screenshot({ path: join(root, 'scripts', '.output', 'phone-toast.png') })
+  const swipe = async (dx, dy) => {
+    const b = await toast.boundingBox()
+    await phone.mouse.move(b.x + 60, b.y + b.height / 2)
+    await phone.mouse.down()
+    for (let i = 1; i <= 6; i++) {
+      await phone.mouse.move(b.x + 60 + (dx * i) / 6, b.y + b.height / 2 + (dy * i) / 6)
+      await page.waitForTimeout(30)
+    }
+    await phone.mouse.up()
+    await page.waitForTimeout(450)
+  }
+  await swipe(20, 0)
+  const back = await toast.boundingBox()
+  check('a small pull springs back', !!back && Math.abs(back.x - note.x) < 2, JSON.stringify(back))
+  await swipe(150, 0)
+  check('a swipe takes it away at once', (await toast.count()) === 0)
+  // The part after this starts in a chat.
+  await phone.locator('.chatitem').first().click()
+  await phone.getByRole('button', { name: 'Back' }).waitFor({ timeout: 10_000 })
 
   console.log('\n# Schedules on the phone')
   const call = (method, ...params) => page.evaluate(([m, p]) => window.celeste.core.call(m, p), [method, params])

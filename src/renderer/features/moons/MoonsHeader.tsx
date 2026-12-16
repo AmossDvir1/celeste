@@ -5,7 +5,7 @@ import { Popover } from '@/components/menu'
 import { ModelControls } from '@/features/chat/controls'
 import { useSessions } from '@/stores/sessions'
 import type { Session } from '@/stores/types'
-import { MoonMark } from './MoonsCards'
+import { MoonMark } from './MoonMark'
 import { seatLook, useMoonTheme } from './look'
 
 /**

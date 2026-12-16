@@ -1,24 +1,13 @@
 import { memo, useState } from 'react'
 import { Check, CheckCheck, ChevronRight, CircleAlert, X } from 'lucide-react'
-import type { Finding, MoonPattern, MoonRole } from '@shared/moons'
+import type { Finding, MoonPattern } from '@shared/moons'
 import { cn } from '@/lib/cn'
 import type { MoonsMessage, TimelineItem } from '@/stores/types'
-import { seatLook, useMoonAvatar, useMoonTheme } from './look'
-import { roleColor } from './palette'
+import { endedText } from './ended'
+import { seatLook, useMoonTheme } from './look'
+import { MoonMark } from './MoonMark'
 
 type Item<K extends TimelineItem['kind']> = Extract<TimelineItem, { kind: K }>
-
-/** A moon's face, or a plain round dot in its color while the picture is not ready or WebGL is not there. */
-export function MoonMark({ role, second, size = 22, className }: { role: MoonRole; second: boolean; size?: number; className?: string }) {
-  const url = useMoonAvatar(role, second)
-  const theme = useMoonTheme()
-  const mid = roleColor(role, second, theme).mid
-  return url ? (
-    <span aria-hidden className={cn('inline-block shrink-0 bg-contain bg-center bg-no-repeat', className)} style={{ width: size, height: size, backgroundImage: `url(${url})` }} />
-  ) : (
-    <span aria-hidden className={cn('inline-block shrink-0 rounded-full', className)} style={{ width: Math.round(size * 0.6), height: Math.round(size * 0.6), margin: Math.round(size * 0.2), background: mid }} />
-  )
-}
 
 /** The message bubble's color: the moon's own at about 20% over the raised surface. */
 const bubbleColor = (g: string): string => `color-mix(in srgb, rgb(${g}) 20%, var(--c-raised))`
@@ -221,28 +210,7 @@ export const MoonsCompareCard = memo(function MoonsCompareCard({ item, pattern }
 /* ---------- how a run ended ---------- */
 
 export const MoonsEndedLine = memo(function MoonsEndedLine({ item }: { item: Item<'moonsEnded'> }) {
-  let text: string
-  switch (item.why) {
-    case 'rounds': {
-      const left = item.left ?? 0
-      text = `Two rounds are done, and ${left} ${left === 1 ? 'note is' : 'notes are'} left. Say what you want to do.`
-      break
-    }
-    case 'declined':
-      text = 'The plan was not agreed. Say what to change.'
-      break
-    case 'stopped':
-      text = 'You stopped this run.'
-      break
-    case 'failed':
-      text = 'The run could not go on.'
-      break
-    case 'unread':
-      text = 'The answer could not be read as notes, so it is shown as it is.'
-      break
-    default:
-      text = item.note ?? ''
-  }
+  const text = endedText(item)
   const bad = item.why === 'failed' || item.why === 'unread'
   const Icon = bad ? CircleAlert : item.why === 'stopped' || item.why === 'declined' ? X : Check
   return (
