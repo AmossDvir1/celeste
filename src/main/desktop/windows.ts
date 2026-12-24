@@ -29,6 +29,8 @@ export interface WindowsApi {
   foreground(): WinRecord | null
   /** The window under a point, or null. */
   at(p: Point): WinRecord | null
+  /** The handle of the window under a point, or 0: the same window as `at`, without asking anything about it. */
+  idAt(p: Point): number
   /** One window by its handle, or null when it has gone. */
   byId(id: number): WinRecord | null
   /** Brings a window to the front (and out of the taskbar if it was minimized). Whether it is in front now. */
@@ -40,7 +42,7 @@ export interface WindowsApi {
   /**
    * The things in a window a person could press or type into, in reading order (buttons, links, fields, menu items, tabs, list rows),
    * in screen pixels. Elements that are off screen, disabled or have no size are left out, and a password field has no name here.
-   * At most `max`, and it stops reading after a little while on a window that has more than it can read in time.
+   * At most `max`.
    */
   elementsOf(windowId: number, max?: number): UiElement[]
 }
@@ -84,18 +86,32 @@ const UIA_GET_FOCUSED_ELEMENT = 8
 const UIA_ELEMENT_FROM_POINT = 7
 const UIA_ELEMENT_FROM_HANDLE = 6
 const UIA_CONTROL_VIEW_CONDITION = 18
-const UIAELEMENT_FIND_ALL = 6
-const UIAELEMENT_CONTROL_TYPE = 21
+const UIA_CREATE_CACHE_REQUEST = 20
+const UIA_CREATE_PROPERTY_CONDITION = 23
+const UIA_CREATE_AND_CONDITION = 25
+const UIA_CREATE_OR_CONDITION_FROM_ARRAY = 30
+const UIACACHE_ADD_PROPERTY = 3
+const UIACACHE_PUT_ELEMENT_MODE = 11
+const UIAELEMENT_FIND_ALL_CACHED = 8
 const UIAELEMENT_NAME = 23
-const UIAELEMENT_ISENABLED = 28
 const UIAELEMENT_ISPASSWORD = 35
-const UIAELEMENT_ISOFFSCREEN = 38
-const UIAELEMENT_BOUNDING_RECT = 43
+const UIAELEMENT_CACHED_CONTROL_TYPE = 53
+const UIAELEMENT_CACHED_NAME = 55
+const UIAELEMENT_CACHED_ISPASSWORD = 67
+const UIAELEMENT_CACHED_BOUNDING_RECT = 75
 const UIAARRAY_LENGTH = 3
 const UIAARRAY_GET_ELEMENT = 4
 const TREE_SCOPE_DESCENDANTS = 4
-const ELEMENTS_BUDGET_MS = 3000
 const RELEASE = 2
+const PROP_BOUNDING_RECT = 30001
+const PROP_CONTROL_TYPE = 30003
+const PROP_NAME = 30005
+const PROP_IS_ENABLED = 30010
+const PROP_IS_PASSWORD = 30019
+const PROP_IS_OFFSCREEN = 30022
+const VT_I4 = 3
+const VT_BOOL = 11
+const VARIANT_TRUE = 0xffff
 
 export function createWindowsApi(): WindowsApi {
   // eslint-disable-next-line @typescript-eslint/no-require-imports
@@ -187,6 +203,7 @@ export function createWindowsApi(): WindowsApi {
   }
 
   const topLevel = (h: number) => (h ? (GetAncestor(h, GA_ROOT) as number) || h : 0)
+  const idAt = (p: Point): number => topLevel(WindowFromPoint({ x: Math.round(p.x), y: Math.round(p.y) }) as number)
 
   // ---- UI Automation, by its COM interface.
   const GUID = koffi.struct('CLWGUID', { d1: 'uint32', d2: 'uint16', d3: 'uint16', d4: koffi.array('uint8', 8) })
@@ -203,14 +220,25 @@ export function createWindowsApi(): WindowsApi {
   const PGetBstr = koffi.proto('int32 __stdcall GetBstr(void *self, _Out_ void **out)')
   const PRelease = koffi.proto('uint32 __stdcall Release(void *self)')
   const PElementFromHandle = koffi.proto('int32 __stdcall ElementFromHandle(void *self, intptr hwnd, _Out_ void **out)')
-  const PFindAll = koffi.proto('int32 __stdcall FindAll(void *self, int32 scope, void *cond, _Out_ void **out)')
+  const PFindAllCached = koffi.proto('int32 __stdcall FindAllBuildCache(void *self, int32 scope, void *cond, void *request, _Out_ void **out)')
+  koffi.struct('CLWVARIANT', { vt: 'uint16', r1: 'uint16', r2: 'uint16', r3: 'uint16', val: 'int64', pad: 'int64' })
+  const PCondition = koffi.proto('int32 __stdcall CreatePropertyCondition(void *self, int32 property, CLWVARIANT value, _Out_ void **out)')
+  const PAnd = koffi.proto('int32 __stdcall CreateAndCondition(void *self, void *a, void *b, _Out_ void **out)')
+  const POr = koffi.proto('int32 __stdcall CreateOrConditionFromNativeArray(void *self, void **list, int32 count, _Out_ void **out)')
+  const PSetInt = koffi.proto('int32 __stdcall SetInt(void *self, int32 value)')
   const PGetItem = koffi.proto('int32 __stdcall GetElement(void *self, int32 i, _Out_ void **out)')
   const PGetRect = koffi.proto('int32 __stdcall GetRect(void *self, _Out_ CLWRECT *out)')
 
+  // Objects of one kind share one table of functions, so each function is looked up once and kept: a list of buttons makes a thousand calls.
+  // eslint-disable-next-line @typescript-eslint/no-explicit-any
+  const tables = new Map<bigint, any[]>()
   // eslint-disable-next-line @typescript-eslint/no-explicit-any
   const slot = (obj: unknown, i: number, proto: any): any => {
     const table = koffi.decode(obj, 'void *')
-    return koffi.decode(koffi.decode(table, i * 8, 'void *'), proto)
+    const key = koffi.address(table)
+    let functions = tables.get(key)
+    if (!functions) tables.set(key, (functions = []))
+    return (functions[i] ??= koffi.decode(koffi.decode(table, i * 8, 'void *'), proto))
   }
   let automation: unknown = null
   const uia = (): unknown => {
@@ -222,11 +250,11 @@ export function createWindowsApi(): WindowsApi {
     automation = out[0]
     return automation
   }
-  const describe = (el: unknown): Inspection => {
+  const describe = (el: unknown, isPassword = UIAELEMENT_ISPASSWORD, named = UIAELEMENT_NAME): Inspection => {
     const pw = [0]
     const name: unknown[] = [null]
-    const r1 = slot(el, UIAELEMENT_ISPASSWORD, PGetBool)(el, pw) as number
-    const r2 = slot(el, UIAELEMENT_NAME, PGetBstr)(el, name) as number
+    const r1 = slot(el, isPassword, PGetBool)(el, pw) as number
+    const r2 = slot(el, named, PGetBstr)(el, name) as number
     let label: string | undefined
     if (r2 === 0 && name[0]) {
       label = koffi.decode(name[0], 'char16_t', -1) as string
@@ -252,36 +280,53 @@ export function createWindowsApi(): WindowsApi {
   const release = (o: unknown) => {
     if (o) slot(o, RELEASE, PRelease)(o)
   }
+  /**
+   * What elementsOf asks for, made once: which elements (Windows leaves the others out before they are sent), and the facts to send along
+   * with each. Every question to another program is a trip to it and back, so one question for the whole list is what makes this fast.
+   */
+  let asking: { which: unknown; facts: unknown } | null = null
+  const question = (a: unknown): { which: unknown; facts: unknown } => {
+    if (asking) return asking
+    const out: unknown[] = [null]
+    const made = (hr: number) => {
+      if (hr !== 0 || !out[0]) throw new Error('UI Automation is not available.')
+      return out[0]
+    }
+    const is = (property: number, vt: number, val: number) => made(slot(a, UIA_CREATE_PROPERTY_CONDITION, PCondition)(a, property, { vt, r1: 0, r2: 0, r3: 0, val, pad: 0 }, out))
+    const both = (x: unknown, y: unknown) => made(slot(a, UIA_CREATE_AND_CONDITION, PAnd)(a, x, y, out))
+    const roles = Object.keys(UIA_ROLES).map((type) => is(PROP_CONTROL_TYPE, VT_I4, Number(type)))
+    const role = made(slot(a, UIA_CREATE_OR_CONDITION_FROM_ARRAY, POr)(a, roles, roles.length, out))
+    const usable = both(is(PROP_IS_OFFSCREEN, VT_BOOL, 0), is(PROP_IS_ENABLED, VT_BOOL, VARIANT_TRUE))
+    const which = both(both(made(slot(a, UIA_CONTROL_VIEW_CONDITION, PGetFocused)(a, out)), role), usable)
+    const facts = made(slot(a, UIA_CREATE_CACHE_REQUEST, PGetFocused)(a, out))
+    for (const property of [PROP_BOUNDING_RECT, PROP_CONTROL_TYPE, PROP_NAME, PROP_IS_PASSWORD]) slot(facts, UIACACHE_ADD_PROPERTY, PSetInt)(facts, property)
+    slot(facts, UIACACHE_PUT_ELEMENT_MODE, PSetInt)(facts, 0) // only the facts, no line back to each element
+    return (asking = { which, facts })
+  }
   const elementsOf = (windowId: number, max = 200): UiElement[] => {
     const a = uia()
+    const { which, facts } = question(a)
     const out: UiElement[] = []
     const root: unknown[] = [null]
     if ((slot(a, UIA_ELEMENT_FROM_HANDLE, PElementFromHandle)(a, windowId, root) as number) !== 0 || !root[0]) return out
-    const cond: unknown[] = [null]
     const found: unknown[] = [null]
     try {
-      if ((slot(a, UIA_CONTROL_VIEW_CONDITION, PGetFocused)(a, cond) as number) !== 0 || !cond[0]) return out
-      if ((slot(root[0], UIAELEMENT_FIND_ALL, PFindAll)(root[0], TREE_SCOPE_DESCENDANTS, cond[0], found) as number) !== 0 || !found[0]) return out
+      if ((slot(root[0], UIAELEMENT_FIND_ALL_CACHED, PFindAllCached)(root[0], TREE_SCOPE_DESCENDANTS, which, facts, found) as number) !== 0 || !found[0]) return out
       const n = [0]
       if ((slot(found[0], UIAARRAY_LENGTH, PGetBool)(found[0], n) as number) !== 0) return out
-      const stop = Date.now() + ELEMENTS_BUDGET_MS
-      for (let i = 0; i < (n[0] as number) && out.length < max && Date.now() < stop; i++) {
+      for (let i = 0; i < (n[0] as number) && out.length < max; i++) {
         const item: unknown[] = [null]
         if ((slot(found[0], UIAARRAY_GET_ELEMENT, PGetItem)(found[0], i, item) as number) !== 0 || !item[0]) continue
         const el = item[0]
         try {
           const type = [0]
-          if ((slot(el, UIAELEMENT_CONTROL_TYPE, PGetBool)(el, type) as number) !== 0) continue
+          if ((slot(el, UIAELEMENT_CACHED_CONTROL_TYPE, PGetBool)(el, type) as number) !== 0) continue
           const role = UIA_ROLES[type[0] as number]
           if (!role) continue
-          const flag = [0]
-          if ((slot(el, UIAELEMENT_ISOFFSCREEN, PGetBool)(el, flag) as number) === 0 && flag[0]) continue
-          flag[0] = 1
-          if ((slot(el, UIAELEMENT_ISENABLED, PGetBool)(el, flag) as number) === 0 && !flag[0]) continue
           const r = { left: 0, top: 0, right: 0, bottom: 0 }
-          if ((slot(el, UIAELEMENT_BOUNDING_RECT, PGetRect)(el, r) as number) !== 0) continue
+          if ((slot(el, UIAELEMENT_CACHED_BOUNDING_RECT, PGetRect)(el, r) as number) !== 0) continue
           if (r.right - r.left < 2 || r.bottom - r.top < 2) continue
-          const info = describe(el)
+          const info = describe(el, UIAELEMENT_CACHED_ISPASSWORD, UIAELEMENT_CACHED_NAME)
           out.push({
             role: info.password ? 'password field' : role,
             name: info.password ? '' : (info.label ?? '').replace(/\s+/g, ' ').trim().slice(0, 120),
@@ -294,7 +339,6 @@ export function createWindowsApi(): WindowsApi {
       }
     } finally {
       release(found[0])
-      release(cond[0])
       release(root[0])
     }
     return out
@@ -308,9 +352,10 @@ export function createWindowsApi(): WindowsApi {
       return h ? record(h) : null
     },
     at: (p) => {
-      const h = topLevel(WindowFromPoint({ x: Math.round(p.x), y: Math.round(p.y) }) as number)
+      const h = idAt(p)
       return h ? record(h) : null
     },
+    idAt,
     byId: (id) => record(id),
     focus: (id) => {
       if (!IsWindow(id)) return false

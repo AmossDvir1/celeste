@@ -352,7 +352,7 @@ export class DesktopService {
       const x = Math.round((center.x - g.origin.x) / g.scaleX)
       const y = Math.round((center.y - g.origin.y) / g.scaleY)
       if (x < 0 || y < 0 || x >= g.width || y >= g.height) continue
-      if (api.at(center)?.id !== win.id) continue
+      if (api.idAt(center) !== win.id) continue
       if (elements.length >= MAX_ELEMENTS) break
       const id = elements.length + 1
       items.set(id, center)

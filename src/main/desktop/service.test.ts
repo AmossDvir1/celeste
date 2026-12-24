@@ -89,6 +89,7 @@ vi.mock('./windows', () => ({
     list: () => s.win.list,
     foreground: () => s.win.fg,
     at: (p: { x: number; y: number }) => s.win.list.find((w) => p.x >= w.bounds.x && p.y >= w.bounds.y && p.x < w.bounds.x + w.bounds.width && p.y < w.bounds.y + w.bounds.height) ?? null,
+    idAt: (p: { x: number; y: number }) => s.win.list.find((w) => p.x >= w.bounds.x && p.y >= w.bounds.y && p.x < w.bounds.x + w.bounds.width && p.y < w.bounds.y + w.bounds.height)?.id ?? 0,
     byId: (id: number) => s.win.list.find((w) => w.id === id) ?? null,
     focus: (id: number) => {
       s.win.focused = id
