@@ -1,4 +1,4 @@
-import type { HostTab } from '@shared/browser'
+import type { HostTab, WebFound, WebPage } from '@shared/browser'
 
 /** What Core's browser tools need from the main process, which owns the pages. */
 export interface BrowserHost {
@@ -67,5 +67,13 @@ export class MainBrowserHost implements BrowserHost {
   }
   openFile(chatId: string, path: string): Promise<{ id: string; how: 'native' | 'viewer' | 'card' }> {
     return this.call('openFile', { chatId, path })
+  }
+  /** Looks something up on the web in a page that nobody sees (src/core/web/tools.ts). */
+  search(words: string): Promise<WebFound> {
+    return this.call<WebFound>('search', { words }, 45_000)
+  }
+  /** Reads a public page the same way. */
+  read(url: string): Promise<WebPage> {
+    return this.call<WebPage>('read', { url }, 30_000)
   }
 }

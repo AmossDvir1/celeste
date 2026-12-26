@@ -55,6 +55,18 @@ function RadioItem({
   )
 }
 
+/** On or off. The menu stays open, so that it can be seen. */
+function CheckItem({ className, children, ...props }: ComponentPropsWithoutRef<typeof DropdownMenu.CheckboxItem>) {
+  return (
+    <DropdownMenu.CheckboxItem className={cn(itemBase, 'pr-8', className)} onSelect={(e) => e.preventDefault()} {...props}>
+      {children}
+      <DropdownMenu.ItemIndicator className="absolute top-2 right-2.5 text-accent-text">
+        <Check className="h-3.5 w-3.5" />
+      </DropdownMenu.ItemIndicator>
+    </DropdownMenu.CheckboxItem>
+  )
+}
+
 function Label({ className, ...props }: ComponentPropsWithoutRef<typeof DropdownMenu.Label>) {
   return (
     <DropdownMenu.Label
@@ -75,6 +87,7 @@ export const Menu = {
   Item,
   RadioGroup: DropdownMenu.RadioGroup,
   RadioItem,
+  CheckItem,
   Label,
   Separator
 }

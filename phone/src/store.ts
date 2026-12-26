@@ -4,21 +4,23 @@
 import { flushSync } from 'react-dom'
 import { create } from 'zustand'
 import type { AskAnswers, ContextRef } from '@shared/agent'
-import { UNDO_WINDOW_MS, type CorePush, type SessionSummary, type StoredEvent } from '@shared/api'
+import { UNDO_WINDOW_MS, type SessionSummary, type StoredEvent } from '@shared/api'
 import type { ProducedFile } from '@shared/produced'
 import { moonName, otherSeat, type MoonPattern } from '@shared/moons'
 import { EMPTY_QUEUE, type QueueAction, type SendMode } from '@shared/queue'
-import type { PhoneBootstrap, PhoneCancelPush, PhoneModelChoice, PhoneModels, PhoneNewSession, PhoneRequestPush } from '@shared/phone'
-import { PhoneLink, type LinkState, type PhonePairing } from '@shared/phone-client'
+import type { PhoneBootstrap, PhoneModelChoice, PhoneModels, PhoneNewSession, PhoneRemote } from '@shared/phone'
+import { PhoneLink, type LinkState, type PhonePairing, type Push } from '@shared/phone-client'
 import type { ScheduleSummary } from '@shared/schedule'
 import type { RunSummary } from '@shared/workflow'
 import { endedText } from '@/features/moons/ended'
 import { foldEvents, resolveApproval, resolveAsk } from '@/stores/reduce'
 import type { Session } from '@/stores/types'
+import { mouth } from './mouth'
+import { buzz } from './ui'
 import { cards, clearNotification, discover, handlePhoneRequest, isNative, keepRunning, notificationsAllowed, notify, secure, shareLine } from './native'
 
 export type Tab = 'chats' | 'workflows' | 'phone'
-export type Screen = { name: 'setup' } | { name: 'home'; tab: Tab } | { name: 'chat'; id: string } | { name: 'new' }
+export type Screen = { name: 'setup' } | { name: 'home'; tab: Tab } | { name: 'chat'; id: string } | { name: 'new' } | { name: 'remote' }
 export type ThemePref = 'system' | 'dark' | 'light'
 export type Nav = 'forward' | 'back' | 'tab' | 'none'
 
@@ -27,6 +29,8 @@ interface Prefs {
   /** Keep the connection open with the app closed, so approvals arrive as notifications. */
   stay: boolean
   notify: boolean
+  /** Celeste's voice is heard here while this phone is the remote. Not there yet: yes. */
+  hear?: boolean
 }
 
 const PAIRING_KEY = 'celeste.pairing'
@@ -103,6 +107,12 @@ interface AppState {
   link: PhoneLink | null
   linkState: LinkState
   boot: PhoneBootstrap | null
+  /** How it is with this phone as the computer's remote (screens/Remote.tsx). Null: not known yet, or Celeste on the computer is from before it could be one. */
+  remote: PhoneRemote | null
+  /** Celeste is talking, on this phone. */
+  says: boolean
+  /** The computer's live picture fills the phone's whole screen (Watch.tsx). */
+  screenBig: boolean
   sessions: Record<string, Session>
   runs: RunSummary[]
   /** The computer's schedules, to look at and switch off or on. Making or changing one is only possible on the computer. */
@@ -161,7 +171,7 @@ interface AppState {
   loadSchedules: () => Promise<void>
   /** Switches a schedule off or on. The computer may refuse (the workflow changed since it was approved): its sentence is shown. */
   setSchedule: (id: string, on: boolean) => Promise<void>
-  applyPush: (push: CorePush | PhoneRequestPush | PhoneCancelPush) => void
+  applyPush: (push: Push) => void
 }
 
 let unlisten: (() => void) | null = null
@@ -179,6 +189,9 @@ export const useApp = create<AppState>((set, get) => ({
   link: null,
   linkState: 'connecting',
   boot: null,
+  remote: null,
+  says: false,
+  screenBig: false,
   sessions: {},
   runs: [],
   schedules: [],
@@ -214,12 +227,16 @@ export const useApp = create<AppState>((set, get) => ({
       set({ viewing: null })
       return true
     }
+    if (get().screenBig) {
+      set({ screenBig: false })
+      return true
+    }
     if (get().listMenu) {
       set({ listMenu: null })
       return true
     }
     const s = get().screen
-    if (s.name === 'chat' || s.name === 'new') {
+    if (s.name === 'chat' || s.name === 'new' || s.name === 'remote') {
       get().go({ name: 'home', tab: 'chats' }, 'back')
       return true
     }
@@ -261,7 +278,7 @@ export const useApp = create<AppState>((set, get) => ({
     unlisten = null
     void keepRunning(false, null, true)
     savePairing(null)
-    set({ pairing: null, link: null, boot: null, sessions: {}, runs: [], models: null, screen: { name: 'setup' }, nav: 'none' })
+    set({ pairing: null, link: null, boot: null, remote: null, sessions: {}, runs: [], models: null, screen: { name: 'setup' }, nav: 'none' })
   },
 
   connect: () => {
@@ -308,7 +325,7 @@ export const useApp = create<AppState>((set, get) => ({
         const had = old[s.id]
         sessions[s.id] = had ? { ...had, ...s, status: had.loaded ? had.status : s.status } : fresh(s)
       }
-      set({ boot, sessions })
+      set({ boot, sessions, remote: boot.remote ?? null })
       // Where the computer is found away from home: kept with the pairing, for the next time the Wi-Fi does not reach it.
       const pairing = get().pairing
       const relay = boot.relay ?? null
@@ -561,6 +578,19 @@ export const useApp = create<AppState>((set, get) => ({
       case 'phoneCancel':
         void cards.cancel(push)
         return
+      case 'remote': {
+        const asked = get().remote?.question?.id
+        set({ remote: push.now })
+        if (!push.now.mine) mouth.hush()
+        const { question } = push.now
+        if (!question || question.id === asked) return
+        buzz(20)
+        if (get().screen.name !== 'remote') get().say(question.text, { label: 'Show', run: () => get().go({ name: 'remote' }) })
+        return
+      }
+      case 'remoteVoice':
+        mouth.take(push)
+        return
       case 'run': {
         const runs = [push.run, ...get().runs.filter((r) => r.id !== push.run.id)].sort((a, b) => b.startedAt - a.startedAt).slice(0, 30)
         set({ runs })
@@ -571,6 +601,8 @@ export const useApp = create<AppState>((set, get) => ({
     }
   }
 }))
+
+mouth.onSays((says) => useApp.setState({ says }))
 
 const loading = new Map<string, Promise<void>>()
 const loadAgain = new Set<string>()
@@ -625,7 +657,9 @@ function tellPerson(sessionId: string, stored: StoredEvent): void {
   const home = parent?.moons?.childId === sessionId ? parent : undefined
   const title = home ? `${home.title} · ${secondName(home.moons!.pattern)}` : (s?.title ?? 'Celeste')
   const looking = !document.hidden && st.screen.name === 'chat' && (st.screen.id === sessionId || st.screen.id === home?.id)
-  if (looking) return
+  // The remote shows the questions of its big task itself.
+  const remote = !document.hidden && st.screen.name === 'remote' && st.remote?.sessionId === sessionId
+  if (looking || remote) return
   if (e.type === 'approval.requested') void notify(e.requestId, title, e.detail ? `${e.title}: ${e.detail}` : e.title, { sessionId, requestId: e.requestId, kind: 'approval' })
   else if (e.type === 'ask_user.requested') void notify(e.requestId, title, e.questions[0]?.question ?? 'Celeste has a question for you.', { sessionId, requestId: e.requestId, kind: 'ask' })
   // Two Moons finish once, at the end of the run, not at each one's turn.

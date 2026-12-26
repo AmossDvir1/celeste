@@ -48,6 +48,8 @@ import {
   type PhoneRelayInfo,
   type PhoneReply,
   type PhoneCancelPush,
+  type PhoneRemotePush,
+  type PhoneVoicePush,
   type PhoneRequestPush,
   type PhoneStatus,
   type PhoneWake,
@@ -636,6 +638,16 @@ export class PhoneBridge {
     for (const phone of this.phones()) this.wake(phone, wake)
   }
 
+  /** Tells every phone that is listening how it is with the remote. Each of them may know something else. */
+  tellRemote(now: (phoneId: string) => PhoneRemotePush['now']): void {
+    for (const phone of this.listening()) this.sendTo(phone.id, { type: 'remote', now: now(phone.id) })
+  }
+
+  /** What Celeste says, for the phone that is the remote. */
+  speak(phoneId: string, piece: PhoneVoicePush): void {
+    this.sendTo(phoneId, piece)
+  }
+
   /** Sends a push to every phone that is listening, sealed for each, in order. */
   broadcast(push: CorePush): void {
     if (!PHONE_PUSHES.includes(push.type)) return
@@ -650,7 +662,7 @@ export class PhoneBridge {
     }
   }
 
-  /** A phone asks to watch the computer's screen: only one the person allowed, and only while the assistant uses the computer. */
+  /** A phone asks to watch the computer's screen: only one the person allowed, and only while the assistant uses the computer or a phone is its remote. */
   private async watching(id: number, phone: PhoneRecord, offer: unknown): Promise<SealedReply> {
     const fail = (error: string): SealedReply => ({ id, ok: false, error })
     if (!phone.watch) return fail('To watch, switch on “Show the computer’s screen on this phone” in Celeste on the computer (Settings, Phone).')
@@ -773,7 +785,7 @@ export class PhoneBridge {
     return null
   }
 
-  private sendTo(phoneId: string, value: PhoneRequestPush | PhoneCancelPush): void {
+  private sendTo(phoneId: string, value: PhoneRequestPush | PhoneCancelPush | PhoneRemotePush | PhoneVoicePush): void {
     for (const l of this.targets(phoneId)) {
       l.queue = l.queue.then(async () => l.write(await seal(l.key, value, LABEL.push))).catch(() => undefined)
     }

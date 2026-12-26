@@ -33,7 +33,7 @@ import { useSessions } from '@/stores/sessions'
 import { lookupModel, useModels } from '@/stores/models'
 import { AttachmentStrip } from './attachments'
 import { AskUserCard } from './AskUserCard'
-import { describeDuration } from '@shared/desktop'
+import { HowLong } from '@/components/HowLong'
 import { ContextStrip } from './context'
 import { ProposalCard } from './ProposalCard'
 import { DesktopCard } from './DesktopCard'
@@ -395,8 +395,6 @@ const APPROVAL_TITLE: Partial<Record<ToolKind, string>> = {
   agent: 'Start a helper agent?'
 }
 
-const describeMinutes = (minutes: number): string => describeDuration(minutes * 60_000)
-
 const ApprovalCard = memo(function ApprovalCard({
   item,
   onAnswer
@@ -405,8 +403,7 @@ const ApprovalCard = memo(function ApprovalCard({
   onAnswer: (requestId: string, allow: boolean, always?: boolean, minutes?: number) => void
 }) {
   const Icon = TOOL_ICON[item.tool]
-  const [minutes, setMinutes] = useState(item.slider?.value ?? 0)
-  const [untilStopped, setUntilStopped] = useState(false)
+  const [{ minutes, untilStopped }, setLong] = useState({ minutes: item.slider?.value ?? 0, untilStopped: false })
   // A command on a device is Celeste's own approval: it names the device, and cannot be allowed for the whole session.
   const onDevice = item.requestId.startsWith('tool-')
   if (item.status !== 'pending') {
@@ -431,31 +428,8 @@ const ApprovalCard = memo(function ApprovalCard({
         </div>
       </div>
       {item.slider && (
-        <div className="mt-3 space-y-2">
-          <div className="flex items-center gap-3">
-            <label htmlFor={`minutes-${item.requestId}`} className="w-[120px] shrink-0 text-[13px] text-ink-muted">
-              {untilStopped ? 'Until I stop it' : `For ${describeMinutes(minutes)}`}
-            </label>
-            <input
-              id={`minutes-${item.requestId}`}
-              type="range"
-              aria-label={`How long: ${untilStopped ? 'until I stop it' : describeMinutes(minutes)}`}
-              min={item.slider.min}
-              max={item.slider.max}
-              step={item.slider.step}
-              value={minutes}
-              disabled={untilStopped}
-              onChange={(e) => setMinutes(Number(e.target.value))}
-              className="h-1.5 flex-1 cursor-pointer accent-[var(--c-accent)] disabled:opacity-40"
-            />
-          </div>
-          {item.slider.until !== undefined && (
-            <label className="flex items-center gap-2 text-[13px] text-ink-muted">
-              <input type="checkbox" checked={untilStopped} onChange={(e) => setUntilStopped(e.target.checked)} className="accent-[var(--c-accent)]" />
-              Until I stop it
-              <span className="text-ink-faint">(ends by itself after 5 minutes with nothing done, or 12 hours)</span>
-            </label>
-          )}
+        <div className="mt-3">
+          <HowLong id={`minutes-${item.requestId}`} range={item.slider} value={{ minutes, untilStopped }} onChange={setLong} />
         </div>
       )}
       <div className="mt-3 flex flex-wrap items-center gap-2">

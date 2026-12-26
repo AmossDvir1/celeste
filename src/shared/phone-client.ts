@@ -24,6 +24,8 @@ import {
   type PhoneLinkOffer,
   type PhoneMethod,
   type PhoneCancelPush,
+  type PhoneRemotePush,
+  type PhoneVoicePush,
   type PhoneRelayInfo,
   type PhoneRequestPush,
   type RelayHostFrame,
@@ -112,7 +114,8 @@ export type LinkState = 'connecting' | 'connected' | 'offline' | 'refused'
  */
 const SILENT_MS = 45_000
 
-type Push = CorePush | PhoneRequestPush | PhoneCancelPush
+/** What comes on a phone's stream. */
+export type Push = CorePush | PhoneRequestPush | PhoneCancelPush | PhoneRemotePush | PhoneVoicePush
 /** How the phone reaches the computer just now: straight over the Wi-Fi, or through the relay. */
 export type LinkRoute = 'wifi' | 'relay' | 'direct'
 
@@ -128,6 +131,12 @@ const DIRECT_NO_MS = 10 * 60_000
 const RELAY_CALL_MS = 60_000
 /** How long a call waits for the line to the computer to come back before it tries the Wi-Fi address. */
 const LINE_WAIT_MS = 15_000
+
+/**
+ * What makes the computer do something under the person's eyes. It goes out now or not at all: they would not expect that it still begins, some seconds
+ * after they were told that there is no line. Stop is not one of them.
+ */
+const NOW_OR_NEVER: ReadonlySet<PhoneMethod> = new Set<PhoneMethod>(['phone.remoteBegin', 'phone.remoteSay', 'phone.remoteTalk', 'phone.remoteHear', 'phone.remoteFiles', 'phone.remoteAnswer', 'phone.remoteResume'])
 
 /** A paired phone's line to the computer: sealed calls, and a stream of sealed pushes that reconnects by itself. */
 export class PhoneLink {
@@ -190,7 +199,7 @@ export class PhoneLink {
     const sealed = await seal(key, call, LABEL.request)
     const unreachable = () => new PhoneError(`Can’t reach ${this.pairing.computer.name}.`)
     let box: string
-    const send = this.frameSend() ?? (await this.lineComingBack())
+    const send = this.frameSend() ?? (NOW_OR_NEVER.has(method) ? null : await this.lineComingBack())
     if (send) {
       const answer = await new Promise<Extract<RelayHostFrame, { t: 'rpc' }>>((resolve, reject) => {
         const timer = setTimeout(() => this.relayCalls.get(call.id)?.fail(), RELAY_CALL_MS)

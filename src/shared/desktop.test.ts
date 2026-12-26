@@ -43,6 +43,12 @@ describe('blockedKeys', () => {
     expect(blockedKeys(keys('alt+ctrl+escape'))).toMatch(/stops desktop control/)
   })
 
+  it('blocks the keys that a person holds to talk: an assistant cannot make it listen', () => {
+    expect(blockedKeys(keys('ctrl+alt+space'))).toMatch(/talk/)
+    expect(blockedKeys(keys('Shift+Ctrl+Space'))).toMatch(/talk/)
+    expect(blockedKeys(keys('ctrl+space'))).toBeNull()
+  })
+
   it('lets everyday keys through', () => {
     for (const k of ['ctrl+c', 'alt+tab', 'enter', 'ctrl+alt+t', 'win+r', 'ctrl+escape', 'alt+escape']) expect(blockedKeys(keys(k))).toBeNull()
   })

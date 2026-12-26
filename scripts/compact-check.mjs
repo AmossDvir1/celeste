@@ -63,7 +63,7 @@ try {
   check('it rests at the bottom right of the usable area', Math.abs(small.x + small.width - (small.area.x + small.area.width)) <= 24 && Math.abs(small.y + small.height - (small.area.y + small.area.height)) <= 24, JSON.stringify(small))
   check('it stays above other windows', small.onTop === true)
   check('there is no sidebar and no top bar of the full window', (await page.getByRole('complementary').count()) === 0 && (await page.getByText('Your AI workbench').count()) === 0)
-  check('the three modes are there as icons', (await page.getByRole('navigation', { name: 'Modes' }).getByRole('button').count()) === 3)
+  check('the four modes are there as icons', (await page.getByRole('navigation', { name: 'Modes' }).getByRole('button').count()) === 4)
 
   console.log('\n# Changing back and forth quickly')
   await page.getByRole('button', { name: 'Full view (Ctrl+Shift+M)' }).click()

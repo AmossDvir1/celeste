@@ -344,7 +344,7 @@ interface Setup {
   set: (patch: Partial<ReturnType<AdapterContext['options']>>) => void
 }
 
-function setup(script: SessionEvent[], over: { sessionId?: string; approval?: ApprovalMode; vendorSessionId?: string; transcript?: string; client?: () => Promise<SdkClient>; devices?: boolean; mcp?: () => Promise<ResolvedMcpServer[]> } = {}): Setup {
+function setup(script: SessionEvent[], over: { sessionId?: string; approval?: ApprovalMode; vendorSessionId?: string; transcript?: string; client?: () => Promise<SdkClient>; devices?: boolean; mcp?: () => Promise<ResolvedMcpServer[]>; leaveOut?: string[] } = {}): Setup {
   const sdk = new FakeSdk(script)
   const remembered: string[] = []
   const options: ReturnType<AdapterContext['options']> = { model: 'claude-haiku-4.5', effort: null, approval: over.approval ?? 'auto', cwd: CWD }
@@ -364,7 +364,8 @@ function setup(script: SessionEvent[], over: { sessionId?: string; approval?: Ap
     client: over.client ?? (async () => sdk),
     resolveModel: async (model, effort) => ({ model, ...(effort ? { effort } : {}) }),
     ...(over.devices === false ? {} : { deviceServer: () => ({ url: 'http://127.0.0.1:5555/mcp', token: 'tok' }) }),
-    ...(over.mcp ? { mcpServers: over.mcp } : {})
+    ...(over.mcp ? { mcpServers: over.mcp } : {}),
+    ...(over.leaveOut ? { leaveOut: async () => over.leaveOut as string[] } : {})
   })
   return { session, sdk, ctx, remembered, set: (patch) => Object.assign(options, patch) }
 }
@@ -401,6 +402,46 @@ describe('what Copilot is told about pictures', () => {
   })
 })
 
+describe('Copilot gets ready before the first message', () => {
+  const soon = () => new Promise((r) => setTimeout(r, 10))
+
+  it('opens the conversation and sends nothing, and the first message goes to that one', async () => {
+    const t = setup(fixture('basic').events)
+    t.session.prepare()
+    await soon()
+    expect(t.sdk.created).toHaveLength(1)
+    expect(t.sdk.created[0]?.session.sent).toEqual([])
+    const events = await run(t.session, 'List and read')
+    expect(types(events)[0]).toBe('turn.started')
+    expect(t.sdk.created).toHaveLength(1)
+    expect(t.sdk.created[0]?.session.sent).toHaveLength(1)
+  })
+
+  it('says nothing when it cannot start, and the first message says it', async () => {
+    let calls = 0
+    const t = setup([], { client: async () => (calls++, Promise.reject(new Error('You are not signed in to GitHub Copilot.'))) })
+    t.session.prepare()
+    await soon()
+    expect(calls).toBe(1)
+    const events = await run(t.session, 'hi')
+    expect(types(events)).toEqual(['turn.started', 'turn.failed'])
+    expect(calls).toBe(2)
+  })
+
+  it('that is closed while it starts leaves no conversation open', async () => {
+    const sdk = new FakeSdk([])
+    let open: () => void = () => undefined
+    const t = setup([], { client: () => new Promise((r) => (open = () => r(sdk))) })
+    t.session.prepare()
+    await soon()
+    void t.session.close()
+    open()
+    await soon()
+    expect(sdk.created).toHaveLength(1)
+    expect(sdk.created[0]?.session.disconnected).toBe(true)
+  })
+})
+
 describe('a Copilot session', () => {
   it('starts Copilot with the session settings, streams, and remembers the id', async () => {
     const t = setup(fixture('basic').events)
@@ -434,6 +475,21 @@ describe('a Copilot session', () => {
       wiki: { type: 'http', url: 'https://wiki.example.com/mcp', headers: { Authorization: 'Bearer xyz' }, tools: ['*'] },
       [DEVICE_SERVER]: { type: 'http', url: 'http://127.0.0.1:5555/mcp', headers: { Authorization: 'Bearer tok' }, tools: ['*'], timeout: 600_000 }
     })
+  })
+
+  it('does not start the tools of the person\'s own Copilot, in a new session and in a resumed one, but keeps one that was added in Celeste too', async () => {
+    const leaveOut = ['travel', 'notes', 'pictures', DEVICE_SERVER]
+    const mcp = async (): Promise<ResolvedMcpServer[]> => [{ key: 'notes', type: 'stdio', command: 'node', args: ['notes.js'], env: {}, headers: {} }]
+    const fresh = setup(fixture('basic').events, { leaveOut, mcp })
+    await run(fresh.session, 'hi')
+    expect(fresh.sdk.created[0]?.config.disabledMcpServers).toEqual(['travel', 'pictures'])
+    expect(Object.keys(fresh.sdk.created[0]?.config.mcpServers ?? {})).toEqual(['notes', DEVICE_SERVER])
+    const again = setup(fixture('basic').events, { leaveOut, vendorSessionId: 'copilot-old' })
+    await run(again.session, 'hi')
+    expect(again.sdk.resumed[0]?.config.disabledMcpServers).toEqual(['travel', 'notes', 'pictures'])
+    const none = setup(fixture('basic').events, { leaveOut: [] })
+    await run(none.session, 'hi')
+    expect(none.sdk.created[0]?.config).not.toHaveProperty('disabledMcpServers')
   })
 
   it('still starts when the list of added tools cannot be read, and sends none without a tool server or a list', async () => {
@@ -797,6 +853,16 @@ describe('the Copilot host', () => {
     expect(handle.starts).toBe(1)
   })
 
+  it('knows the names of the tools in the person\'s own Copilot, reads them anew each time, and does without when the runtime cannot say', async () => {
+    let servers: Record<string, unknown> = { travel: { command: 'npx', env: { KEY: 'a secret' } }, pictures: {} }
+    const host = new CopilotHost(() => fakeHandle({ rpc: { mcp: { config: { list: async () => ({ servers }) } } } }))
+    expect(await host.ownTools()).toEqual(['travel', 'pictures'])
+    servers = {}
+    expect(await host.ownTools()).toEqual([])
+    expect(await new CopilotHost(() => fakeHandle()).ownTools()).toEqual([])
+    expect(await new CopilotHost(() => fakeHandle({ rpc: { mcp: { config: { list: async () => Promise.reject(new Error('unreadable')) } } } })).ownTools()).toEqual([])
+  })
+
   it('reads what the account has used from the runtime, and refuses when nobody is signed in or the runtime cannot say', async () => {
     const quotaSnapshots = { premium_interactions: { isUnlimitedEntitlement: false, entitlementRequests: 300, usedRequests: 212, remainingPercentage: 29.3, overage: 0, overageAllowedWithExhaustedQuota: false, resetDate: '2026-12-01T00:00:00Z' } }
     const asked: unknown[] = []
@@ -873,7 +939,8 @@ describe('naming a conversation with Copilot', () => {
           disconnect: async () => void log.disconnected++
         }
       }) as never,
-      deleteSession: async (id: string) => void log.deleted.push(id)
+      deleteSession: async (id: string) => void log.deleted.push(id),
+      rpc: { mcp: { config: { list: async () => ({ servers: { travel: {} } }) } } }
     })
     return { host: new CopilotHost(() => handle), log }
   }
@@ -884,7 +951,7 @@ describe('naming a conversation with Copilot', () => {
       { id: 'gpt-5-mini', name: 'GPT-5 mini' }
     ])
     expect(await createCopilotTitler(host)('Help me plan the KB rollout')).toBe('Plan the KB rollout')
-    expect(log.created[0]).toMatchObject({ model: 'gpt-5-mini', availableTools: [] })
+    expect(log.created[0]).toMatchObject({ model: 'gpt-5-mini', availableTools: [], disabledMcpServers: ['travel'] })
     expect(log.prompts[0]).toContain('Help me plan the KB rollout')
     expect(log.disconnected).toBe(1)
     expect(log.deleted).toEqual(['title-session'])

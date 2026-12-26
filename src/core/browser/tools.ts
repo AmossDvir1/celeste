@@ -517,7 +517,7 @@ The assistant is working in your browser. Allow lets it use ${site} in this chat
 
     if (name === 'browser_new_tab' || (name === 'browser_navigate' && !['back', 'forward', 'reload'].includes((str('url') ?? '').trim().toLowerCase()) && !(await host.tabs(sessionId)).length)) {
       const url = addressFor(str('url') ?? '')
-      if (!url) throw new Fail('That is not an address. Give a full address such as https://example.com, or a site such as example.com.')
+      if (!url) throw new Fail('That is not an address. Give a full address such as https://example.com, or a site such as example.com. To look something up, use web_search.')
       await this.fileGate(sessionId, url)
       await this.gate(sessionId, url, `Open ${url}`)
       await this.reveal(sessionId)
@@ -596,7 +596,7 @@ The assistant is working in your browser. Allow lets it use ${site} in this chat
         else if (word === 'reload') await page.reload({ waitUntil: 'domcontentloaded', timeout: 20_000 })
         else {
           const url = addressFor(input)
-          if (!url) throw new Fail('That is not an address. Give a full address such as https://example.com, or a site such as example.com.')
+          if (!url) throw new Fail('That is not an address. Give a full address such as https://example.com, or a site such as example.com. To look something up, use web_search.')
           await this.fileGate(sessionId, url)
           await this.gate(sessionId, url, `Open ${url}`)
           await page.goto(url, { waitUntil: 'domcontentloaded', timeout: 30_000 })

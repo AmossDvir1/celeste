@@ -3,6 +3,7 @@ import { randomBytes } from 'node:crypto'
 import { mkdirSync, writeFileSync } from 'node:fs'
 import { tmpdir } from 'node:os'
 import { join } from 'node:path'
+import { ADDRESS, outsideAddress } from '@shared/direct'
 
 /*
  * The computer's screen, live, on a phone (docs/PHONE_PLAN.md 7.3): while the assistant is using the computer, a paired phone
@@ -14,8 +15,8 @@ import { join } from 'node:path'
  * What it will not show: only the main screen is captured, Celeste's own windows are left out by the grant (their content
  * protection), and while a window of a program on the never list is on the screen the video goes black, checked four times a
  * second. When the assistant has only one app or one window, the video is drawn through a mask: only the windows it may use are
- * copied from the screen, and everything else (the desktop, other programs, whatever is in front of them) is black. The mask is
- * refreshed ten times a second. A window that opens, closes or moves between two checks can show for a fraction of a second:
+ * copied from the screen, and everything else (the desktop, other programs, whatever is in front of them) is black. Only the part of
+ * the screen that those windows take up is sent, so they are as large as they can be on a phone. The mask is refreshed ten times a second. A window that opens, closes or moves between two checks can show for a fraction of a second:
  * that is the limit of video, which a screenshot's redaction does not have.
  */
 
@@ -24,6 +25,18 @@ export interface WatchMask {
   /** The main screen. */
   screen: { x: number; y: number; width: number; height: number }
   layers: { x: number; y: number; width: number; height: number; show: boolean }[]
+}
+
+/** The part of the main screen that the windows shown take up together, or null when none is on it. */
+export function shownPart({ screen: s, layers }: WatchMask): { x: number; y: number; width: number; height: number } | null {
+  const parts = layers
+    .filter((l) => l.show)
+    .map((l) => ({ left: Math.max(s.x, l.x), top: Math.max(s.y, l.y), right: Math.min(s.x + s.width, l.x + l.width), bottom: Math.min(s.y + s.height, l.y + l.height) }))
+    .filter((p) => p.right > p.left && p.bottom > p.top)
+  if (!parts.length) return null
+  const x = Math.min(...parts.map((p) => p.left))
+  const y = Math.min(...parts.map((p) => p.top))
+  return { x, y, width: Math.max(...parts.map((p) => p.right)) - x, height: Math.max(...parts.map((p) => p.bottom)) - y }
 }
 
 export interface WatchGate {
@@ -56,7 +69,7 @@ const START_MS = 20_000
  * The page's side, run in the hidden window: capture the screen and answer the offer, with the addresses gathered. With a mask, the
  * track that is sent is a canvas that starts black and copies from the screen only the windows the mask shows.
  */
-const script = (offer: string, servers: IceServer[], mask: WatchMask | null) => `(async () => {
+const script = (offer: string, servers: IceServer[], mask: (WatchMask & { part: ReturnType<typeof shownPart> }) | null) => `(async () => {
   const stream = await navigator.mediaDevices.getDisplayMedia({ video: { frameRate: { ideal: 30, max: 30 } }, audio: false })
   window.__stream = stream
   let track = stream.getVideoTracks()[0]
@@ -73,12 +86,20 @@ const script = (offer: string, servers: IceServer[], mask: WatchMask | null) => 
     canvas.height = Math.max(2, Math.round(canvas.width * window.__mask.screen.height / window.__mask.screen.width))
     const draw = () => {
       const vw = video.videoWidth || canvas.width, vh = video.videoHeight || canvas.height
-      if (canvas.width !== vw || canvas.height !== vh) { canvas.width = vw; canvas.height = vh }
-      ctx.fillStyle = '#000'
-      ctx.fillRect(0, 0, vw, vh)
       const m = window.__mask
+      // With no window on the screen for a moment it stays black at the size it had.
+      if (m && m.part) window.__part = m.part
+      const sx = m ? vw / m.screen.width : 1, sy = m ? vh / m.screen.height : 1
+      const p = m && window.__part
+      const px = p ? Math.floor((p.x - m.screen.x) * sx) : 0, py = p ? Math.floor((p.y - m.screen.y) * sy) : 0
+      // Even numbers, as video wants them.
+      const pw = p ? Math.max(64, Math.ceil(p.width * sx / 2) * 2) : vw, ph = p ? Math.max(64, Math.ceil(p.height * sy / 2) * 2) : vh
+      if (canvas.width !== pw || canvas.height !== ph) { canvas.width = pw; canvas.height = ph }
+      ctx.setTransform(1, 0, 0, 1, 0, 0)
+      ctx.fillStyle = '#000'
+      ctx.fillRect(0, 0, pw, ph)
       if (!m || !video.videoWidth) return
-      const sx = vw / m.screen.width, sy = vh / m.screen.height
+      ctx.setTransform(1, 0, 0, 1, -px, -py)
       for (const l of m.layers) {
         const x = Math.max(0, Math.floor((l.x - m.screen.x) * sx)), y = Math.max(0, Math.floor((l.y - m.screen.y) * sy))
         const w = Math.min(vw, Math.ceil((l.x + l.width - m.screen.x) * sx)) - x, h = Math.min(vh, Math.ceil((l.y + l.height - m.screen.y) * sy)) - y
@@ -92,17 +113,29 @@ const script = (offer: string, servers: IceServer[], mask: WatchMask | null) => 
     track = canvas.captureStream(30).getVideoTracks()[0]
   }
   window.__track = track
-  // Movement matters more than sharpness: a cursor and windows moving, not a still page.
-  track.contentHint = 'motion'
+  // It has to be readable when it fills a phone, so when the line or the computer cannot keep up there are fewer pictures, not smaller ones.
+  track.contentHint = 'detail'
   const pc = new RTCPeerConnection({ iceServers: ${JSON.stringify(servers)} })
   window.__pc = pc
-  pc.addTrack(track, stream)
+  const sender = pc.addTrack(track, stream)
   await pc.setRemoteDescription({ type: 'offer', sdp: ${JSON.stringify(offer)} })
   await pc.setLocalDescription(await pc.createAnswer())
+  const how = sender.getParameters()
+  how.degradationPreference = 'maintain-resolution'
+  if (how.encodings && how.encodings[0]) Object.assign(how.encodings[0], { maxFramerate: 20, maxBitrate: 6_000_000 })
+  await sender.setParameters(how).catch(() => undefined)
   await new Promise((resolve) => {
     if (pc.iceGatheringState === 'complete') return resolve()
-    const t = setTimeout(resolve, 5000)
-    pc.onicegatheringstatechange = () => { if (pc.iceGatheringState === 'complete') { clearTimeout(t); resolve() } }
+    // As gathered() in src/shared/direct.ts, which this page cannot load.
+    const enough = ${JSON.stringify(outsideAddress(servers))}
+    const done = () => { clearTimeout(t); clearInterval(look); resolve() }
+    const t = setTimeout(done, ${ADDRESS.mostMs})
+    const look = setInterval(() => {
+      if (!enough || !pc.localDescription.sdp.includes(enough)) return
+      clearInterval(look)
+      setTimeout(done, ${ADDRESS.restMs})
+    }, 100)
+    pc.onicegatheringstatechange = () => { if (pc.iceGatheringState === 'complete') done() }
   })
   return pc.localDescription.sdp
 })()`
@@ -130,7 +163,11 @@ export class WatchService {
   async start(phoneId: string, offer: string, servers: IceServer[]): Promise<string> {
     const why = this.gate.ready()
     if (why) throw new Error(why)
-    const first = this.gate.mask()
+    const look = () => {
+      const m = this.gate.mask()
+      return m && { ...m, part: shownPart(m) }
+    }
+    const first = look()
     const masked = first !== null
     this.stop(phoneId)
     const ses = session.fromPartition(`celeste-watch-${randomBytes(6).toString('hex')}`)
@@ -166,7 +203,7 @@ export class WatchService {
     const maskTimer = masked
       ? setInterval(() => {
           if (win.isDestroyed()) return
-          const json = JSON.stringify(this.gate.mask())
+          const json = JSON.stringify(look())
           if (json === lastMask) return
           lastMask = json
           push(`window.__mask = ${json}`)

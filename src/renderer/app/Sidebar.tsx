@@ -23,11 +23,12 @@ import { basename, formatDay, formatTime, sameDay } from '@/lib/format'
 import { ConfirmDialog } from '@/components/ConfirmDialog'
 import { Menu } from '@/components/menu'
 import { Button, IconButton, SearchInput, SectionLabel } from '@/components/ui'
+import { StarIcon } from '@/features/voice/StarView'
 import { useSessions, needsYou } from '@/stores/sessions'
 import type { Session } from '@/stores/types'
 import { useSettings } from '@/stores/settings'
 import { UsageStrip } from './UsageStrip'
-import { useUi } from '@/stores/ui'
+import { chatsOf, useUi } from '@/stores/ui'
 import { useWorkflows } from '@/stores/workflows'
 
 const DAY = 86_400_000
@@ -80,7 +81,7 @@ const SessionRow = memo(function SessionRow({ session, active, nested = false }:
   const [confirming, setConfirming] = useState(false)
   const [draft, setDraft] = useState(session.title)
   const pinned = session.pinnedAt != null
-  const Icon = session.mode === 'develop' ? Code : MessageSquare
+  const Icon = session.mode === 'develop' ? Code : session.mode === 'voice' ? StarIcon : MessageSquare
   const waiting = needsYou(session)
   const working = session.status === 'working'
   const stamp = sameDay(session.updatedAt, Date.now()) ? formatTime(session.updatedAt) : formatDay(session.updatedAt)
@@ -190,7 +191,7 @@ const SessionRow = memo(function SessionRow({ session, active, nested = false }:
           remove(session.id)
         }}
       >
-        This removes the {session.mode === 'develop' ? 'session' : 'chat'} from this computer.
+        This removes the {session.mode === 'chat' ? 'chat' : 'session'} from this computer.
         {session.status !== 'idle' && ' It is still working, and deleting it stops it.'} Your files are not touched, and you can undo it for a few seconds afterwards.
       </ConfirmDialog>
     </div>
@@ -459,11 +460,11 @@ export function Sidebar() {
   const width = live ?? saved
   const [query, setQuery] = useState('')
   // On the Workflows tab the list above is of chats, and the workflows are under it.
-  const sessionMode: SessionMode = mode === 'develop' ? 'develop' : 'chat'
+  const sessionMode: SessionMode = chatsOf(mode) ?? 'chat'
   const setMode = useUi((s) => s.setMode)
 
   const startNew = () => {
-    if (mode === 'workflows') setMode('chat')
+    if (!chatsOf(mode)) setMode('chat')
     useSessions.getState().home(sessionMode)
     useUi.getState().resetDraft()
   }
@@ -481,7 +482,7 @@ export function Sidebar() {
       <div className="flex gap-2 px-0.5">
         <Button variant="secondary" className="h-10 min-w-0 flex-1 shrink justify-start gap-2.5 overflow-hidden px-3.5" onClick={startNew}>
           <Plus className="h-[18px] w-[18px] shrink-0" />
-          <span className="truncate">{sessionMode === 'develop' ? 'New session' : 'New chat'}</span>
+          <span className="truncate">{sessionMode === 'chat' ? 'New chat' : sessionMode === 'voice' ? 'New voice session' : 'New session'}</span>
         </Button>
         <IconButton label="Hide sidebar (Ctrl+B)" className="h-10 w-10 border border-edge-strong" onClick={() => set({ sidebarCollapsed: true })}>
           <PanelLeft className="h-[18px] w-[18px]" />
@@ -491,7 +492,7 @@ export function Sidebar() {
       <SearchInput
         value={query}
         onChange={setQuery}
-        placeholder={sessionMode === 'develop' ? 'Search sessions…' : 'Search chats…'}
+        placeholder={sessionMode === 'chat' ? 'Search chats…' : 'Search sessions…'}
         className="mt-2.5 h-10"
       />
 

@@ -3,14 +3,14 @@ import { FolderPlus, Plus, Settings2 } from 'lucide-react'
 import { Button, Switch } from '@/components/ui'
 import { useDevices } from '@/stores/devices'
 import { useSessions } from '@/stores/sessions'
-import { useUi } from '@/stores/ui'
+import { chatsOf, useUi } from '@/stores/ui'
 import { AccessBadge, DeviceGlyph, VENDOR_NOTICE } from './parts'
 
 /** The Devices part of Tools & Integrations: which devices this chat may use. */
 export function DevicesPanelSection() {
-  const mode = useUi((s) => s.mode)
+  const mode = chatsOf(useUi((s) => s.mode))
   const openSettings = useUi((s) => s.openSettings)
-  const sessionId = useSessions((s) => (mode === 'workflows' ? null : s.active[mode]))
+  const sessionId = useSessions((s) => (mode ? s.active[mode] : null))
   const devices = useDevices((s) => s.devices)
   const folders = useDevices((s) => s.folders)
   const attached = useDevices((s) => (sessionId ? s.attached[sessionId] : undefined))

@@ -2,7 +2,8 @@
 // Each vendor's adapter turns that vendor's own format into these (src/core/adapters).
 
 export type VendorId = 'copilot' | 'claude' | 'openai' | 'gemini'
-export type SessionMode = 'chat' | 'develop'
+/** Which list a session is in. `voice`: a chat that was begun on the voice screen, where an assistant works on the computer. It is like `chat` in all else. */
+export type SessionMode = 'chat' | 'develop' | 'voice'
 export type Effort = 'low' | 'medium' | 'high' | 'xhigh' | 'max'
 /** The words on the two buttons of a question that can be answered for just now, or for good (Celeste's own questions, such as the browser's). */
 export interface ApprovalChoices {
@@ -180,6 +181,11 @@ export interface SessionOptions {
 export interface AgentSession {
   readonly vendorSessionId: string
   readonly events: AsyncIterable<AgentEvent>
+  /**
+   * Starts the assistant's program and opens the conversation, so that the first message does not wait for that. Nothing is asked of a model. Only
+   * for a chat in which nothing runs. When it cannot start nothing is said: the first message tries again, and says it.
+   */
+  prepare?(): void
   send(input: UserInput): void
   /**
    * Hands a message to the turn that is running, to be read at its next step, without starting a turn of its own. When no turn is running it

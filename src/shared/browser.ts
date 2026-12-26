@@ -181,6 +181,36 @@ export function resolveAddress(input: string, search: SearchEngine = 'google'): 
   return SEARCH_URL[search] + encodeURIComponent(text)
 }
 
+/** Something that was found on the web, and by which search page. */
+export interface WebFound {
+  by: string
+  results: { title: string; url: string; text: string }[]
+}
+/** A page as text. `cut`: how many more characters it had. */
+export interface WebPage {
+  url: string
+  title: string
+  text: string
+  cut?: number
+  links: { text: string; url: string }[]
+}
+
+/** An address of this computer or of a network it is in, which no page on the web has any business with. */
+export function isInsideAddress(ip: string): boolean {
+  const a = ip.toLowerCase().replace(/^::ffff:(?=\d+\.)/, '')
+  const four = /^(\d+)\.(\d+)\.(\d+)\.(\d+)$/.exec(a)
+  if (!four) return /^(::1?$|f[cd]|fe[89ab]|::ffff:)/.test(a)
+  const [x, y] = [Number(four[1]), Number(four[2])]
+  return x === 0 || x === 10 || x === 127 || (x === 169 && y === 254) || (x === 172 && y >= 16 && y < 32) || (x === 192 && y === 168) || (x === 100 && y >= 64 && y < 128) || x >= 224
+}
+
+/** The same for the name in an address. A name without a dot is one of the network at home or at work. */
+export function isInsideHost(host: string): boolean {
+  const h = host.toLowerCase().replace(/^\[|\]$|\.$/g, '')
+  if (!h || isLocalHost(h) || /\.(local|lan|home|internal|intranet|corp|home\.arpa)$/.test(h)) return true
+  return h.includes(':') || /^[\d.]+$/.test(h) ? isInsideAddress(h) : !h.includes('.')
+}
+
 /** The site of an address, as the pane's approvals and permissions name it: scheme, host and port. */
 export function originOf(url: string): string {
   const u = parseUrl(url)

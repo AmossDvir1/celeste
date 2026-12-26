@@ -27,7 +27,7 @@ console.log(`Clean profile: ${profile}${named || keep ? ' (kept when you close t
 const child = spawn(process.execPath, [join(root, 'node_modules', 'electron-vite', 'bin', 'electron-vite.js'), 'dev', '--', `--user-data-dir=${profile}`], {
   cwd: root,
   stdio: 'inherit',
-  env: { ...process.env, CELESTE_COPILOT_ISOLATED: '1', CELESTE_NO_OWN_PROGRAMS: '1', CELESTE_RELAY_URL: '' }
+  env: { ...process.env, CELESTE_COPILOT_ISOLATED: '1', CELESTE_NO_OWN_PROGRAMS: '1', CELESTE_RELAY_URL: 'off' }
 })
 
 let done = false

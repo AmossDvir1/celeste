@@ -1,12 +1,12 @@
 import { isLocalUrl } from '@shared/browser'
 import { browserCall, useBrowser } from '@/stores/browser'
 import { useSessions } from '@/stores/sessions'
-import { useUi } from '@/stores/ui'
+import { chatsOf, useUi } from '@/stores/ui'
 
 /** The chat whose pane a link would open in, or null when none is open. */
 function activeChat(): string | null {
-  const { mode } = useUi.getState()
-  return mode === 'workflows' ? null : useSessions.getState().active[mode]
+  const mode = chatsOf(useUi.getState().mode)
+  return mode && useSessions.getState().active[mode]
 }
 
 /** Opens an address in Celeste's browser, beside the chat that is open. False when there is no chat to put it in. */

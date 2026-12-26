@@ -24,7 +24,7 @@ function handle(client: CopilotClient): SdkClientHandle {
   const sdk = client as unknown as SdkClientHandle
   return Object.assign(sdk, {
     // Signing in happens inside a session that never talks to a model, so it can refuse everything.
-    createLoginSession: () => client.createSession({ onPermissionRequest: () => ({ kind: 'reject' }) }) as unknown as Promise<LoginSession>
+    createLoginSession: (leaveOut: string[]) => client.createSession({ disabledMcpServers: leaveOut, onPermissionRequest: () => ({ kind: 'reject' }) }) as unknown as Promise<LoginSession>
   })
 }
 
@@ -58,6 +58,7 @@ export function createCopilotTitler(host: CopilotHost): (text: string) => Promis
         workingDirectory: tmpdir(),
         // It only has to write a line of text: no tools, and no way to ask for anything.
         availableTools: [],
+        disabledMcpServers: await host.ownTools(),
         onPermissionRequest: () => ({ kind: 'reject' })
       } as never)
       try {
@@ -83,6 +84,7 @@ export function createCopilotSession(
     ctx,
     client: () => host.ready(),
     resolveModel: (model, effort) => host.resolve(model, effort),
+    leaveOut: () => host.ownTools(),
     ...(deviceServer ? { deviceServer: () => deviceServer(ctx.sessionId) } : {}),
     ...(mcpServers ? { mcpServers } : {})
   })

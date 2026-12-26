@@ -17,6 +17,7 @@ import { SearchDialog } from '@/features/search/SearchDialog'
 import { PhonePairingDialog } from '@/features/phone/PhonePairingDialog'
 import { SettingsDialog } from '@/features/settings/SettingsDialog'
 import { ToolsPanel } from '@/features/tools/ToolsPanel'
+import { VoiceDialog, VoiceScreen } from '@/features/voice/VoiceScreen'
 import { Wizard } from '@/features/wizard/Wizard'
 import { WorkflowsScreen } from '@/features/workflows/WorkflowsScreen'
 import { Toasts } from '@/components/Toasts'
@@ -24,18 +25,20 @@ import { IconButton, TooltipProvider } from '@/components/ui'
 import { useRuns } from '@/stores/runs'
 import { useSessions } from '@/stores/sessions'
 import { useSettings } from '@/stores/settings'
-import { startLayout, useUi } from '@/stores/ui'
+import { chatsOf, startLayout, useUi } from '@/stores/ui'
 import { useWorkflows } from '@/stores/workflows'
 import { Sidebar } from './Sidebar'
 import { TopBar } from './TopBar'
 
 function MainPanel() {
-  const mode = useUi((s) => s.mode)
-  const activeId = useSessions((s) => (mode === 'workflows' ? null : s.active[mode]))
+  const shown = useUi((s) => s.mode)
+  const mode = chatsOf(shown)
+  const activeId = useSessions((s) => (mode ? s.active[mode] : null))
   const send = useSessions((s) => s.send)
 
-  if (mode === 'workflows') return <WorkflowsScreen />
+  if (!mode) return <WorkflowsScreen />
   if (activeId) return <ConversationView key={activeId} sessionId={activeId} />
+  if (mode === 'voice') return <VoiceScreen />
   return (
     <ChatHome
       key={mode}
@@ -50,11 +53,12 @@ function RightPanel() {
   const panel = useUi((s) => s.rightPanel)
   const mode = useUi((s) => s.mode)
   const browserWidth = useUi((s) => s.browserWidth)
-  const activeId = useSessions((s) => (mode === 'workflows' ? null : s.active[mode]))
+  const chats = chatsOf(mode)
+  const activeId = useSessions((s) => (chats ? s.active[chats] : null))
   if (!panel) return null
   // Develop panels only make sense in Develop.
   if (mode === 'workflows') return null
-  if (panel !== 'tools' && panel !== 'browser' && panel !== 'canvas' && mode !== 'develop') return null
+  if (panel !== 'tools' && ((mode === 'voice' && !activeId) || (panel !== 'browser' && panel !== 'canvas' && mode !== 'develop'))) return null
   // The drawing board: for a chat in either mode, and for the page where one starts.
   if (panel === 'canvas') {
     return (
@@ -126,14 +130,15 @@ function useShortcuts() {
       } else if (key === 'b') {
         e.preventDefault()
         settings.set({ sidebarCollapsed: !settings.sidebarCollapsed })
-      } else if (key === '1' || key === '2' || key === '3') {
+      } else if (key === '1' || key === '2' || key === '3' || key === '4') {
         e.preventDefault()
-        ui.setMode((['chat', 'develop', 'workflows'] as const)[Number(key) - 1])
+        ui.setMode((['chat', 'develop', 'workflows', 'voice'] as const)[Number(key) - 1])
       } else if (key === 'n') {
         e.preventDefault()
-        // From the Workflows tab a new session is a chat.
-        if (ui.mode === 'workflows') ui.setMode('chat')
-        useSessions.getState().home(ui.mode === 'workflows' ? 'chat' : ui.mode)
+        // From a tab without chats a new session is a chat.
+        const mode = chatsOf(ui.mode) ?? 'chat'
+        if (mode !== ui.mode) ui.setMode(mode)
+        useSessions.getState().home(mode)
         ui.resetDraft()
       }
     }
@@ -222,6 +227,7 @@ export function App() {
         <FolderPicker />
         <PhonePairingDialog />
         <LinkChoiceDialog />
+        <VoiceDialog />
         <Toasts />
       </div>
     </TooltipProvider>

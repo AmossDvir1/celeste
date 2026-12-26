@@ -45,6 +45,10 @@ class FakeAgent implements AgentSession {
   send(input: UserInput): void {
     this.sent.push(input)
   }
+  prepared = 0
+  prepare(): void {
+    this.prepared++
+  }
   /** Messages handed to the running turn (steering). */
   readonly steered: UserInput[] = []
   steer?(input: UserInput): void {
@@ -349,6 +353,17 @@ describe('sessions and their log', () => {
     expect(again.desktopNeverApps).toEqual(['KeePass', 'my bank', 'keepass'])
   })
 
+  it('keeps how the person talks to it: free talk and aloud, until they say otherwise', () => {
+    const first = setup()
+    const before = first.api['app.bootstrap']().settings
+    expect([before.voiceHow, before.voiceAloud]).toEqual(['free', true])
+    first.api['settings.patch']({ voiceHow: 'press', voiceAloud: false })
+    expect(() => first.api['settings.patch']({ voiceHow: 'shout' as never })).toThrow()
+    first.service.close()
+    const again = setup(first.store).api['app.bootstrap']().settings
+    expect([again.voiceHow, again.voiceAloud]).toEqual(['press', false])
+  })
+
   it('keeps the browser’s settings: tools on, no sites allowed; and cleans the list of sites', () => {
     const first = setup()
     const before = first.api['app.bootstrap']().settings
@@ -382,6 +397,101 @@ describe('sessions and their log', () => {
     api['sessions.respondApproval'](id, requested(2)!.requestId, { allow: false, always: true })
     expect(await Promise.all([a, b, c])).toEqual(['once', 'always', 'deny'])
     expect(service.pendingApprovals(id)).toBe(0)
+  })
+
+  describe('the question that waits, for the bar of a big task', () => {
+    const begin = () => {
+      const asked: string[] = []
+      const s = setup(new MemoryStore(), '/data', { onQuestion: (id) => void asked.push(id) })
+      const { id } = s.api['sessions.create'](input)
+      s.api['sessions.send'](id, { text: 'Go', attachments: [] })
+      return { ...s, id, asked, agent: s.agents[0] as FakeAgent }
+    }
+
+    it('is the oldest one, in few words, and is answered like on its card', async () => {
+      const { service, id, agent } = begin()
+      expect(service.waiting(id)).toBeNull()
+      agent.emit({ type: 'approval.requested', requestId: 'r1', kind: 'shell', title: 'Run the tests', detail: 'npm test\n  -- --all' })
+      agent.emit({ type: 'approval.requested', requestId: 'r2', kind: 'shell', title: 'Delete the build', detail: 'x'.repeat(5_000) })
+      await flush()
+      expect(service.waiting(id)).toEqual({ id: 'r1', text: 'Allow “Run the tests”? npm test -- --all' })
+      expect(service.waiting('another chat')).toBeNull()
+      service.answerWaiting(id, 'r2', { yes: true })
+      service.answerWaiting(id, 'r1', { words: 'maybe' })
+      expect(agent.responses).toEqual([])
+      service.answerWaiting(id, 'r1', { yes: true })
+      // "Don't ask again" is never given this way.
+      expect(agent.responses).toEqual([['r1', { allow: true, always: false }]])
+      expect(service.waiting(id)?.id).toBe('r2')
+      expect(service.waiting(id)?.text.length).toBeLessThanOrEqual(400)
+      service.answerWaiting(id, 'r2', { yes: false })
+      expect(agent.responses[1]).toEqual(['r2', { allow: false, always: false }])
+      expect(service.waiting(id)).toBeNull()
+    })
+
+    it('that has several parts is asked one after another, and passed on with all of them', async () => {
+      const { service, id, agent, asked } = begin()
+      const option = (label: string) => ({ label })
+      agent.emit({
+        type: 'ask_user.requested',
+        requestId: 'q1',
+        questions: [
+          { header: 'Year', question: 'Which year?', options: [option('2025'), option('2026')], multiSelect: false },
+          { header: 'Who', question: 'Which clients?', options: [option('Lee'), option('Kim')], multiSelect: true },
+          { header: 'Name', question: 'What name?', options: [], multiSelect: false }
+        ]
+      })
+      await flush()
+      expect(service.waiting(id)).toEqual({ id: 'q1#0', text: 'Which year?', options: ['2025', '2026'] })
+      const before = asked.length
+      service.answerWaiting(id, 'q1#0', { words: 'the second one' })
+      expect(asked).toHaveLength(before + 1)
+      expect(service.waiting(id)).toMatchObject({ id: 'q1#1', text: 'Which clients?' })
+      // Pressed twice: the first of them is over.
+      service.answerWaiting(id, 'q1#0', { words: '2025' })
+      service.answerWaiting(id, 'q1#1', { words: 'Lee and Kim' })
+      expect(agent.responses).toEqual([])
+      service.answerWaiting(id, 'q1#2', { words: 'Totals' })
+      expect(agent.responses).toEqual([['q1', { 'Which year?': '2026', 'Which clients?': ['Lee', 'Kim'], 'What name?': 'Totals' }]])
+      expect(service.waiting(id)).toBeNull()
+    })
+
+    it('is gone when it was answered in the chat, or its turn is over', async () => {
+      const { service, api, id, agent } = begin()
+      agent.emit({ type: 'approval.requested', requestId: 'r1', kind: 'shell', title: 'One' })
+      agent.emit({ type: 'approval.requested', requestId: 'r2', kind: 'shell', title: 'Two' })
+      await flush()
+      api['sessions.respondApproval'](id, 'r1', { allow: false })
+      expect(service.waiting(id)?.id).toBe('r2')
+      agent.emit({ type: 'turn.completed', turnId: 't' })
+      await flush()
+      expect(service.waiting(id)).toBeNull()
+    })
+
+    it('of Celeste itself has its own short words, and nobody waits for it once that is over', async () => {
+      const { service, id, api } = begin()
+      const over = new AbortController()
+      const first = service.requestApproval(id, { kind: 'other', title: 'Press “Send” on your screen', detail: 'A long text', short: 'Press “Send”?' }, over.signal)
+      expect(service.waiting(id)).toMatchObject({ text: 'Press “Send”?' })
+      service.answerWaiting(id, service.waiting(id)?.id ?? '', { yes: true })
+      expect(await first).toBe(true)
+      const second = service.requestApproval(id, { kind: 'other', title: 'Press “Buy”' }, over.signal)
+      over.abort()
+      expect(await second).toBe(false)
+      expect([service.waiting(id), service.pendingApprovals(id)]).toEqual([null, 0])
+      const cards = (api['sessions.get'](id)?.events ?? []).filter((e) => e.event.type === 'approval.resolved').map((e) => e.event)
+      expect(cards).toMatchObject([{ allow: true }, { allow: false }])
+      // Asked too late.
+      expect(await service.requestApproval(id, { kind: 'other', title: 'Press “Buy”' }, over.signal)).toBe(false)
+      expect(service.pendingApprovals(id)).toBe(0)
+    })
+
+    it('a workflow that is proposed has to be looked at in the chat', async () => {
+      const { service, id } = begin()
+      void service.requestProposal(id, { title: 'Add a workflow', detail: 'Two steps', proposal: { kind: 'workflow' } as never })
+      expect(service.pendingApprovals(id)).toBe(1)
+      expect(service.waiting(id)).toBeNull()
+    })
   })
 
   it('still asks a plain yes or no, with no choices on the card, and says no to a question when the chat is stopped', async () => {
@@ -1301,7 +1411,7 @@ describe('naming a session after its first message', () => {
 })
 
 describe('files a chat makes', () => {
-  async function turnWith(write: (folder: string) => void, mode: 'chat' | 'develop' = 'chat') {
+  async function turnWith(write: (folder: string) => void, mode: 'chat' | 'develop' | 'voice' = 'chat') {
     const data = mkdtempSync(join(tmpdir(), 'celeste-files-'))
     const { api, agents, pushes } = setup(new MemoryStore(), data)
     const { id } = api['sessions.create']({ ...input, mode, ...(mode === 'develop' ? { cwd: data } : {}) })
@@ -1319,8 +1429,8 @@ describe('files a chat makes', () => {
     return { data, log: (api['sessions.get'](id)?.events ?? []).map((e) => e.event), pushes, id }
   }
 
-  it('logs the files the agent wrote, behind the answer, so they can be offered', async () => {
-    const { data, log } = await turnWith((folder) => writeFileSync(join(folder, 'report.csv'), 'a,b\n'))
+  it.each(['chat', 'voice'] as const)('logs the files the agent wrote, behind the answer, so they can be offered (%s)', async (mode) => {
+    const { data, log } = await turnWith((folder) => writeFileSync(join(folder, 'report.csv'), 'a,b\n'), mode)
     try {
       expect(log.map((e) => e.type)).toEqual(['user.message', 'turn.started', 'message.delta', 'turn.completed', 'files.produced'])
       expect(log.at(-1)).toEqual({ type: 'files.produced', files: [{ path: 'report.csv', size: 4, status: 'added' }], more: 0 })
@@ -1487,6 +1597,24 @@ describe('the prompt queue', () => {
       expect(queueOf(api, id).items).toEqual([])
       expect(typesOf(api, id).filter((t) => t === 'user.message')).toHaveLength(2)
       expect(typesOf(api, id)).not.toContain('queue.added')
+    })
+
+    it('a note about the task goes along to the agent, also when the turn has to be stopped for it, and the chat does not show it', async () => {
+      const { api, agents, service } = setup()
+      const { id } = api['sessions.create'](input)
+      api['sessions.send'](id, msg('first'))
+      service.tellTask(id, 'the blue one', '[They talked about bikes.]', 'steer')
+      expect(agents[0]?.steered.map((m) => m.text)).toEqual(['the blue one\n\n[They talked about bikes.]'])
+      service.tellTask(id, 'or the red one', '[And about cars.]', 'stop')
+      agents[0]?.emit(stopped)
+      await flush()
+      expect(heard(agents[0])).toEqual(['first', 'or the red one\n\n[And about cars.]'])
+      expect((api['sessions.get'](id)?.events ?? []).flatMap((e) => (e.event.type === 'user.message' ? [e.event.text] : []))).toEqual(['first', 'the blue one', 'or the red one'])
+      // Told once.
+      agents[0]?.emit(done)
+      await flush()
+      api['sessions.send'](id, msg('thanks'))
+      expect(heard(agents[0])?.at(-1)).toBe('thanks')
     })
 
     it('is an ordinary send when nothing is running', () => {
@@ -2068,5 +2196,126 @@ describe('the places where a chat with two moons is asked about (docs/plans/TWO_
     const { api, store } = withMoons()
     expect(() => api['sessions.create']({ ...input, moons: { pattern: 'nope' as 'build', vendor: 'claude', model: 'm', effort: null } })).toThrow('Invalid pattern')
     expect(store.listSessions()).toEqual([])
+  })
+})
+
+describe('a big task from the voice screen', () => {
+  it('is a session of its own kind, that is found and opened like any other, and has no project', async () => {
+    const { api, agents, contexts } = setup()
+    const s = api['sessions.create']({ ...input, mode: 'voice', title: 'Tidy my downloads' })
+    expect(s.mode).toBe('voice')
+    api['sessions.send'](s.id, { text: 'Tidy my downloads', attachments: [] })
+    await flush()
+    expect(agents).toHaveLength(1)
+    expect(contexts[0]?.mode).toBe('voice')
+    expect(api['app.bootstrap']().sessions.map((x) => x.mode)).toEqual(['voice'])
+    expect(api['sessions.search']('downloads')).toEqual([expect.objectContaining({ sessionId: s.id, mode: 'voice' })])
+    expect(() => api['sessions.create']({ ...input, mode: 'other' as never })).toThrow()
+  })
+
+  it('its assistant gets ready in a chat that is nowhere to be seen, until something is asked for', async () => {
+    const { api, agents, service, pushes, store } = setup()
+    const before = pushes.length
+    const id = service.reserve({ ...input, mode: 'voice', title: 'Voice' })
+    await flush()
+    expect(agents.map((a) => [a.prepared, a.sent.length])).toEqual([[1, 0]])
+    expect([api['app.bootstrap']().sessions, api['sessions.get'](id), api['sessions.search']('Voice'), pushes.slice(before)]).toEqual([[], null, [], []])
+    expect(service.show(id, 'Tidy my downloads')).toBe(true)
+    expect(api['app.bootstrap']().sessions).toMatchObject([{ id, title: 'Tidy my downloads', mode: 'voice' }])
+    expect(api['sessions.search']('downloads')).toHaveLength(1)
+    expect(pushes.slice(before)).toMatchObject([{ type: 'summary', session: { id } }])
+    service.beginTask(id, 'Tidy my downloads', '[How]')
+    await flush()
+    // The assistant that got ready is the one that does it.
+    expect(agents).toHaveLength(1)
+    expect(agents[0]?.sent).toHaveLength(1)
+    // It is a chat like any other now, so it is not thrown away with what was not needed.
+    service.release(id)
+    vi.advanceTimersByTime(10_000)
+    expect(store.getSession(id)?.deletedAt).toBeNull()
+    expect(agents[0]?.closed).toBe(false)
+  })
+
+  it('and it goes without a trace when nothing was asked for: at the end, with everything else, or at the next start', async () => {
+    const { api, agents, service, pushes, store } = setup()
+    const before = pushes.length
+    const one = service.reserve({ ...input, mode: 'voice' })
+    service.release(one)
+    expect(agents[0]?.closed).toBe(true)
+    vi.advanceTimersByTime(10_000)
+    expect(store.getSession(one)).toBeUndefined()
+    expect(pushes.slice(before)).toEqual([])
+    const two = service.reserve({ ...input, mode: 'voice' })
+    api['sessions.removeAll']()
+    expect(agents[1]?.closed).toBe(true)
+    expect(service.show(two, 'Tidy')).toBe(false)
+    const three = service.reserve({ ...input, mode: 'voice' })
+    service.close()
+    setup(store)
+    expect(store.getSession(three)).toBeUndefined()
+  })
+
+  it('the assistant of a chat that is there gets ready too, but not while it works', async () => {
+    const { api, agents, service } = setup()
+    const s = api['sessions.create'](input)
+    service.prepare(s.id)
+    expect(agents[0]?.prepared).toBe(1)
+    service.beginTask(s.id, 'Tidy my downloads', '')
+    await flush()
+    service.prepare(s.id)
+    expect(agents).toHaveLength(1)
+    expect(agents[0]?.prepared).toBe(1)
+  })
+
+  it('goes to the chat’s assistant with what it is told besides, and the chat shows only the person’s words', async () => {
+    const { api, agents, service } = setup()
+    const s = api['sessions.create'](input)
+    expect(service.refusesTask(s.id)).toBeNull()
+    service.beginTask(s.id, 'Tidy my downloads', '[How to go about it]')
+    await flush()
+    const sent = JSON.stringify(agents[0]?.sent)
+    expect(sent).toContain('Tidy my downloads')
+    expect(sent).toContain('[How to go about it]')
+    const log = JSON.stringify(api['sessions.get'](s.id)?.events)
+    expect(log).toContain('Tidy my downloads')
+    expect(log).not.toContain('How to go about it')
+    expect(service.refusesTask(s.id)).toMatch(/still answering/)
+  })
+
+  it('is not told again as something that was said earlier', async () => {
+    const { api, agents, contexts, service } = setup()
+    const s = api['sessions.create'](input)
+    service.beginTask(s.id, 'Tidy my downloads', '[How to go about it]')
+    await flush()
+    expect(contexts[0]?.transcript()).toBe('')
+    agents[0]?.emit({ type: 'message.delta', text: 'They are tidy.' })
+    agents[0]?.emit({ type: 'turn.completed' } as AgentEvent)
+    await flush()
+    await flush()
+    service.beginTask(s.id, 'And my desktop', '[How to go about it]')
+    await flush()
+    expect(contexts[0]?.transcript()).toBe('User: Tidy my downloads\n\nAssistant: They are tidy.')
+    expect(service.transcriptOf(s.id)).toMatch(/User: And my desktop$/)
+  })
+
+  it('is refused by a chat that only plans', () => {
+    const { api, service } = setup()
+    const s = api['sessions.create']({ ...input, approval: 'plan' })
+    expect(service.refusesTask(s.id)).toMatch(/only makes plans/)
+  })
+
+  it('tells when a question came up in a chat, and when it was answered', async () => {
+    const asked: string[] = []
+    const { api, agents, service } = setup(undefined, undefined, { onQuestion: (id) => void asked.push(id) })
+    const s = api['sessions.create'](input)
+    service.beginTask(s.id, 'Tidy my downloads', '')
+    await flush()
+    agents[0]?.emit({ type: 'approval.requested', requestId: 'r1', kind: 'shell', title: 'Run it', detail: 'dir' } as AgentEvent)
+    await flush()
+    await flush()
+    expect(asked).toEqual([s.id])
+    api['sessions.respondApproval'](s.id, 'r1', { allow: true })
+    await flush()
+    expect(asked).toHaveLength(2)
   })
 })

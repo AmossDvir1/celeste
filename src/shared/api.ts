@@ -17,6 +17,8 @@ import type {
 import type { ProducedFile } from './produced'
 import type { QueueAction, SendMode } from './queue'
 import type { VendorUsage } from './usage'
+import type { WindowInfo } from './desktop'
+import type { VoiceAsk, VoiceHow, VoiceNow, VoiceTalk } from './voice'
 import type { ScheduleLogEntry, SchedulePreview, ScheduleSaveInput, ScheduleSpec, ScheduleSummary } from './schedule'
 import type { PhonePairRequest, PhoneStatus } from './phone'
 import type { Finding, MoonStep, MoonsInfo, MoonsInput, Seat } from './moons'
@@ -58,6 +60,9 @@ export interface AppSettings {
   browserAllowedSites: string[]
   /** Models the person pinned to the top of the model menu, in the order they were pinned. */
   pinnedModels: string[]
+  /** How the person talks to voice control, and whether it answers aloud. Chosen where it is used, and not in Settings. */
+  voiceHow: VoiceHow
+  voiceAloud: boolean
   defaults: { model: string; approval: ApprovalMode }
 }
 export type SettingsPatch = Partial<Omit<AppSettings, 'defaults'>> & { defaults?: Partial<AppSettings['defaults']> }
@@ -392,6 +397,18 @@ export interface CoreApi {
   'settings.patch': (patch: SettingsPatch) => AppSettings
   /** The last times the assistant had the screen, newest first. */
   'desktop.grants': () => DesktopGrantRecord[]
+  /** The windows the person can control in their own words, the topmost first. Without Celeste's own, and without the programs that are never touched. */
+  'voice.windows': () => Promise<Omit<WindowInfo, 'focused'>[]>
+  /** Begins, with the first wish or without one. From then on the person can talk and write until it is stopped. Throws a sentence when it cannot. */
+  'voice.begin': (ask: VoiceAsk) => Promise<void>
+  /** Something more, while it is on. */
+  'voice.say': (text: string) => void
+  /** The files that go with the next thing they ask for, said or written: all of them, in place of those before. */
+  'voice.files': (files: AttachmentInfo[]) => void
+  /** How the person wants to talk to it. Counts at once, and is remembered. */
+  'voice.talk': (patch: Partial<VoiceTalk>) => Promise<void>
+  'voice.stop': () => void
+  'voice.now': () => VoiceNow
   'vendors.set': (id: VendorId, record: VendorRecord | null) => void
 
   /** Whether the vendor's agent is ready, without starting a sign-in. Starts its program if it is on this computer. */
@@ -566,8 +583,9 @@ export type VendorLinkApi = { [K in keyof CoreApi as K extends `vendor.${string}
 export type ProjectApi = { [K in keyof CoreApi as K extends `project.${string}` ? K : never]: CoreApi[K] }
 export type PhoneApi = { [K in keyof CoreApi as K extends `phone.${string}` ? K : never]: CoreApi[K] }
 export type UsageApi = { [K in keyof CoreApi as K extends `usage.${string}` ? K : never]: CoreApi[K] }
+export type VoiceApi = { [K in keyof CoreApi as K extends `voice.${string}` ? K : never]: CoreApi[K] }
 /** The methods the session service answers. The device service and the vendor service answer the rest. */
-export type SessionApi = Omit<CoreApi, keyof DeviceApi | keyof VendorLinkApi | keyof ProjectApi | keyof McpApi | keyof TerminalApi | keyof WorkflowApi | keyof PhoneApi | keyof UsageApi | keyof ScheduleApi | 'app.checkUpdate'>
+export type SessionApi = Omit<CoreApi, keyof DeviceApi | keyof VendorLinkApi | keyof ProjectApi | keyof McpApi | keyof TerminalApi | keyof WorkflowApi | keyof PhoneApi | keyof UsageApi | keyof ScheduleApi | keyof VoiceApi | 'app.checkUpdate'>
 
 export type CoreMethod = keyof CoreApi
 export type CoreParams<M extends CoreMethod> = Parameters<CoreApi[M]>
@@ -576,6 +594,8 @@ export type CoreResult<M extends CoreMethod> = ReturnType<CoreApi[M]>
 export type CorePush =
   | { type: 'devices' }
   | { type: 'mcp' }
+  /** Something was asked for on the voice screen, it goes on, or it is over. */
+  | { type: 'voice'; now: VoiceNow }
   /** A vendor's usage was read again and changed (`usage.get`). */
   | { type: 'usage' }
   /** The list of workflows changed. */

@@ -3,6 +3,7 @@ import { useApp } from './store'
 import { Setup } from './screens/Setup'
 import { Home } from './screens/Home'
 import { Chat, NewChat } from './screens/Chat'
+import { Remote } from './screens/Remote'
 import { GlowDefs } from './ui'
 import { CardSheet } from './CardSheet'
 import { FileViewer } from './FileViewer'
@@ -35,6 +36,7 @@ export function App() {
         {screen.name === 'home' && <Home tab={screen.tab} />}
         {screen.name === 'chat' && <Chat id={screen.id} />}
         {screen.name === 'new' && <NewChat />}
+        {screen.name === 'remote' && <Remote />}
       </div>
       <CardSheet />
       <FileViewer />

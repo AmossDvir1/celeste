@@ -25,6 +25,7 @@ import { SIDEBAR_WIDTH } from '@shared/defaults'
 import { coalesceEvents } from '@shared/coalesce'
 import { nextStatus } from '@shared/status'
 import { EMPTY_QUEUE, foldQueue, MAX_QUEUED, type QueueAction, type QueueState, type SendMode } from '@shared/queue'
+import { chosen, isHow, type VoiceAnswer, type VoiceQuestion } from '@shared/voice'
 import { LIMIT_WAIT_MAX_MS } from '@shared/usage'
 import { NOTE_MAX_CHARS, STRICTNESS, type SpawnInfo } from '@shared/subagents'
 import { isMoonPattern, moonName, otherSeat, PATTERNS, type MoonsInput } from '@shared/moons'
@@ -73,6 +74,8 @@ export interface ServiceOptions {
    * (docs/plans/SUB_AGENTS_PLAN.md) uses it to wake an assistant that has an answer waiting.
    */
   onIdle?: (sessionId: string, type: 'turn.completed' | 'turn.interrupted' | 'turn.failed' | 'turn.abandoned') => void
+  /** A question to the person came up in a session, or was answered (`pendingApprovals` says whether one waits). */
+  onQuestion?: (sessionId: string) => void
   /**
    * Two Moons (docs/plans/TWO_MOONS_PLAN.md): the engine that gives the two agents of such a chat their turns. The service only asks it at the few
    * places where something happens to a chat that has two. `takes`: a person's message is about to go to the pen's agent; true when the engine
@@ -99,6 +102,8 @@ interface Live {
   checkpoint?: string
   /** The folder was reverted since the agent last heard from the person, so the next message says so. */
   reverted: boolean
+  /** What the agent is told with the next message, besides the person's words (see `tellTask`): the message may have to wait until the turn has been stopped. */
+  extra?: string
   /** Chat: the private folder as it was when the current turn began, to find the files the turn made. */
   filesBefore?: Manifest
   /** A turn is running or about to: set when a message is handed to the agent, cleared when the turn ends. Status alone lags behind this. */
@@ -161,12 +166,12 @@ function withTimeout<T>(promise: Promise<T>, ms: number, message: string): Promi
   return Promise.race([promise, late]).finally(() => clearTimeout(timer))
 }
 
-const MODES: SessionMode[] = ['chat', 'develop']
+const MODES: SessionMode[] = ['chat', 'develop', 'voice']
 const APPROVALS: ApprovalMode[] = ['auto', 'edits', 'ask', 'plan']
 const EFFORTS = ['low', 'medium', 'high', 'xhigh', 'max']
 const THEMES = ['dark', 'light', 'system']
 const VENDOR_IDS: VendorId[] = ['copilot', 'claude', 'openai', 'gemini']
-const SETTINGS_KEYS = ['theme', 'userName', 'wizardDone', 'sidebarCollapsed', 'sidebarWidth', 'closeToTray', 'desktopControl', 'desktopNeverApps', 'browserTools', 'browserAllowedSites', 'pinnedModels', 'defaults'] as const
+const SETTINGS_KEYS = ['theme', 'userName', 'wizardDone', 'sidebarCollapsed', 'sidebarWidth', 'closeToTray', 'desktopControl', 'desktopNeverApps', 'browserTools', 'browserAllowedSites', 'pinnedModels', 'voiceHow', 'voiceAloud', 'defaults'] as const
 const MAX_PINNED = 100
 /** How long after a vendor's reset time a queue held for its limit goes on. */
 const LIMIT_GRACE_MS = 3000
@@ -182,6 +187,8 @@ const MAX_ATTACHMENT_BYTES = 25 * 1024 * 1024
 const MAX_ATTACHMENTS = 10
 /** The most characters of what a person types on a proposal's "Try again". */
 const MAX_AGAIN = 2000
+/** The most of a question that a bar is given. */
+const MOST_ASKED = 400
 /** What a card of Celeste's own is answered with. */
 interface ToolAnswer {
   allow: boolean
@@ -245,7 +252,9 @@ export class SessionService {
   private readonly undoTimers = new Map<string, ReturnType<typeof setTimeout>>()
   private readonly undoMs: number
   /** Approval cards raised for tool calls that are not the agent's own (device commands), waiting for an answer. */
-  private readonly toolApprovals = new Map<string, { sessionId: string; proposal?: ApprovalProposal; resolve: (answer: ToolAnswer) => void }>()
+  private readonly toolApprovals = new Map<string, { sessionId: string; proposal?: ApprovalProposal; short?: string; resolve: (answer: ToolAnswer) => void }>()
+  /** What the questions say that came up in a chat and were not answered yet. `answers`: of one with several parts, those that were given already. */
+  private readonly asked = new Map<string, { sessionId: string; event: Extract<LogEvent, { type: 'approval.requested' | 'ask_user.requested' }>; answers: AskAnswers }>()
 
   /** Each session's waiting messages, folded from its log the first time they are asked for and kept up to date by `commit`. */
   private readonly queues = new Map<string, QueueState>()
@@ -381,6 +390,8 @@ export class SessionService {
       browserTools: (stored.browserTools as boolean | undefined) ?? d.browserTools,
       browserAllowedSites: (stored.browserAllowedSites as string[] | undefined) ?? d.browserAllowedSites,
       pinnedModels: (stored.pinnedModels as string[] | undefined) ?? d.pinnedModels,
+      voiceHow: isHow(stored.voiceHow) ? stored.voiceHow : d.voiceHow,
+      voiceAloud: (stored.voiceAloud as boolean | undefined) ?? d.voiceAloud,
       defaults: { ...d.defaults, ...(stored.defaults as Partial<AppSettings['defaults']> | undefined) }
     }
   }
@@ -429,6 +440,11 @@ export class SessionService {
       if (!Array.isArray(patch.pinnedModels) || patch.pinnedModels.length > MAX_PINNED) throw new Error('Invalid pinned models')
       next.pinnedModels = [...new Set(patch.pinnedModels.map((id) => text(id, 'model', 100)))]
     }
+    if (patch.voiceHow !== undefined) {
+      if (!isHow(patch.voiceHow)) throw new Error('Invalid way to talk')
+      next.voiceHow = patch.voiceHow
+    }
+    if (patch.voiceAloud !== undefined) next.voiceAloud = patch.voiceAloud === true
     if (patch.defaults !== undefined) {
       const d = patch.defaults
       const merged = { ...this.currentSettings().defaults }
@@ -481,7 +497,7 @@ export class SessionService {
     return summary
   }
 
-  private create(input: CreateSessionInput, spawn?: SpawnInfo): SessionSummary {
+  private create(input: CreateSessionInput, spawn?: SpawnInfo, hidden = false): SessionSummary {
     const now = this.now()
     // A chat with two agents (a helper never is one). Checked before anything is stored.
     const moons = spawn ? undefined : checkMoons(input.moons)
@@ -500,10 +516,11 @@ export class SessionService {
       createdAt: now,
       updatedAt: now,
       lastSeq: 0,
-      deletedAt: null,
+      deletedAt: hidden ? now : null,
       ...(spawn ? { spawn, parentId: spawn.parentId } : {})
     }
     this.store.insertSession(row)
+    if (hidden) return this.summary(row)
     this.store.index(row.id, 'title', row.title)
     if (moons) this.makeSecondMoon(row, moons)
     const summary = this.emitSummary(row.id)
@@ -553,6 +570,78 @@ export class SessionService {
   /** Core is running a turn for this session (or one is about to start). */
   isBusy(id: string): boolean {
     return this.busy(id)
+  }
+
+  // --- a big task from the voice screen (src/core/voice/service.ts) ------------------------------------
+
+  /**
+   * A chat that nobody sees yet, whose assistant starts now, while the person still says what they want. It counts as deleted until `show`, so it is
+   * in no list, and one that is left behind when Celeste is closed goes with the other deleted ones at the next start.
+   */
+  reserve(input: CreateSessionInput): string {
+    const { id } = this.create(input, undefined, true)
+    try {
+      this.runtime(id, this.store.getSession(id)).session.prepare?.()
+    } catch (err) {
+      this.purge(id)
+      throw err
+    }
+    return id
+  }
+
+  /** It is a chat like any other from now on. False when it is gone. */
+  show(id: string, title: string): boolean {
+    if (!this.store.getSession(id)) return false
+    const now = this.now()
+    const name = text(title, 'title', 200).trim() || 'New chat'
+    this.store.patchSession(id, { deletedAt: null, title: name, createdAt: now, updatedAt: now })
+    this.store.index(id, 'title', name)
+    this.emitSummary(id)
+    return true
+  }
+
+  /** Nobody needed it. A chat that is shown is left alone. */
+  release(id: string): void {
+    if (this.store.getSession(id)?.deletedAt == null) return
+    this.stopRuntime(id)
+    // Its program may still hold the folder for a moment.
+    this.undoTimers.set(id, setTimeout(() => this.purge(id), this.undoMs))
+  }
+
+  /** Starts the assistant of a chat that is there. */
+  prepare(id: string): void {
+    if (!this.busy(id)) this.runtime(id).session.prepare?.()
+  }
+
+  /** Why a chat cannot take one now, or null. */
+  refusesTask(id: string): string | null {
+    const row = this.requireSession(id)
+    if (row.moons || row.spawn) return 'This chat has two assistants. Start it from the Voice screen instead.'
+    if (row.approval === 'plan') return 'This chat only makes plans. Change that under its message box first.'
+    return this.busy(id) ? 'The assistant is still answering in this chat. Wait until it is done, or stop it first.' : null
+  }
+
+  /** Gives it to the chat's assistant. `extra`: what it is told besides the person's words; the chat shows only those. */
+  beginTask(id: string, text: string, extra: string, attachments: AttachmentInfo[] = []): void {
+    this.deliver(id, { text, attachments }, false, { extra })
+  }
+
+  /** The same about the task that it is doing: `mode` says how that gets there. */
+  tellTask(id: string, text: string, extra: string, mode: SendMode, attachments: AttachmentInfo[] = []): void {
+    const live = this.live.get(id)
+    if (live && extra) live.extra = extra
+    try {
+      this.api['sessions.send'](id, { text, attachments }, mode)
+    } catch (err) {
+      if (live) live.extra = ''
+      throw err
+    }
+  }
+
+  /** Whether the assistant takes a message into the turn that is running now. */
+  steers(id: string): boolean {
+    const live = this.live.get(id)
+    return live?.active === true && typeof live.session.steer === 'function'
   }
 
   /** Stops the turn a session is running, the same as the person pressing Stop. */
@@ -862,10 +951,10 @@ export class SessionService {
     for (const id of [...this.bursts.keys()]) this.flushBurst(id)
   }
 
-  private runtime(id: string): Live {
+  private runtime(id: string, hidden?: SessionRow): Live {
     const existing = this.live.get(id)
     if (existing) return existing
-    const row = this.requireSession(id)
+    const row = hidden ?? this.requireSession(id)
     const session = this.opts.adapter({
       sessionId: id,
       vendor: row.vendor,
@@ -877,7 +966,7 @@ export class SessionService {
       getApproval: () => this.store.getSession(id)?.approval ?? 'auto',
       ...(row.vendorSessionId ? { vendorSessionId: row.vendorSessionId } : {}),
       remember: (vendorSessionId) => this.store.patchSession(id, { vendorSessionId }),
-      transcript: () => this.transcript(id),
+      transcript: () => this.transcript(id, true),
       attachmentPath: (attachmentId) => {
         const file = this.store.attachment(attachmentId)?.file
         return file ? this.opts.files.pathOf?.(file) : undefined
@@ -903,8 +992,11 @@ export class SessionService {
     return live
   }
 
-  /** The conversation as plain text, newest last, cut from the front when long. Seeds a new vendor session. */
-  private transcript(id: string): string {
+  /**
+   * The conversation as plain text, newest last, cut from the front when long. Seeds a new vendor session. `before`: without the message that is being
+   * sent now, which is in the log already. The adapters look for it by its words, and what they send can hold more than those.
+   */
+  private transcript(id: string, before = false): string {
     this.flushBurst(id)
     const lines: string[] = []
     let answer = ''
@@ -919,6 +1011,7 @@ export class SessionService {
       } else if (event.type === 'message.delta') answer += event.text
     }
     flush()
+    if (before && lines.at(-1)?.startsWith('User: ')) lines.pop()
     const text = lines.join('\n\n')
     return text.length > TRANSCRIPT_LIMIT ? `…${text.slice(text.length - TRANSCRIPT_LIMIT)}` : text
   }
@@ -944,6 +1037,8 @@ export class SessionService {
     // Anything else keeps its place in the log: what is waiting goes first.
     this.flushBurst(id)
     this.commit(id, event, live, this.now())
+    // Told a moment later: who waits for the answer is written down after the event.
+    if (/^(approval|ask)/.test(event.type)) queueMicrotask(() => this.opts.onQuestion?.(id))
   }
 
   private commit(id: string, event: LogEvent, live: { text: string; pending?: Set<string> }, at: number): void {
@@ -965,6 +1060,11 @@ export class SessionService {
       case 'approval.requested':
       case 'ask_user.requested':
         live.pending?.add(event.requestId)
+        this.asked.set(event.requestId, { sessionId: id, event, answers: {} })
+        break
+      case 'approval.resolved':
+      case 'ask.answered':
+        this.asked.delete(event.requestId)
         break
       case 'turn.completed':
       case 'turn.interrupted':
@@ -974,6 +1074,7 @@ export class SessionService {
         live.text = ''
         // Whatever the agent was still waiting on died with the turn: a question let go of by Stop is not answered, so it is never removed otherwise.
         live.pending?.clear()
+        for (const [requestId, q] of this.asked) if (q.sessionId === id && !this.toolApprovals.has(requestId)) this.asked.delete(requestId)
         this.finishCheckpoint(id)
         this.finishFiles(id)
         this.afterTurn(id, event.type, event.type === 'turn.failed' && event.error.code === 'rate_limit')
@@ -1055,12 +1156,13 @@ export class SessionService {
     // What the agent is told: the person's words, then (if the folder was reverted) a note about that, then the answers of helpers that ended,
     // then the files they added, and for a helper the line that says what it is.
     // The agent's adapter gets only text and attachments; the files are already in the text.
-    const extra = [live.reverted ? REVERT_NOTE : '', workflows, helpers, row.cwd && told.length ? contextText(row.cwd, told) : '', from.extra ?? ''].filter(Boolean)
+    const extra = [live.reverted ? REVERT_NOTE : '', workflows, helpers, row.cwd && told.length ? contextText(row.cwd, told) : '', from.extra ?? '', live.extra ?? ''].filter(Boolean)
     const outgoing: UserInput = { text: [input.text, ...extra].filter(Boolean).join('\n\n'), attachments: [...input.attachments, ...(from.lend?.attachments ?? [])] }
     live.reverted = false
+    live.extra = ''
 
-    // Chat: what is in the private folder now is compared with what is there when the answer ends.
-    if (row.mode === 'chat') live.filesBefore ??= scanFolder(this.chatDir(id))
+    // Chat and Voice: what is in the private folder now is compared with what is there when the answer ends.
+    if (row.mode !== 'develop') live.filesBefore ??= scanFolder(this.chatDir(id))
 
     const cwd = row.cwd
     const hand = () => (steer && live.session.steer ? live.session.steer(outgoing) : live.session.send(outgoing))
@@ -1566,8 +1668,8 @@ export class SessionService {
   }
 
   /** Raises an approval card in the session for something that is not the agent's own tool, and waits. */
-  requestApproval(sessionId: string, request: { kind: ToolKind; title: string; detail?: string }): Promise<boolean> {
-    return this.ask(sessionId, request).then((a) => a.allow)
+  requestApproval(sessionId: string, request: { kind: ToolKind; title: string; detail?: string; short?: string }, over?: AbortSignal): Promise<boolean> {
+    return this.ask(sessionId, request, over).then((a) => a.allow)
   }
 
   /**
@@ -1595,11 +1697,67 @@ export class SessionService {
     return this.ask(sessionId, { kind: 'other', title: request.title, detail: request.detail, proposal: request.proposal }).then((a) => (a.allow ? { answer: 'accept' } : a.again ? { answer: 'again', text: a.again } : { answer: 'deny' }))
   }
 
-  private ask(sessionId: string, request: { kind: ToolKind; title: string; detail?: string; choices?: ApprovalChoices; slider?: ApprovalSlider; proposal?: ApprovalProposal }): Promise<ToolAnswer> {
+  /** `short`: the same question for a bar, which has no room for more. Once `over` is aborted, nobody waits for the answer and it is a no. */
+  private ask(sessionId: string, request: { kind: ToolKind; title: string; detail?: string; short?: string; choices?: ApprovalChoices; slider?: ApprovalSlider; proposal?: ApprovalProposal }, over?: AbortSignal): Promise<ToolAnswer> {
+    if (over?.aborted) return Promise.resolve({ allow: false, always: false })
     const requestId = `tool-${crypto.randomUUID()}`
     // Not tied to the running agent: the answer goes to whoever is waiting, not to the vendor.
     this.record(sessionId, { type: 'approval.requested', requestId, kind: request.kind, title: request.title, detail: request.detail, ...(request.choices ? { choices: request.choices } : {}), ...(request.slider ? { slider: request.slider } : {}), ...(request.proposal ? { proposal: request.proposal } : {}) }, { text: '' })
-    return new Promise((resolve) => this.toolApprovals.set(requestId, { sessionId, resolve, ...(request.proposal ? { proposal: request.proposal } : {}) }))
+    return new Promise((resolve) => {
+      const gone = () => {
+        if (this.toolApprovals.has(requestId) && this.store.getSession(sessionId)) this.respondApproval(sessionId, requestId, { allow: false })
+      }
+      over?.addEventListener('abort', gone, { once: true })
+      this.toolApprovals.set(requestId, {
+        sessionId,
+        resolve: (answer) => {
+          over?.removeEventListener('abort', gone)
+          resolve(answer)
+        },
+        ...(request.proposal ? { proposal: request.proposal } : {}),
+        ...(request.short ? { short: request.short } : {})
+      })
+    })
+  }
+
+  /**
+   * The question in a chat that waits for the person, the oldest first, in few words: for the bar of a big task, where nobody looks at the chat. One that
+   * asks for several things is several questions here, one after another. A workflow or a plugin that is proposed has to be looked at, so that is none.
+   */
+  waiting(sessionId: string): VoiceQuestion | null {
+    const pending = this.live.get(sessionId)?.pending
+    for (const [requestId, { sessionId: of, event, answers }] of this.asked) {
+      const own = this.toolApprovals.get(requestId)
+      if (of !== sessionId || (!own && !pending?.has(requestId))) continue
+      if (event.type === 'approval.requested') {
+        if (event.proposal) return null
+        const detail = event.detail?.replace(/\s+/g, ' ').trim()
+        return { id: requestId, text: (own?.short ?? `Allow “${event.title}”?${detail ? ` ${detail}` : ''}`).slice(0, MOST_ASKED) }
+      }
+      const n = event.questions.findIndex((q) => !(q.question in answers))
+      const q = event.questions[n]
+      if (q) return { id: `${requestId}#${n}`, text: q.question.replace(/\s+/g, ' ').slice(0, MOST_ASKED), options: q.options.slice(0, 12).map((o) => o.label.slice(0, 100)) }
+    }
+    return null
+  }
+
+  /** The person's answer to that, from the bar or with their voice. Nothing happens when it was answered already. */
+  answerWaiting(sessionId: string, id: string, answer: VoiceAnswer): void {
+    if (this.waiting(sessionId)?.id !== id) return
+    const requestId = id.replace(/#\d+$/, '')
+    const q = this.asked.get(requestId)
+    if (!q) return
+    if (q.event.type === 'approval.requested') {
+      if ('yes' in answer) this.respondApproval(sessionId, requestId, { allow: answer.yes })
+      return
+    }
+    const part = q.event.questions[Number(id.slice(requestId.length + 1))]
+    if (!part) return
+    const words = 'words' in answer ? answer.words : answer.yes ? 'Yes' : 'No'
+    q.answers[part.question] = chosen(words, part.options.map((o) => o.label), part.multiSelect)
+    if (q.event.questions.every((p) => p.question in q.answers)) this.respondAsk(sessionId, requestId, q.answers)
+    // The next part of it.
+    else this.opts.onQuestion?.(sessionId)
   }
 
   /** How a session asks before the agent acts: for the browser, whether going to a new site asks. */

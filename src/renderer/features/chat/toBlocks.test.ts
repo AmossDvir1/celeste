@@ -7,7 +7,7 @@ const answer = (id: string): TimelineItem => ({ kind: 'assistant', id, text: 'ok
 const think = (id: string, done = true): TimelineItem => ({ kind: 'thinking', id, text: 'hm', startedAt: 0, ...(done ? { endedAt: 5 } : {}) })
 const tool = (id: string, kind: 'read' | 'search' | 'shell' | 'edit' | 'web', status: 'running' | 'ok' = 'ok'): TimelineItem => ({ kind: 'tool', id, tool: kind, title: id, output: '', status, startedAt: 0 })
 
-const shape = (items: TimelineItem[], mode: 'chat' | 'develop') =>
+const shape = (items: TimelineItem[], mode: 'chat' | 'develop' | 'voice') =>
   toBlocks(items, mode).map((b) => (b.kind === 'group' ? `[${b.items.map((i) => i.id).join(' ')}]` : b.item.id))
 
 describe('what a conversation shows, and what it folds', () => {
@@ -15,6 +15,8 @@ describe('what a conversation shows, and what it folds', () => {
 
   it('Chat folds all thinking and every tool call into groups, and shows the question and the answer', () => {
     expect(shape(turn, 'chat')).toEqual(['u', '[t1 r1 r2 t2 s1 e1 t3]', 'a'])
+    // What was done from the voice screen is read in the same way.
+    expect(shape(turn, 'voice')).toEqual(['u', '[t1 r1 r2 t2 s1 e1 t3]', 'a'])
   })
 
   it('Chat shows thinking that has no tool beside it as a group too, so it can be opened, and one still going', () => {

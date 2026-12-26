@@ -42,6 +42,30 @@ export function fractionAt(picture: { left: number; top: number; width: number; 
   return { x: picture.width > 0 ? (at.x - picture.left) / picture.width : 0, y: picture.height > 0 ? (at.y - picture.top) / picture.height : 0 }
 }
 
+/** A picture that fills a place of a fixed size: how far it is zoomed, and where its top left corner is in that place. */
+export interface View {
+  z: number
+  x: number
+  y: number
+}
+export const WHOLE: View = { z: ZOOM_MIN, x: 0, y: 0 }
+
+/** The picture always covers its place: it cannot be pushed off an edge. */
+const covers = (v: View, size: { width: number; height: number }): View => {
+  const keep = (at: number, length: number) => Math.min(0, Math.max(length * (1 - v.z), at)) || 0
+  return { z: v.z, x: keep(v.x, size.width), y: keep(v.y, size.height) }
+}
+export const panView = (v: View, by: Point, size: { width: number; height: number }): View => covers({ z: v.z, x: v.x + by.x, y: v.y + by.y }, size)
+/** Zooms to `z`. What was under `from` is under `to` then: the place between two fingers, which can move too. */
+export function zoomView(v: View, z: number, from: Point, to: Point, size: { width: number; height: number }): View {
+  const next = clampZoom(z)
+  const by = next / v.z
+  return covers({ z: next, x: to.x - (from.x - v.x) * by, y: to.y - (from.y - v.y) * by }, size)
+}
+
+/** Where a place on the screen is on something that fills it, turned a quarter to the right. `width`: the screen's. */
+export const onTurned = (at: Point, width: number): Point => ({ x: at.y, y: width - at.x })
+
 /** Two taps are a double tap when they are close in time and in place. */
 export function isDoubleTap(previous: { at: number; point: Point } | null, now: { at: number; point: Point }, ms = 320, px = 30): boolean {
   return !!previous && now.at - previous.at <= ms && distance(previous.point, now.point) <= px

@@ -1,6 +1,7 @@
 import { describe, expect, it } from 'vitest'
 import { fitShotSize, toScreen, type ShotGeometry } from './geometry'
 import { virtualKey } from './driver'
+import { shownPart } from './watch'
 
 describe('fitShotSize', () => {
   const patches = (s: { width: number; height: number }) => Math.ceil(s.width / 28) * Math.ceil(s.height / 28)
@@ -36,6 +37,22 @@ describe('toScreen', () => {
     expect(toScreen({ x: -1, y: 10 }, g)).toMatchObject({ ok: false })
     expect(toScreen({ x: 10, y: 844 }, g)).toMatchObject({ ok: false })
     expect(toScreen({ x: Number.NaN, y: 10 }, g)).toMatchObject({ ok: false })
+  })
+})
+
+describe('the part of the screen that a phone sees', () => {
+  const screen = { x: 0, y: 0, width: 1920, height: 1080 }
+  const at = (x: number, y: number, width: number, height: number, show = true) => ({ x, y, width, height, show })
+  it('is what the windows that may be shown take up together, and no other window counts', () => {
+    expect(shownPart({ screen, layers: [at(0, 0, 1920, 1080, false), at(100, 200, 600, 400), at(500, 500, 400, 300), at(0, 0, 50, 50, false)] })).toEqual({ x: 100, y: 200, width: 800, height: 600 })
+  })
+  it('ends at the edge of the screen, also of one that does not begin at zero', () => {
+    expect(shownPart({ screen, layers: [at(-8, -8, 1936, 1096)] })).toEqual(screen)
+    expect(shownPart({ screen: { ...screen, x: -1920 }, layers: [at(-400, 100, 800, 200)] })).toEqual({ x: -400, y: 100, width: 400, height: 200 })
+  })
+  it('is nothing when none of them is on the main screen', () => {
+    expect(shownPart({ screen, layers: [at(2000, 0, 300, 300), at(10, 10, 300, 300, false)] })).toBeNull()
+    expect(shownPart({ screen, layers: [] })).toBeNull()
   })
 })
 

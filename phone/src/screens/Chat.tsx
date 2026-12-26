@@ -110,7 +110,7 @@ export function Chat({ id }: { id: string }) {
     )
   }
   const working = s.status === 'working' || s.status === 'waiting'
-  const where = s.mode === 'develop' ? (s.cwd?.split(/[\\/]/).filter(Boolean).pop() ?? 'Develop') : 'Chat'
+  const where = s.mode === 'develop' ? (s.cwd?.split(/[\\/]/).filter(Boolean).pop() ?? 'Develop') : s.mode === 'voice' ? 'Voice' : 'Chat'
   // While Celeste waits on a card, the box answers it (a question with one part), or what is typed waits in the queue.
   const pendingAsk = [...s.items].reverse().find((it): it is Extract<TimelineItem, { kind: 'ask' }> => it.kind === 'ask' && it.status === 'pending')
   const pendingApproval = s.items.some((it) => it.kind === 'approval' && it.status === 'pending')
@@ -221,7 +221,7 @@ export function Chat({ id }: { id: string }) {
   )
 }
 
-function Head({ title, sub, onBack, onDelete, live, extra }: { title: string; sub: string; onBack: () => void; onDelete?: () => void; live: boolean; /** Before the delete button. */ extra?: ReactNode }) {
+export function Head({ title, sub, onBack, onDelete, live, extra }: { title: string; sub: string; onBack: () => void; onDelete?: () => void; live: boolean; /** Before the delete button. */ extra?: ReactNode }) {
   return (
     <div className="chathead">
       <button className="iconbtn" aria-label="Back" onClick={onBack}>
@@ -792,7 +792,7 @@ function useListEnter(setText: (t: string) => void) {
   return onKeyDown
 }
 
-function useComposerArea(text: string) {
+export function useComposerArea(text: string) {
   const ta = useRef<HTMLTextAreaElement>(null)
   useLayoutEffect(() => {
     const el = ta.current

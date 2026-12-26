@@ -33,8 +33,11 @@ All notable changes to Celeste. The format follows [Keep a Changelog](https://ke
 - **A drawing board in the chat.** A **+** button in the message box now offers **Attach files** and **Draw**. Draw opens a canvas beside the chat (the open-source Excalidraw, with its hand-drawn look): pen and touch, shapes, arrows and text, undo, Clear, Save as a picture, SVG or Excalidraw file, and **Add to message**, which puts a picture and the drawing's file on your message so an assistant can look at it and answer. Each chat keeps its own drawing while Celeste is open. An assistant can answer with a drawing too: you ask for a sketch, it writes the shapes and which are joined, and Celeste places them and draws the arrows, so it is shown in the answer with **Expand** and **Edit** (which opens it in the canvas for you to change and send back). Nothing in a drawing can run or open a link, it works with no network, and its fonts are in the program. The installer grows by about 8 MB.
 - **Assistants now draw a diagram, chart or steps by themselves when one helps**, without being asked, and keep to plain text for short or factual answers. Claude and Copilot are told in their own instructions; OpenAI and Gemini at the start of a new conversation. A workflow's own assistant steps are not told.
 
+- **Every assistant can look things up on the web.** Two new tools, one that searches and one that reads a page, work in every chat and with every vendor (Copilot had no search inside Celeste, so it guessed addresses). It happens out of sight, in a page without your sign-ins that keeps no cookies. The search goes to DuckDuckGo, or Bing. Settings, Browser, **Let the assistant use the browser** switches them off too.
+
 ### Fixed
 
+- **The computer's screen comes back by itself on the phone.** When the line stopped for a moment, the phone gave up at once with "The picture was lost", and stayed there though the line had returned. Now it waits, asks again up to three times, and only then says so. Where the phone and the computer cannot reach each other directly (some public networks), it says that, and what helps.
 - On the computer, **Show images** loads a site's pictures in a reply instead of showing broken icons. Click a preview to enlarge it.
 - Long conversations open with fewer messages drawn at once and replay text in batches. Scroll up for earlier messages.
 - Large pictures in replies no longer push phone chats sideways. Tap a preview to see the whole picture full screen, then pinch or double-tap to zoom.
@@ -46,6 +49,7 @@ All notable changes to Celeste. The format follows [Keep a Changelog](https://ke
 
 ### Changed
 
+- **Copilot uses only the tools you added in Celeste** (Settings, Tools & Integrations), as Claude already did. The tools in Copilot's own settings are not started any more, which should also make the first answer of a chat come sooner. Need one of them? Add it in Celeste, and every assistant can use it.
 - The README says what Windows's **Smart App Control** does with an unsigned installer (it blocks it, with no way past, unlike SmartScreen), and how to connect OpenAI and Gemini.
 
 ## [1.3.0] - 2026-11-14

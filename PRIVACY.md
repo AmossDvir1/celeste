@@ -17,6 +17,7 @@ Celeste sends things only when you ask it to, and only to these:
 - **GitHub (github.com releases)**, the first time you switch on Settings → Phone, to download the Android app of your version of Celeste (and its checksum), so your computer can hand it to your phone. Nothing about you is sent.
 - **Whatever a workflow or a tool you add contacts.** A workflow can call web addresses, run commands and use tools that you or someone who shared it with you wrote; you are shown all of it before a run, and you decide.
 - **Devices you add** (a virtual machine, another computer, a phone): commands and files go to them over SSH or the phone's debugging connection, only when you let an assistant use them.
+- **Search sites and web pages, when an assistant looks something up.** Its search words go to DuckDuckGo, or to Bing (which one first follows the search engine you chose for the browser), and the pages it reads see a visitor with your IP address. This happens in a hidden page that has none of your sign-ins, keeps no cookies and loads no pictures. It is off when "Let the assistant use the browser" is off.
 - **Image sites in replies.** On the computer, **Show images** loads pictures from the named site in that reply. The site sees the requested image address and your IP address. Celeste sends no referring page. The phone loads pictures in replies automatically.
 
 ## Celeste for Android (the phone app)

@@ -18,7 +18,7 @@ describe('a chat with two moons', () => {
       if (method === 'sessions.get') return Promise.resolve(null)
       return Promise.resolve({})
     })
-    useSessions.setState({ sessions: {}, active: { chat: null, develop: null } })
+    useSessions.setState({ sessions: {}, active: { chat: null, develop: null, voice: null } })
   })
 
   it('sends the second moon with the chat, forgets it on the home screen, and loads its log', async () => {

@@ -10,7 +10,10 @@ import { useUi } from '@/stores/ui'
 import { Composer } from './Composer'
 import { DropZone, useAttachments } from './attachments'
 
-const SUGGESTIONS: Record<SessionMode, { icon: typeof Code; text: string }[]> = {
+/** Voice has a screen of its own (features/voice/VoiceScreen.tsx). */
+type HomeMode = Exclude<SessionMode, 'voice'>
+
+const SUGGESTIONS: Record<HomeMode, { icon: typeof Code; text: string }[]> = {
   chat: [
     { icon: Lightbulb, text: 'Help me think through a decision' },
     { icon: FileText, text: 'Summarize a document for me' },
@@ -33,7 +36,7 @@ export function ChatHome({
   extras,
   greeting
 }: {
-  mode: SessionMode
+  mode: HomeMode
   onSend: (input: UserInput) => void | Promise<boolean>
   /** Overrides the time-of-day greeting. Used when comparing with the picture. */
   greeting?: string

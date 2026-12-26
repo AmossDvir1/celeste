@@ -14,6 +14,7 @@
 import type { Effort, ModelInfo } from './agent'
 import type { CorePush, SessionSummary } from './api'
 import type { MoonPattern } from './moons'
+import type { VoiceAnswer, VoiceQuestion, VoiceState } from './voice'
 import type { InputDef } from './workflow'
 
 export const PHONE_PROTOCOL = 1
@@ -46,6 +47,21 @@ export const PHONE_METHODS = [
   /** Watch the computer's screen while the assistant uses it (`[PhoneLinkOffer]` → `PhoneLinkAnswer`, a video offer); `phone.watchStop` ends it. */
   'phone.watch',
   'phone.watchStop',
+  /**
+   * This phone as the remote for the computer: `[]` → `PhoneRemoteInfo`, `[PhoneRemoteAsk]`, `[text, question id or null]`, `[question id, VoiceAnswer]`,
+   * then Continue and Stop. All but Stop are refused while Desktop control is off, and to every phone but the one that began.
+   */
+  'phone.remote',
+  'phone.remoteBegin',
+  'phone.remoteSay',
+  /** The same with the voice, in pieces: `[PhoneTalk]`. */
+  'phone.remoteTalk',
+  /** Whether its voice is heard on this phone: `[boolean]`. */
+  'phone.remoteHear',
+  'phone.remoteFiles',
+  'phone.remoteAnswer',
+  'phone.remoteResume',
+  'phone.remoteStop',
   'phone.workflows',
   'phone.runWorkflow',
   'sessions.get',
@@ -119,7 +135,98 @@ export interface PhoneBootstrap {
   relay?: PhoneRelayInfo | null
   /** It can start a chat with two moons from a phone. An older Celeste does not say so, and would make an ordinary chat of it. */
   moons?: boolean
+  /** A phone can be its remote, and how that is now. An older Celeste does not say so. */
+  remote?: PhoneRemote
 }
+
+/**
+ * How it is with the remote (docs/plans/VOICE_CONTROL_PLAN.md, 7.1). A phone that has nothing to do with it only learns that somebody controls the
+ * computer, and who: what is asked for there is not its business.
+ */
+export interface PhoneRemote {
+  on: boolean
+  /** This phone has it. The rest is there only then. */
+  mine: boolean
+  /** The phone that has it, or null: somebody at the computer itself. */
+  by: string | null
+  state?: VoiceState | null
+  /** The question that waits. An answer says which one it is for: on its way there another one can have come up. */
+  question?: VoiceQuestion | null
+  /** What it may use, in words, and whether that is the whole computer. */
+  where?: string
+  whole?: boolean
+  until?: number | null
+  /** The longest sentence that can be written now. */
+  most?: number
+  /** It can be talked to. Not there when Celeste is older than that. */
+  talk?: boolean
+  /** Its voice is heard on this phone. Not there when nobody talks (no Gemini key), or when Celeste is older than that. */
+  aloud?: boolean
+  /** The files that go with the next thing they ask for. Not there when Celeste is older than that. */
+  files?: PhoneUploaded[]
+  /** A big task that an assistant does. `ms`: for how long already. Not there when there is none, or when Celeste is older than that. */
+  task?: { by: string; wish: string; doing: string; ms: number; over?: 'done' | 'stopped' }
+  /** The chat of a big task. */
+  sessionId?: string | null
+  /** How this phone's last one ended. */
+  ended?: string
+}
+/** Sent on a phone's stream only, because each phone learns something else. */
+export interface PhoneRemotePush {
+  type: 'remote'
+  now: PhoneRemote
+}
+
+/** A piece of what Celeste says, for the phone that is the remote and wants to hear it. */
+export interface PhoneVoicePush {
+  type: 'remoteVoice'
+  /** Which of the things that it says this belongs to: when it began, by the computer's clock. A later one is always larger. */
+  at: number
+  /** 24 kHz, one channel, packed (phone-hear.ts). Empty: that is over, because they answered or said something else. */
+  sound: string
+}
+
+/**
+ * A piece of what somebody says while they hold the button: 16 kHz, one channel, 16 bits. Each piece goes in a call of its own, so they can arrive in
+ * another order than they were said.
+ */
+export interface PhoneTalk {
+  /** Which press of the button it belongs to. */
+  id: string
+  /** Its place, from 0. */
+  n: number
+  /** Base64. */
+  sound: string
+  /** With the first piece: the question that was on the phone when they began, or null. */
+  asked?: string | null
+  /** With the last piece. `dropped`: all of it counts as not said, whatever is still on its way. */
+  end?: 'said' | 'dropped'
+}
+
+/** What the start card on the phone shows. */
+export interface PhoneRemoteInfo {
+  now: PhoneRemote
+  /** Why it cannot begin now, in a sentence, or null. */
+  why: string | null
+  windows: { id: number; title: string; app: string }[]
+  /** There is a Gemini key: in one window the quick way, by names and without pictures. */
+  quick: boolean
+  /** It can be talked to from a phone. Not there when Celeste is older than that. */
+  talk?: boolean
+  /** Who does what is too big for that, and all of it when there is no key. Null: nobody, so only one window can be chosen. */
+  helper: { label: string; vendor: string } | null
+  /** The switch "Show my screen on it" is on for this phone. */
+  watch: boolean
+}
+export interface PhoneRemoteAsk {
+  where: { kind: 'screen' } | { kind: 'window' | 'app'; windowId: number }
+  minutes: number
+  /** Its voice should be heard on the phone. An older app does not say so, and could not play it. */
+  aloud?: boolean
+  /** The phone has told them what goes to Google then (`VoiceAsk.quick`). An older app does not say so. */
+  quick?: boolean
+}
+export type PhoneRemoteAnswer = VoiceAnswer
 
 /**
  * The session a new one from the phone is like (its model, its effort, how it asks): the newest of the same kind, else of any kind, that the person

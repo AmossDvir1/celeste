@@ -3,7 +3,39 @@
  * docs/plans/VOICE_CONTROL_PLAN.md). This file holds the rules that need no screen, no microphone and no network, so they can be tested:
  * how things are named for Gemini, which thing a name means, what is asked about first, the limits, and the sentences the person reads.
  */
-import { isConsequential, type ElementInfo } from './desktop'
+import type { ApprovalMode, AttachmentInfo, Effort, VendorId } from './agent'
+import { isConsequential, MEDIA_KEYS, parseKeys, type ElementInfo, type Rect } from './desktop'
+
+/**
+ * How the person talks to it. `free`: it listens all the time, and hears by itself when somebody speaks. `press`: only while a key is held, or after a
+ * press on the bar. `write`: the microphone stays closed.
+ */
+export type VoiceHow = 'free' | 'press' | 'write'
+
+/** The person's choice, which is remembered. `aloud`: it answers with a voice too, and not only on the bar. */
+export interface VoiceTalk {
+  how: VoiceHow
+  aloud: boolean
+}
+
+/** Free talk is what a new Celeste does. */
+export const VOICE_TALK: VoiceTalk = { how: 'free', aloud: true }
+/** What a setting says, whatever was stored. */
+export const isHow = (v: unknown): v is VoiceHow => v === 'free' || v === 'press' || v === 'write'
+
+/** What the microphone is told. `can`: there is somebody to talk to, which takes a Gemini key. */
+export interface EarHow {
+  how: VoiceHow
+  muted: boolean
+  can: boolean
+}
+
+/** How it is with the microphone, for the bar. `says`: Celeste is talking itself. */
+export interface EarView extends EarHow {
+  key: VoiceTalkKeys | null
+  hears: boolean
+  says: boolean
+}
 
 /** The keys to hold while talking: the first one that no other program has. */
 export const VOICE_TALK_KEYS = ['Control+Alt+Space', 'Control+Shift+Space'] as const
@@ -14,44 +46,214 @@ export const VOICE_LIMITS = {
   tapMs: 300,
   /** The longest sentence that can be written. */
   maxWritten: 500,
-  /** The most presses for one command. */
-  maxClicks: 10,
+  /** After a press for the person nobody else gets the mouse for so long: often they want the next thing at once. */
+  graceMs: 4_000,
+  /** How long the end of a big task stands over the bar. */
+  taskOverMs: 12_000,
+  /** The longest description of a big task. */
+  maxTask: 4_000,
+  /** The most files that go with one thing they ask for. */
+  mostFiles: 10,
+  /** How long a big task may take unless the person says otherwise, in minutes. */
+  jobMinutes: 60,
+  /** The most steps for one command: presses, fields written in, scrolls and keys. */
+  maxClicks: 20,
   maxTalkMs: 30_000,
+  /** When nothing of what somebody says on their phone arrives for this long, the line counts as lost, and what they said as not said. */
+  talkLostMs: 5_000,
   /** An answer that comes later than this, after the keys were let go or Enter was pressed, is dropped. */
   answerWithinMs: 10_000,
   /** How long the next name is looked for, while a program opens a screen. */
   appearMs: 2_000,
+  /** What was searched for comes from the internet: the screen is given this long to change after it. */
+  resultsMs: 2_500,
+  /** A screen counts as finished when it has not changed for this long. It is not waited for longer than `appearMs`. */
+  stillMs: 250,
+  /** After a press the screen is given this long to change, before the next name is looked for: "Back" can be on the old screen and on the new one. */
+  changeMs: 500,
+  /** The same, when the next one is the button that was pressed just now: a slow program would get both presses on one screen. */
+  changeAgainMs: 1_000,
+  /** With nothing asked for this long, voice control ends. While a big task is being done it does not. */
+  idleMs: 5 * 60_000,
+  /** How long an answer stays on the bar while an assistant works. */
+  replyMs: 9_000,
+  /** After so many times that somebody spoke and there was not one word, it says that the room is too loud. */
+  mostNoise: 3,
   /** How long a question on the bar waits. No answer is a no. */
   askMs: 30_000,
-  /** A conversation with Gemini that has grown past this many tokens is replaced by a fresh one. */
-  renewTokens: 3_000,
-  /** The most tokens in one go. Then voice control ends. */
-  maxTokens: 500_000
+  /**
+   * A conversation in which a request of one press reads more tokens than this is replaced by a fresh one. It reads the conversation twice, so this
+   * is one of about 10,000 tokens. A free key may use 65,000 a minute, and what Google reads again counts in full: that is three such requests.
+   */
+  renewTokens: 20_000,
+  /** The most tokens in one go, without what Google reads again at a twentieth of the price. Then voice control ends. */
+  maxTokens: 1_500_000,
+  /** Google closes a line on which nothing was sent for 120 seconds. A few words go out before that. */
+  quietMs: 100_000,
+  /** A model whose limit is used up is left alone for this long. The limit is for a day, but it does not say when that is over. */
+  restMs: 60 * 60_000,
+  /** The same when it stopped in the middle of a conversation: then it was the limit for a minute. */
+  restShortMs: 60_000
 } as const
 
-/** Who speaks or writes, and what is controlled: two separate things. */
-export type VoiceFrom = { at: 'computer' } | { at: 'phone'; phoneId: string }
+/** The phone that controls the computer (docs/plans/VOICE_CONTROL_PLAN.md, 7.1). */
+export interface VoiceFrom {
+  id: string
+  name: string
+}
+/** What is controlled: another thing than who asks for it. */
 export type VoiceTarget = { kind: 'window' | 'app'; windowId: number } | { kind: 'phone'; phoneId: string }
 
 /** What the bar (or the phone, when it is the remote) shows. */
 export type VoiceState =
   | { kind: 'ready' }
-  /** The field is open: nothing is pressed meanwhile. */
-  | { kind: 'writing' }
-  /** Someone at the computer moved the mouse while a phone was in control. */
-  | { kind: 'paused'; text: string }
-  | { kind: 'listening'; level: number }
+  /** It waits for the person: `go` says what the button beside it does (carry on, or show the question in Celeste). */
+  | { kind: 'paused'; text: string; heard?: string; go?: 'continue' | 'show' }
+  /** Somebody is talking to it. `heard`: what was understood so far. */
+  | { kind: 'listening'; heard?: string }
   | { kind: 'working'; heard: string; done: string[] }
-  | { kind: 'asking'; heard: string; label: string }
-  /** Not done, and why. The next command can follow at once. */
-  | { kind: 'note'; text: string }
+  /**
+   * `question` is there when it is about more than pressing the button `label`. `options`: what they can choose from, instead of Yes and No. `chat`: the
+   * chat that has the question too. `says`: `heard` is what they are saying now, or what was said last.
+   */
+  | { kind: 'asking'; heard: string; label: string; question?: string; options?: string[]; chat?: string; says?: 'now' | 'last' }
+  /** All of it was done. The next command can follow at once. `said`: what the model said about it, when that is more than "Done". */
+  | { kind: 'done'; heard: string; done: string[]; said?: string; chat?: string }
+  /**
+   * Not (all) done, and why, or what it has to say. The next command can follow at once. `again`: a written sentence that got no answer, to go back in
+   * the field. `chat`, here and in `done`: the chat where the whole of it can be read.
+   */
+  | { kind: 'note'; text: string; done: string[]; again?: string; chat?: string }
   /** Voice control cannot go on. */
   | { kind: 'problem'; text: string }
 
-/* ---------- names ---------- */
+/** What the voice screen shows: whether something is going on, how it goes, and the chat that a big task runs in. `by`: the phone it is asked for from. */
+/**
+ * A big task that an assistant does while the person can go on asking for quick things. `by`: the model's name. `doing`: what it does now, in a few
+ * words. `since`: when it began, on the computer's clock.
+ */
+export interface VoiceTask {
+  by: string
+  wish: string
+  doing: string
+  since: number
+  /** It is over, and `doing` says how it ended. This goes away by itself after a moment. */
+  over?: 'done' | 'stopped'
+}
 
-/** Something that can be pressed. `on` is there only for a switch whose state is known. A password field has no name, so it is never sent. */
-export type VoiceThing = Pick<ElementInfo, 'id' | 'name'> & { on?: boolean }
+export interface VoiceNow {
+  on: boolean
+  state: VoiceState | null
+  sessionId: string | null
+  by?: string
+  /** Files that they attached, and that go with the next thing they ask for. */
+  files?: AttachmentInfo[]
+  /** What goes on beside all this. */
+  task?: VoiceTask
+}
+
+/** What can be chosen of the open windows: each of them and, after a program's last one, all of its windows, with those that it opens later. */
+export function windowChoices(windows: { id: number; title: string; app: string }[]): { kind: 'window' | 'app'; windowId: number; title: string; app: string }[] {
+  return windows.flatMap((w, i, all) => {
+    const one = { windowId: w.id, title: w.title, app: w.app }
+    return [{ kind: 'window' as const, ...one }, ...(all.findLastIndex((x) => x.app === w.app) === i ? [{ kind: 'app' as const, ...one }] : [])]
+  })
+}
+
+/** Who does a big task: a model of a connected vendor, as a chat has one. */
+export interface VoiceHelper {
+  vendor: VendorId
+  model: string
+  effort: Effort | null
+  approval: ApprovalMode
+  /** The model's name, as the person knows it. */
+  label: string
+}
+
+/**
+ * What is asked for with Start. In a chat (`sessionId`) that chat's own assistant does it. In one window, and with a Gemini key, the quick way is tried
+ * first. Without a `text` it listens: the person says what they want.
+ */
+export interface VoiceAsk {
+  text: string
+  /** Files for the first thing they ask for. */
+  files?: AttachmentInfo[]
+  where: { kind: 'screen' } | { kind: 'window' | 'app'; windowId: number }
+  minutes: number
+  sessionId?: string
+  helper?: VoiceHelper
+  /**
+   * They were told that the names of what is on the screen go to Google, so quick things are done the quick way here too: on the whole computer, in a chat,
+   * and with files. Big ones then go on beside that (`VoiceTask`).
+   */
+  quick?: boolean
+}
+
+/** What the bar says for a state: what was heard (or written), and under it how it goes. */
+export function describeVoice(s: VoiceState): { heard: string; line: string } {
+  const steps = (done: string[]) => done.join(' → ')
+  switch (s.kind) {
+    case 'ready':
+      return { heard: '', line: '' }
+    case 'listening':
+      return { heard: '', line: s.heard?.trim() || VOICE_TEXT.listening }
+    case 'working':
+      return { heard: s.heard, line: !s.done.length ? 'Working…' : steps(s.done).endsWith('…') ? steps(s.done) : `${steps(s.done)} …` }
+    case 'asking':
+      return { heard: s.heard, line: `${s.question ?? VOICE_TEXT.ask(s.label)}${s.options?.length ? ` ${s.options.join(' · ')}` : ''}` }
+    case 'done':
+      return s.said ? { heard: steps(s.done) || s.heard, line: s.said } : { heard: s.heard, line: `Done: ${steps(s.done)}` }
+    case 'note':
+      return { heard: s.done.length ? `So far: ${steps(s.done)}` : '', line: s.text }
+    case 'paused':
+      return { heard: s.heard ?? '', line: s.text }
+    case 'problem':
+      return { heard: '', line: s.text }
+  }
+}
+
+/** One thing the model asks for. A name is as the model gives it: "turn on Bluetooth", "double-click Summer tour". */
+export type VoiceStep =
+  | { do: 'press'; name: string }
+  /** `enter`: and press Enter after it. `replace`: what is in the field now goes away. */
+  | { do: 'write'; field: string; text: string; enter: boolean; replace: boolean }
+  | { do: 'scroll'; down: boolean; over?: string }
+  | { do: 'keys'; keys: string; times?: number }
+  /** A program by its name, or a site by its address. */
+  | { do: 'open'; program?: string; site?: string }
+  /** It is too big for names and clicks: an assistant that sees the window takes over. `text`: the whole wish. */
+  | { do: 'hand'; text?: string }
+  /** Nothing more is to be done of what they asked for. */
+  | { do: 'halt' }
+  /** For an assistant: a new task, or something about the one it is doing. */
+  | { do: 'task'; text: string }
+  | { do: 'tell'; text: string }
+  /** What they answered to the question that waits. */
+  | { do: 'answer'; text: string }
+
+/** A question that waits for the person, in words that are short enough for the bar. Without `options` it is a yes or a no. */
+export interface VoiceQuestion {
+  /** Another question has another one. */
+  id: string
+  text: string
+  options?: string[]
+}
+
+/** What they answered: yes or no or, when there is something to choose, their words. */
+export type VoiceAnswer = { yes: boolean } | { words: string }
+
+/**
+ * Something that can be pressed or written in. `on` is there only for a switch whose state is known, and `field` for something that takes text.
+ * A password field has no name, so it is never sent.
+ */
+export type VoiceThing = Pick<ElementInfo, 'id' | 'name'> & {
+  on?: boolean
+  field?: true
+  /** What it belongs to: the tab it is on or, when other things have its name, the row it is in. */
+  of?: string
+  /** Only for a tab: whether it is the one that is open. */
+  tab?: boolean
+}
 
 /** Marks that turn the direction of a text around, or join its letters: a person cannot see them, and programs in Hebrew or Arabic put them in names. */
 const INVISIBLE = /[\u200b-\u200f\u202a-\u202e\u2060-\u2069\ufeff]/g
@@ -63,26 +265,144 @@ function plain(name: string): string {
   return flat.replace(/[…&]/g, ' ').replace(/\s+/g, ' ').trim() || flat
 }
 
-/** The things that have a name, each with a label no other has: several called "More" become "More #1" and "More #2", in the order they were read. */
-function labelled(things: VoiceThing[]): (VoiceThing & { label: string })[] {
+/** `also`: what it can be called besides its label. */
+type Labelled = VoiceThing & { label: string; also: string[] }
+
+/**
+ * The things that have a name, each with a label no other has. Several called "Close tab" say which tab: a number alone would be a guess at which one that
+ * is, and it moves on when one of them is closed. Where that does not tell them apart they are "More #1" and "More #2", in the order they were read.
+ */
+function labelled(things: VoiceThing[]): Labelled[] {
   // On one line: a name with a line break in it would look like two buttons to Gemini.
   const named = things.map((t) => ({ ...t, name: t.name.replace(/\s+/g, ' ').trim() })).filter((t) => plain(t.name) !== '')
-  const times = new Map<string, number>()
-  for (const t of named) times.set(plain(t.name), (times.get(plain(t.name)) ?? 0) + 1)
+  const groups = new Map<string, VoiceThing[]>()
+  for (const t of named) groups.set(plain(t.name), [...(groups.get(plain(t.name)) ?? []), t])
   const given = new Map<string, number>()
   return named.map((t) => {
     const key = plain(t.name)
-    if (times.get(key) === 1) return { ...t, label: t.name }
+    const group = groups.get(key) ?? []
+    const of = t.of ? ` (of “${t.of}”)` : ''
+    if (group.length === 1) return { ...t, label: t.name + of, also: [t.name] }
     let n = given.get(key) ?? 0
     // A number that is already part of another button's real name is passed over.
     do n++
-    while (times.has(plain(`${t.name} #${n}`)))
+    while (groups.has(plain(`${t.name} #${n}`)))
     given.set(key, n)
-    return { ...t, label: `${t.name} #${n}` }
+    const alone = !!t.of && group.filter((x) => x.of && plain(x.of) === plain(t.of as string)).length === 1
+    return { ...t, label: alone ? t.name + of : `${t.name} #${n}${of}`, also: [`${t.name} #${n}`] }
   })
 }
 
-const asSent = (t: VoiceThing & { label: string }) => (t.on === undefined ? t.label : `${t.label} (switch, ${t.on ? 'on' : 'off'})`)
+/** The label without its marks: "Close tab (of “Mail”)" and "close tab of Mail" are the same. Only for what belongs to something. */
+const bareOf = (name: string) => plain(name).replace(/["“”„«»()]/g, '').replace(/\s+/g, ' ').trim()
+
+/** The whole names of all that is called `name`, for whoever has to choose one of them. */
+export function fullNames(name: string, things: VoiceThing[]): string {
+  const all = labelled(things).filter((t) => plain(t.name) === plain(name)).map((t) => `“${t.label}”`)
+  return all.length > 12 ? `${all.slice(0, 12).join(', ')} and ${all.length - 12} more` : all.join(', ')
+}
+
+/** What a button can belong to. */
+const HOLDERS = new Set(['tab', 'list item', 'tree item'])
+const MOST_OF = 60
+/** The name of a tab or a row, as what is in it says it. */
+export const ofName = (name: string) => (name.length > MOST_OF ? `${name.slice(0, MOST_OF).trimEnd()}…` : name)
+
+/**
+ * Says of everything on a tab which tab that is, and of things with one name in which row each of them is. `all` has the tabs and rows also when they
+ * cannot be pressed themselves.
+ */
+export function withOwners<T extends { name: string; bounds: Rect; role: string }>(things: T[], all: { role: string; name: string; bounds: Rect }[]): (T & { of?: string })[] {
+  const holders = all.filter((h) => HOLDERS.has(h.role) && plain(h.name) !== '')
+  if (!holders.length) return things
+  const times = new Map<string, number>()
+  for (const t of things) times.set(plain(t.name), (times.get(plain(t.name)) ?? 0) + 1)
+  const size = (r: Rect) => r.width * r.height
+  const inside = (a: Rect, b: Rect) => a.x >= b.x - 1 && a.y >= b.y - 1 && a.x + a.width <= b.x + b.width + 1 && a.y + a.height <= b.y + b.height + 1
+  return things.map((t) => {
+    if (HOLDERS.has(t.role)) return t
+    let its: (typeof holders)[number] | undefined
+    for (const h of holders) if ((!its || size(h.bounds) < size(its.bounds)) && inside(t.bounds, h.bounds) && !sameName(h.name, t.name)) its = h
+    return its && (its.role === 'tab' || (times.get(plain(t.name)) ?? 0) > 1) ? { ...t, of: ofName(its.name) } : t
+  })
+}
+
+/** A thing as the person reads it: “Close tab (Mail)”. */
+export const shownName = (thing: { name: string; of?: string }) => (thing.of ? `${thing.name} (${short(thing.of)})` : thing.name)
+
+/** The keys that close the tab which is open, whichever that is. */
+export const CLOSES_OPEN = new Set(['ctrl+w', 'ctrl+f4'])
+
+/** The buttons on the tabs of a window, when there is more than one tab. */
+export function onTabs(things: VoiceThing[]): VoiceThing[] {
+  const tabs = things.filter((t) => t.tab !== undefined)
+  return tabs.length > 1 ? things.filter((t) => t.of !== undefined && tabs.some((tab) => sameName(ofName(tab.name), t.of as string))) : []
+}
+
+/**
+ * The same thing in a list that was read later: the one with its name and, when several have that name, the same place among them. Undefined
+ * when it has gone, or when there are more or fewer of them now, so that it is not certain which one it was.
+ */
+export function findAgain<T extends VoiceThing>(thing: T, before: T[], now: T[]): T | undefined {
+  const same = (list: T[]) => list.filter((t) => sameName(t.name, thing.name))
+  const [was, is] = [same(before), same(now)]
+  // What it belongs to says more than its place: another tab may have been opened or closed before it.
+  const { of } = thing
+  const its = (list: T[]) => list.filter((t) => t.of !== undefined && of !== undefined && sameName(t.of, of))
+  if (its(was).length === 1) return its(is).length === 1 ? its(is)[0] : undefined
+  return was.length === is.length ? is[was.findIndex((t) => t.id === thing.id)] : undefined
+}
+
+/** Whether two names are the same to a person. */
+export const sameName = (a: string, b: string) => plain(a) === plain(b)
+
+/** Whether two lists are the same screen: the same names in the same order, with every switch as it was. */
+export const sameScreen = (a: VoiceThing[], b: VoiceThing[]) => a.length === b.length && a.every((t, i) => t.name === b[i]?.name && t.on === b[i]?.on && t.tab === b[i]?.tab)
+
+/**
+ * A row in a list and the link inside it often have one name, and pressing either does the same. Only the inner one is kept, or neither could be
+ * asked for by its name.
+ */
+export function withoutDoubles<T extends { name: string; bounds: Rect }>(things: T[]): T[] {
+  const inside = (a: Rect, b: Rect) => a.x >= b.x && a.y >= b.y && a.x + a.width <= b.x + b.width && a.y + a.height <= b.y + b.height
+  return things.filter(
+    (outer, i) =>
+      !things.some((inner, k) => {
+        if (k === i || !sameName(inner.name, outer.name) || !inside(inner.bounds, outer.bounds)) return false
+        // Two of exactly the same size: the later one is the inner one, since a list is read from the outside in.
+        return !inside(outer.bounds, inner.bounds) || k > i
+      })
+  )
+}
+
+/**
+ * Where to click a thing: its middle, unless something else that can be pressed is there. A row in a list of songs has a button and links in it, and a
+ * click on one of those does something else than a click on the row. Then it is a free place to the left or right of the middle.
+ */
+export function freePoint(b: Rect, others: Rect[]): { x: number; y: number } {
+  const y = b.y + b.height / 2
+  const inside = others.filter((o) => o !== b && o.width * o.height < b.width * b.height && o.x >= b.x - 1 && o.y >= b.y - 1 && o.x + o.width <= b.x + b.width + 1 && o.y + o.height <= b.y + b.height + 1)
+  const free = (x: number) => !inside.some((o) => x >= o.x - 2 && x <= o.x + o.width + 2 && y >= o.y - 2 && y <= o.y + o.height + 2)
+  for (const part of [0.5, 0.4, 0.6, 0.3, 0.7, 0.2, 0.8, 0.1, 0.9, 0.04, 0.96]) {
+    const x = b.x + b.width * part
+    if (free(x)) return { x: Math.round(x), y: Math.round(y) }
+  }
+  return { x: Math.round(b.x + b.width / 2), y: Math.round(y) }
+}
+
+/** Things with one name in the order a person counts them ("the first More"): top to bottom, then left to right. All others keep their places. */
+export function inCountingOrder<T extends { name: string; x: number; y: number }>(things: T[]): T[] {
+  const places = new Map<string, number[]>()
+  things.forEach((t, i) => places.set(plain(t.name), [...(places.get(plain(t.name)) ?? []), i]))
+  const out = [...things]
+  for (const at of places.values()) {
+    const sorted = at.map((i) => things[i] as T).sort((a, b) => a.y - b.y || a.x - b.x)
+    at.forEach((i, k) => (out[i] = sorted[k] as T))
+  }
+  return out
+}
+
+const asSent = (t: Labelled) => (t.on !== undefined ? `${t.label} (switch, ${t.on ? 'on' : 'off'})` : t.field ? `${t.label} (text field)` : t.tab !== undefined ? `${t.label} (tab${t.tab ? ', open now' : ''})` : t.label)
 
 /** The names as Gemini is told them, one for each thing. A switch comes with its state, so Gemini knows whether it has to be changed. */
 export function namesForModel(things: VoiceThing[]): string[] {
@@ -97,12 +417,13 @@ export function withoutThinking(name: string): string {
   return name.replace(/<ctrl94>.*?<ctrl95>/gs, '')
 }
 
-const STATE = /\s*\(switch\b[^)]*\)\s*$/i
+const STATE = /\s*\((?:switch\b[^)]*|text field|tab(?:, open now)?)\)\s*$/i
+const HOW = /^(?<how>double|right)[- ]?click (?:on )?(?<name>.+)$/i
 const TURN = [/^(?:turn|switch) (?<turn>on|off) (?<name>.+)$/i, /^(?:turn|switch) (?<name>.+) (?<turn>on|off)$/i]
 
 export type VoiceMatch =
   /** `press` is false for a switch that is already as the person wants it. `name` is the thing's own name, which is what `asksFirst` must be given. */
-  | { ok: true; id: number; name: string; press: boolean }
+  | { ok: true; id: number; name: string; press: boolean; how?: 'double' | 'right' }
   | { ok: false; reason: 'missing' }
   | { ok: false; reason: 'several'; count: number }
 
@@ -116,7 +437,9 @@ export function matchName(wanted: string, things: VoiceThing[]): VoiceMatch {
   const bare = text.replace(STATE, '')
   const find = (name: string) => {
     const p = plain(name)
-    return p === '' ? undefined : list.find((t) => plain(t.label) === p || plain(asSent(t)) === p)
+    if (p === '') return undefined
+    const named = list.find((t) => plain(t.label) === p || plain(asSent(t)) === p) ?? list.find((t) => t.also.some((also) => plain(also) === p))
+    return named ?? list.find((t) => t.of !== undefined && bareOf(t.label) === bareOf(name))
   }
   // The whole text first: a button can really be called "Turn on notifications".
   const whole = find(text) ?? find(bare)
@@ -128,11 +451,136 @@ export function matchName(wanted: string, things: VoiceThing[]): VoiceMatch {
   // A state that is not known differs from both on and off, so that thing is pressed.
   if (set) return { ok: true, id: set.id, name: set.name, press: set.on !== (turn?.['turn']?.toLowerCase() === 'on') }
 
-  const count = Math.max(...[bare, target].map((name) => (plain(name) === '' ? 0 : list.filter((t) => plain(t.name) === plain(name)).length)))
+  const click = HOW.exec(bare)?.groups
+  const clicked = click?.['name']?.replace(STATE, '') ?? ''
+  const thing = find(clicked)
+  if (thing) return { ok: true, id: thing.id, name: thing.name, press: true, how: click?.['how']?.toLowerCase() === 'right' ? 'right' : 'double' }
+
+  const count = Math.max(...[bare, target, clicked].map((name) => (plain(name) === '' ? 0 : list.filter((t) => plain(t.name) === plain(name)).length)))
   return count > 1 ? { ok: false, reason: 'several', count } : { ok: false, reason: 'missing' }
 }
 
+/** Words that do not say which one. */
+const SAYS_NO_MORE = new Set(['', 'press', 'click', 'tap', 'hit', 'choose', 'select', 'push', 'on', 'the', 'a', 'button', 'please', 'now', 'just', 'ok', 'okay', 'can', 'you'])
+
+/**
+ * Whether the person asked for the thing by this very name: "press More", or only "More". Then they mean one of them, and when there are several it
+ * is theirs to say which. When they asked for something else ("play a song by …"), choosing between several is a part of what they asked for.
+ * `owned`: each of them belongs to a tab or a row. Then any word more ("click Close tab of Mail") may say which one, and Gemini knows them all.
+ */
+export function asksByName(asked: string, name: string, owned = false): boolean {
+  const words = plain(asked).replace(/[.!?,;:]/g, ' ').replace(/\s+/g, ' ').trim()
+  const n = plain(name).replace(/[.!?,;:]/g, ' ').replace(/\s+/g, ' ').trim()
+  if (!words || !n) return true
+  if (words === n) return true
+  if (owned) return ` ${words} `.includes(` ${n} `) && ` ${words} `.replace(` ${n} `, ' ').split(' ').every((w) => SAYS_NO_MORE.has(w))
+  const at = ` ${words} `
+  return ['press', 'click', 'click on', 'tap', 'hit', 'choose', 'select', 'push'].some((verb) => at.includes(` ${verb} ${n} `) || at.includes(` ${verb} the ${n} `))
+}
+
+const STOP = /^(?:(?:please|ok|okay|no|hey|celeste) )*(?:stop|halt|abort|enough|that's enough|never ?mind)(?: (?:it|that|this|now|right now|please|everything|working|stop|celeste))*$/
+/** The same in Hebrew. */
+const STOP_HE = /^(?:לא )?(?:עצור|עצרי|תעצור|תעצרי|תפסיק|תפסיקי|הפסק|הפסיקי|מספיק|די|סטופ)(?: (?:עם זה|את זה|עכשיו|בבקשה|הכל|די))*$/
+
+/** Words that say yes or no to a question, and nothing else. "Send it" is not here: with those words they can mean another button. */
+const POLITE = "(?:please|ok|okay|well|um|uh|oh|hey|celeste|thanks|thank you|it|that|this|now|then|for me)"
+const POLITE_WORD = new RegExp(`^${POLITE}$`)
+const YES_WORDS = "(?:yes|yeah|yep|yup|yes please|sure|of course|certainly|absolutely|definitely|go ahead|go for it|go on|do it|do that|press it|ok|okay|all right|alright|fine|i do|you may|you can|i allow|i accept|i approve|i confirm|i agree|allow|allowed|accept|accepted|approve|approved|confirm|confirmed|agreed)"
+const NO_WORDS = "(?:no|nope|nah|no way|not now|not yet|don't|do not|don't do it|don't do that|do not do it|do not do that|don't press it|cancel|deny|denied|decline|declined|reject|rejected|refuse|refused|i don't allow|i do not allow|not allowed|better not|leave it|absolutely not|certainly not|of course not)"
+const YES = new RegExp(`^(?:${POLITE} )*${YES_WORDS}(?: (?:${POLITE}|${YES_WORDS}))*$`)
+const NO = new RegExp(`^(?:${POLITE} )*${NO_WORDS}(?: (?:${POLITE}|${NO_WORDS}))*$`)
+/** The same in Hebrew. */
+const YES_HE = /^(?:(?:כן|בטח|ברור|אישור|מאשר|מאשרת|אשר|אשרי|תאשר|תאשרי|קדימה|בסדר|אוקיי|אוקי|סבבה|יאללה|בהחלט|אני מאשר|אני מאשרת|תעשה את זה|תעשי את זה|לך על זה)(?: (?:בבקשה|תודה|את זה|סלסט))?(?: |$))+$/
+const NO_HE = /^(?:(?:לא|בטל|בטלי|תבטל|תבטלי|אל תעשה את זה|אל תעשי את זה|אל תאשר|אל תאשרי|לא מאשר|לא מאשרת|לא עכשיו|לא תודה|אני לא מאשר|אני לא מאשרת|בשום אופן לא)(?: (?:בבקשה|תודה|את זה|סלסט))?(?: |$))+$/
+
+/** Whether these words are a yes or a no and nothing more. Null: they say something else. */
+export function saysYes(text: string): boolean | null {
+  const words = spokenWords(text)
+  if (NO.test(words) || NO_HE.test(words)) return false
+  return YES.test(words) || YES_HE.test(words) ? true : null
+}
+
+/**
+ * What an answer to a yes-or-no question comes to. `heard`: the person's own words. `called`: what Gemini made of them, when it says that this is their
+ * answer. When their words are plain those decide, and a yes that Gemini takes for a no is a no. Null: it was neither, or nobody was heard.
+ * `button`: what the question is about, and "send it" is a yes to “Send”.
+ */
+export function decided(heard: string, called?: string, button?: string): boolean | null {
+  if (!heard.trim()) return null
+  const bare = (words: string) => spokenWords(words).split(' ').filter((w) => !POLITE_WORD.test(w)).join(' ')
+  const names = !!button && !!bare(button) && bare(heard) === bare(button)
+  const [own, its] = [saysYes(heard) ?? (names || null), called === undefined ? null : saysYes(called)]
+  return own === null ? its : own && its !== false
+}
+
+/** What they chose of the options, or what they said instead. "The first one" and "2" are places in the list. */
+export function chosen(words: string, options: string[], several = false): string | string[] {
+  const said = spokenWords(words)
+  const flat = options.map((o) => spokenWords(o))
+  const whole = flat.indexOf(said)
+  const inside = flat.flatMap((o, i) => (o && ` ${said} `.includes(` ${o} `) ? [i] : []))
+  const place = /^(?:(?:the|number|option|choose|take|i take|i choose) )*(?:(\d)|(first|second|third|fourth|fifth|last))(?: (?:one|option|please))*$/.exec(said)
+  const nth = place ? (place[1] ? Number(place[1]) - 1 : place[2] === 'last' ? options.length - 1 : ['first', 'second', 'third', 'fourth', 'fifth'].indexOf(place[2] ?? '')) : -1
+  const at = whole >= 0 ? [whole] : inside.length ? inside : options[nth] === undefined ? [] : [nth]
+  if (several) return at.length ? at.map((i) => options[i] as string) : [words.trim()]
+  return at.length === 1 ? (options[at[0] as number] as string) : words.trim()
+}
+
+/** What was said, without what does not change its meaning. */
+const spokenWords = (text: string) => text.normalize('NFC').replace(INVISIBLE, '').replace(/[’`]/g, "'").replace(/[.,!?…"“”:;-]+/g, ' ').replace(/\s+/g, ' ').trim().toLowerCase()
+
+/**
+ * Whether these words are nothing but "stop". While something is being done that is not passed on to anybody who would have to think about it. "Cancel" is
+ * not here: that is what a button in a dialog is called.
+ */
+export function meansStop(text: string): boolean {
+  const words = spokenWords(text)
+  return STOP.test(words) || STOP_HE.test(words)
+}
+
+/** What the model says when it has nothing to say. */
+const NOTHING_SAID = /^\W*(?:(?:all )?done|ok(?:ay)?|finished)\W*$/i
+
+/** Whether its words so far are more than the beginning of "Done": only then its voice is worth hearing. */
+export const worthHearing = (soFar: string): boolean => wordsToShow(soFar) !== undefined && !/^\W*(?:a|al|all|all d\w{0,3}|d|do|don|o|f\w{0,7})\W*$/i.test(soFar)
+
+/** The model's own words for the person, or nothing when they are only "Done". */
+export function wordsToShow(said: string): string | undefined {
+  const text = withoutThinking(said).replace(/<ctrl\d+>/g, '').replace(/\s+/g, ' ').trim()
+  if (!text || NOTHING_SAID.test(text)) return undefined
+  return text.length > 220 ? `${text.slice(0, 220).trimEnd()}…` : text
+}
+
 /* ---------- what is asked about first ---------- */
+
+/** A field that looks for something: Enter in it sends nothing to anybody. It knows English words only, so in other languages it is asked about. */
+const LOOKS = /\b(search|find|filter|look (?:for|up)|address|url|go to|jump to|play|listen|hear|watch)\b/i
+export const looksForSomething = (field: string): boolean => LOOKS.test(field) && !asksFirst(field, false)
+
+/** Keys that change nothing outside of what is shown, or that the program can take back. All others are asked about. */
+const HARMLESS_KEYS = new Set<string>([...MEDIA_KEYS, 'ctrl+a', 'ctrl+c', 'ctrl+t', 'ctrl+n', 'ctrl+z', 'ctrl+y', 'ctrl+0', 'ctrl++', 'escape', 'tab', 'shift+tab', 'up', 'down', 'left', 'right', 'pageup', 'pagedown', 'home', 'end', 'ctrl+home', 'ctrl+end', 'alt+left', 'alt+right', 'ctrl+f', 'ctrl+l', 'ctrl+tab', 'ctrl+shift+tab', 'f11'])
+
+/** The same with the whole computer: another window, all windows aside, and what Windows itself shows. */
+const WINDOWS_KEYS = new Set(['alt+tab', 'win+tab', 'win+d', 'win+m', 'win+e', 'win+i', 'win+a', 'win+n', 'win+s', 'win+up', 'win+down', 'win+left', 'win+right'])
+
+export type VoiceKeys = { ok: true; keys: string; name: string; asks: boolean } | { ok: false }
+
+/**
+ * Keys that the model wants pressed. Those that leave the chosen window (the Windows key, Alt+Tab) are not pressed at all or, with the whole computer
+ * (`whole`), only a few of them.
+ */
+export function voiceKeys(keys: string, whole = false): VoiceKeys {
+  const p = parseKeys(withoutThinking(keys))
+  if (whole && p.ok && WINDOWS_KEYS.has([...p.mods, p.key].join('+'))) return { ok: true, keys: [...p.mods, p.key].join('+'), name: keyName([...p.mods, p.key]), asks: false }
+  if (!p.ok || p.mods.includes('win') || (p.mods.includes('alt') && ['tab', 'escape', 'space'].includes(p.key)) || (p.mods.includes('ctrl') && p.key === 'escape')) return { ok: false }
+  const all = [...p.mods, p.key]
+  const together = all.join('+')
+  const order = ['ctrl', 'alt', 'shift'].filter((m) => p.mods.includes(m))
+  return { ok: true, keys: together, name: keyName(all), asks: !HARMLESS_KEYS.has([...order, p.key].join('+')) }
+}
+
+const KEY_NAMES: Record<string, string> = { playpause: 'Play/Pause', nexttrack: 'Next track', previoustrack: 'Previous track', volumeup: 'Volume up', volumedown: 'Volume down' }
+const keyName = (all: string[]) => all.map((k) => KEY_NAMES[k] ?? (k.length === 1 ? k.toUpperCase() : k.charAt(0).toUpperCase() + k.slice(1))).join('+')
 
 /** Words that the phone's own list has and the computer's has not (PhoneControl.java): voice uses both. */
 const PHONE_WORDS = /\b(call|subscribe|factory)\b/i
@@ -158,33 +606,130 @@ const short = (s: string) => {
 /** "Ctrl+Alt+Space", as it is printed on a keyboard. */
 export const talkKeysName = (keys: VoiceTalkKeys) => keys.replace('Control', 'Ctrl')
 
-/** The sentences of the card and the bar. `keys` is null when other programs have both talk keys. */
+/** The last sentences of what a person agrees to with Start. */
+const ASKS = 'It asks before it sends, buys or deletes something. Ctrl+Alt+Esc stops it at once.'
+const FREE_KEY = 'With a free Gemini key Google may keep it and people may read it.'
+/** What talking sends, and when. */
+const spoken = (how: VoiceHow) => (how === 'free' ? 'Whenever somebody speaks near the microphone, that goes to Google' : how === 'press' ? 'What you say while you hold the key goes to Google' : '')
+
+/** The sentences of the voice screen and the bar. */
 export const VOICE_TEXT = {
-  /** What the person agrees to with Start. */
-  consent: (keys: VoiceTalkKeys | null, microphone: boolean) =>
-    [
-      microphone ? `While you ${keys ? `hold ${talkKeysName(keys)}` : 'talk'}, your voice goes to Google. So does what you write in the field, when you press Enter.` : 'What you write in the field goes to Google when you press Enter.',
-      'With it go the names of everything that can be clicked in that window, and on each screen your command opens. In a mail program that can include subjects and people’s names. No picture is sent.',
-      'With a free Gemini key, Google may use this to improve its products and people may read it: do not use it for anything private.'
-    ].join(' '),
-  ready: (keys: VoiceTalkKeys | null) => (keys ? `Hold ${talkKeysName(keys)} and talk` : 'Use Talk, or write.'),
-  field: 'or write it here',
-  writing: 'Enter: do it. Esc: back.',
+  /** What the person agrees to with Start. The quick way: `model` is who takes over what is too big for it. */
+  quickConsent: (model: string | null, how: VoiceHow) =>
+    `${how === 'write' ? 'What you write goes to Google' : `${spoken(how)}, and so does what you write`}, with the names of everything that can be clicked in that window (in a mail program also subjects and people’s names). No picture is sent${model ? `, unless you let ${model} take over something big` : ''}. ${FREE_KEY} ${ASKS}`,
+  /** A big task. */
+  jobConsent: (vendor: string, whole: boolean, how: VoiceHow) =>
+    `${how === 'write' ? '' : `${spoken(how)}, and so does what you write and what the assistant says and asks. ${FREE_KEY} `}While it works, ${vendor} gets pictures of ${whole ? 'your main screen, so close what is private' : 'that window and nothing else'}. It clicks, writes and presses keys${whole ? ', and opens programs' : ''}. ${ASKS}`,
+  /** The whole computer with a Gemini key: quick things by name, and big ones beside them. */
+  bothConsent: (vendor: string, whole: boolean, how: VoiceHow) =>
+    `${how === 'write' ? 'What you write goes to Google' : `${spoken(how)}, and so does what you write`}, with the names of everything that can be clicked in ${whole ? 'the window in front' : 'that window'} (in a mail program also subjects and people’s names) and what the assistant says and asks. ${FREE_KEY} For a big task ${vendor} gets pictures of ${whole ? 'your main screen, so close what is private' : 'that window and nothing else'}. It clicks, writes and presses keys${whole ? ', and opens programs' : ''}. ${ASKS}`,
+  how: { free: 'Free talk', press: 'Press to talk', write: 'Only writing' } as Record<VoiceHow, string>,
+  /** What the field shows while it is empty. */
+  example: 'What should I do in this window?',
+  next: 'What next?',
+  /** The same while a big task goes on. */
+  more: 'Add something, or change it',
+  /** The same when it can be talked to. */
+  say: (how: VoiceHow, keys: VoiceTalkKeys | null) => (how === 'free' ? 'Just say it, or write it here' : keys ? `Hold ${talkKeysName(keys)} and talk, or write` : 'Press the microphone and talk, or write'),
+  /** Over a question on the bar: how it can be answered besides pressing. */
+  sayYes: (how: VoiceHow, keys: VoiceTalkKeys | null, choose: boolean) => {
+    const what = choose ? 'say which one' : 'say yes or no'
+    return how === 'free' ? `${what.charAt(0).toUpperCase()}${what.slice(1)}` : keys ? `Hold ${talkKeysName(keys)} and ${what}` : `Press the microphone and ${what}`
+  },
+  whole: 'What should I do?',
   listening: 'Listening…',
-  ask: (name: string) => `Press “${short(name)}”?`,
+  loud: 'There is a lot of noise here, and I cannot tell when you talk to me. “Press to talk” works better now: press the words under the microphone.',
+  stopped: 'I stopped that. What now?',
+  talkEnds: (why: string) => `${why} You can still write.`,
+  /** `of`: the tab or the row that it belongs to. */
+  ask: (name: string, of?: string) => (of ? `Press “${short(name)}” for “${short(of)}”?` : `Press “${short(name)}”?`),
+  askWrite: (text: string, field: string) => `Write “${short(text)}” in “${short(field)}” and press Enter?`,
+  askReplace: (text: string, field: string) => `Replace what is in “${short(field)}” with “${short(text)}”?`,
+  askOpen: (name: string) => `Open “${short(name)}”?`,
+  opened: (name: string) => `opened ${short(name)}`,
+  notOpened: (name: string) => `“${short(name)}” could not be opened.`,
+  times: (name: string, times: number) => (times > 1 ? `${name} (${times} times)` : name),
+  wrote: (text: string) => `wrote “${short(text)}”`,
+  scrolled: (down: boolean) => (down ? 'scrolled down' : 'scrolled up'),
 
   missing: (name: string) => `“${short(name)}” is not on this screen.`,
   several: (name: string, count: number) => `${count === 2 ? 'Two' : count} things are called “${short(name)}”. Say “the first ${short(name)}”.`,
   nothingFits: (heard: string) => (heard.trim() ? `Nothing to press for “${short(heard)}”.` : 'I did not hear anything.'),
-  tooMany: `That needs more than ${VOICE_LIMITS.maxClicks} presses, so I stopped. Ask for the rest separately.`,
+  notWaiting: 'It is taking long to finish the last thing. Say it again in a moment.',
+  tooMany: `That needs more than ${VOICE_LIMITS.maxClicks} steps, so I stopped. Ask for the rest separately.`,
+  notWritten: (field: string) => `Nothing was written in “${short(field)}”.`,
+  noEnter: 'It is written, but I did not press Enter.',
+  closesOpen: 'That would have closed the tab that is open now, so I did not press it.',
+  password: 'That is a password field. Celeste never writes in those.',
   mouseMoved: 'You moved the mouse, so I stopped.',
+  /** The same while a phone has control: whoever moved it is somebody else, or not there any more. */
+  theirMouse: 'The mouse was moved at the computer, so I am waiting.',
+  wentAway: 'You went to another window, so I stopped.',
+  /** The same during a press, when it is not certain that it was the person and not a program. */
+  otherWindow: 'Another window came to the front, so I stopped.',
+  saidNo: (name: string) => `“${short(name)}” was not pressed.`,
+  /** Before a big task goes to an assistant: from then on pictures leave the computer, and that is another cost. */
+  askHand: (model: string) => `This is a big one. Let ${short(model)} do it? It sees pictures of this window.`,
+  handsOver: (model: string) => `${short(model)} takes over…`,
+  notHanded: 'Then I leave it. Ask me for a smaller part of it.',
+  jobStarts: 'Taking a first look…',
+  passedOn: 'The assistant is on it. You can go on asking me for things.',
+  /** It has a question, which is on the bar. */
+  taskAsks: 'Waits for your answer',
+  taskMouse: 'Waits for the mouse',
+  taskWorks: 'Working on it',
+  /** What the assistant is told of a second big thing, in the person's name. */
+  jobNext: (wish: string) => `When you are done with that, do this too: ${wish}`,
+  jobMouse: 'You moved the mouse, so I am waiting.',
+  jobQuestion: 'I have a question for you in Celeste.',
+  jobTold: (text: string) => `Got it: “${short(text)}”`,
+  jobNotTold: 'That did not get through. Say it again.',
+  filesNobody: 'There is no assistant here that could use a file. Start again for the whole computer.',
+  jobFailed: 'Something went wrong. The chat says what.',
+  jobDone: 'Done. The whole answer is in the chat.',
+  gone: (name: string) => `“${short(name)}” went away before I could press it.`,
+  covered: (name: string) => `Something is in front of “${short(name)}”, so I did not press it.`,
+  notFinished: 'I could not find the rest of the way.',
+  unreadable: 'I cannot see any buttons in this window.',
+  admin: 'This program runs as an administrator, and Celeste cannot control those.',
   keysHeld: 'Let go of all the keys, then say it again.',
-  noAnswer: 'Google did not answer. Say it again.',
-  offline: 'No connection to Google. Hold the key to try again.',
+  noAnswer: 'Google did not answer. Try again.',
+  offline: 'No connection to Google. Try again.',
 
   noMicrophone: 'Celeste cannot hear a microphone. Check Windows Settings, Privacy, Microphone. You can still write.',
   keyRefused: 'Google did not accept your Gemini key. Check it in Settings, AI vendors.',
+  notOffered: 'Google does not offer this in your country.',
+  blocked: 'Google has blocked your Gemini project, most often because of billing. See Projects in Google AI Studio.',
   limitReached: 'Google’s limit is used up, or it has a fault. Try later.',
+  /** Added to the last words. */
+  moved: 'Gemini Live 1 could not go on, so Gemini 4 Live took over.',
+  noKey: 'This needs a Gemini key. Save one in Settings, AI vendors.',
   windowClosed: 'The window was closed, so voice control ended.',
-  tokensUsed: 'That was a lot for one go, so voice control ended. You can start it again.'
+  idle: 'Nothing was asked for five minutes, so voice control ended.',
+  tokensUsed: 'That was a lot for one go, so voice control ended. You can start it again.',
+
+  // The phone as the remote for the computer.
+  remote: (phone: string) => `${phone} is controlling this computer`,
+  remoteWaits: 'It waits for what they write there.',
+  remoteBusy: (phone: string) => `${phone} is controlling the computer. Stop that first.`,
+  remoteHere: 'Somebody is controlling a window at the computer already. That has to be stopped there first.',
+  remoteOff: 'Desktop control is switched off on the computer. It can only be switched on there: Settings, Desktop control.',
+  remoteNobody: 'Celeste on the computer needs an AI vendor or a Gemini key for this. Connect one there: Settings, AI vendors.',
+  locked: 'The computer is locked. Unlock it there.',
+  remoteOver: 'It is over already. Start again.',
+  questionGone: 'That question does not wait any more.',
+  questionCame: 'It has asked something in the meantime. Answer that first.',
+  /** What they said on the phone did not all arrive. */
+  notHeard: 'The line was lost, and I did not hear all of that. Nothing was done with it. Say it again.',
+  /** The phone's line is too slow for a voice. */
+  slowLine: 'The line is too slow to talk now. Write it instead.',
+  notHearing: 'Celeste cannot hear you now. Write it instead.',
+  remoteStopped: (phone: string) => `Stopped on ${phone}.`,
+  /** What the person agrees to with Allow on the phone. `quick`: there is a Gemini key, and it is about one window. `talk`: the phone can also be talked to. */
+  remoteConsent: (o: { quick: boolean; whole: boolean; model: string | null; vendor: string; talk?: boolean }) =>
+    o.quick && o.whole
+      ? `What you write${o.talk ? ', and what you say while you hold the button,' : ''} goes to Google, with the names of everything that can be clicked in the window in front (in a mail program also subjects and people’s names) and what the assistant says and asks. For a big task ${o.vendor} gets pictures of the main screen. It clicks, writes, presses keys and opens programs. ${FREE_KEY}`
+      : o.quick
+      ? `What you write${o.talk ? ', and what you say while you hold the button,' : ''} goes to Google, with the names of everything that can be clicked in that window (in a mail program also subjects and people’s names). No picture is sent there${o.model ? `, and ${o.model} gets pictures only if you let it take over something big` : ''}. ${FREE_KEY}`
+      : `While it works, ${o.vendor} gets pictures of ${o.whole ? 'the main screen' : 'that window and nothing else'}. It clicks, writes and presses keys${o.whole ? ', and opens programs' : ''}.${o.talk ? ` What you say while you hold the button goes to Google, and after that also what the assistant says and asks. ${FREE_KEY}` : ''}`
 } as const

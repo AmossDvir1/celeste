@@ -12,7 +12,7 @@ export type Block = { kind: 'item'; item: TimelineItem } | { kind: 'group'; id: 
 const QUIET: ToolKind[] = ['read', 'search']
 
 /**
- * Chat folds all thinking and every tool call into groups: a person using it for questions wants the answer, and the way there is
+ * Chat, and Voice, which is read like it, folds all thinking and every tool call into groups: a person using it for questions wants the answer, and the way there is
  * one click away. Develop shows thinking while it streams and each tool call, but folds runs of reading and searching, which
  * are many and the least interesting.
  */
@@ -21,14 +21,14 @@ export function toBlocks(items: TimelineItem[], mode: SessionMode): Block[] {
   let run: (ToolItem | ThinkingItem)[] = []
   const emit = () => {
     if (run.length === 0) return
-    if (mode === 'chat' || run.some((i) => i.kind === 'tool')) out.push({ kind: 'group', id: run[0]!.id, items: run })
+    if (mode !== 'develop' || run.some((i) => i.kind === 'tool')) out.push({ kind: 'group', id: run[0]!.id, items: run })
     // Develop: thinking with no reading beside it is shown on its own.
     else for (const item of run) out.push({ kind: 'item', item })
     run = []
   }
   for (const item of items) {
     const foldable =
-      mode === 'chat'
+      mode !== 'develop'
         ? item.kind === 'tool' || item.kind === 'thinking'
         : (item.kind === 'tool' && QUIET.includes(item.tool)) || (item.kind === 'thinking' && item.endedAt !== undefined)
     if (foldable) run.push(item as ToolItem | ThinkingItem)

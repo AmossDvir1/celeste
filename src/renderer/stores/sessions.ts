@@ -136,10 +136,10 @@ export const useSessions = create<SessionsState>((set, get) => {
 
   return {
     sessions: {},
-    active: { chat: null, develop: null },
+    active: { chat: null, develop: null, voice: null },
 
     init: (summaries) =>
-      set({ sessions: Object.fromEntries(summaries.map((s) => [s.id, fromSummary(s, false)])), active: { chat: null, develop: null } }),
+      set({ sessions: Object.fromEntries(summaries.map((s) => [s.id, fromSummary(s, false)])), active: { chat: null, develop: null, voice: null } }),
 
     applyPush: (push) => {
       if (push.type === 'summary') {
@@ -307,7 +307,7 @@ export const useSessions = create<SessionsState>((set, get) => {
     removeAll: async () => {
       try {
         const ids = await core.call('sessions.removeAll')
-        set({ sessions: {}, active: { chat: null, develop: null } })
+        set({ sessions: {}, active: { chat: null, develop: null, voice: null } })
         useUi.getState().pushToast({ text: ids.length === 1 ? 'Deleted 1 session.' : `Deleted ${ids.length} sessions.` })
       } catch (err) {
         report(err)

@@ -144,6 +144,19 @@ describe.skipIf(!program)('the Claude adapter with the real Claude Code', () => 
     await t.session.close()
   }, 90_000)
 
+  it('gets ready before the first message without asking a model anything, and answers that message then', async () => {
+    api.setScript(echo)
+    const t = make()
+    const before = api.main.length
+    t.session.prepare()
+    await new Promise((r) => setTimeout(r, 4_000))
+    expect(api.main).toHaveLength(before)
+    const events = await turn(t.session, 'hello there')
+    expect(events[0]?.type).toBe('turn.started')
+    expect(said(events)).toBe('Echo: hello there')
+    await t.session.close()
+  }, 90_000)
+
   it('keeps one process for a conversation, and sends the history with the second message', async () => {
     api.setScript(echo)
     const t = make()

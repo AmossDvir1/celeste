@@ -30,6 +30,8 @@ export interface CopilotDeps {
   resolveModel: (model: string, effort: Effort | null) => Promise<{ model: string; effort?: string }>
   /** The outside tools (MCP servers) the person added, with their secrets filled in. Read when the session starts. */
   mcpServers?: () => Promise<ResolvedMcpServer[]>
+  /** The names of the tool servers in the person's own Copilot settings, which are not started here (see `CopilotHost.ownTools`). */
+  leaveOut?: () => Promise<string[]>
   /** Where the agent reaches Celeste's device tools for this session, when devices are available. */
   deviceServer?: () => { url: string; token: string } | undefined
 }
@@ -73,6 +75,17 @@ export class CopilotAgentSession implements AgentSession {
 
   get vendorSessionId(): string {
     return this.sdk?.sessionId ?? this.deps.ctx.vendorSessionId ?? ''
+  }
+
+  prepare(): void {
+    this.chain = this.chain
+      .then(async () => {
+        if (this.closed) return
+        await this.ensure()
+        // Closed while it was starting: what started just now is nobody's.
+        if (this.closed) this.dropSession()
+      })
+      .catch(() => this.dropSession())
   }
 
   send(input: UserInput): void {
@@ -139,6 +152,8 @@ export class CopilotAgentSession implements AgentSession {
     const device = this.deps.deviceServer?.()
     const own = await this.deps.mcpServers?.().catch(() => [] as ResolvedMcpServer[])
     const ownServers = Object.fromEntries((own ?? []).map((s) => [s.key, forCopilot(s)]))
+    // One that was added in Celeste too, under the same name, is Celeste's and stays.
+    const leaveOut = ((await this.deps.leaveOut?.()) ?? []).filter((name) => name !== DEVICE_SERVER && !Object.hasOwn(ownServers, name))
     const common = {
       model: resolved.model,
       ...(resolved.effort ? { reasoningEffort: resolved.effort } : {}),
@@ -148,7 +163,8 @@ export class CopilotAgentSession implements AgentSession {
       ...(visualsFor(ctx) ? { systemMessage: { mode: 'append' as const, content: visualsFor(ctx) as string } } : {}),
       onPermissionRequest: (request: unknown) => this.onPermission(request as PermissionLike),
       onUserInputRequest: (request: { question: string; choices?: string[] }) => this.onUserInput(request),
-      // The person's own tools, and Celeste's device server under its reserved name, which no tool of theirs may have.
+      ...(leaveOut.length ? { disabledMcpServers: leaveOut } : {}),
+      // The tools the person added in Celeste, and Celeste's device server under its reserved name, which no tool of theirs may have.
       ...(device || Object.keys(ownServers).length
         ? { mcpServers: { ...ownServers, ...(device ? { [DEVICE_SERVER]: { type: 'http' as const, url: device.url, headers: { Authorization: `Bearer ${device.token}` }, tools: ['*'], timeout: DEVICE_TOOL_TIMEOUT_MS } } : {}) } }
         : {})
@@ -269,9 +285,13 @@ export class CopilotAgentSession implements AgentSession {
     this.releaseQuestions()
     this.stopListening?.()
     this.events.close()
+    // Disconnecting keeps the conversation on disk, so the next message can resume it.
+    await this.dropSession()
+  }
+
+  private async dropSession(): Promise<void> {
     const sdk = this.sdk
     this.sdk = undefined
-    // Disconnecting keeps the conversation on disk, so the next message can resume it.
     await sdk?.disconnect().catch(() => undefined)
   }
 }

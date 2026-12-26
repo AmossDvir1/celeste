@@ -50,16 +50,38 @@ export interface PeerLike {
   close(): void
 }
 
-/** Resolves when the peer has gathered its addresses (no trickling: the description sent carries them all), or after `ms`. */
-export const gathered = (pc: PeerLike, ms: number) =>
+/** How long the live picture waits for an address, and how long for others once it has the one that matters. */
+export const ADDRESS = { mostMs: 10_000, restMs: 300 } as const
+
+/**
+ * What an address that works from outside the Wi-Fi looks like in a description: the one a TURN server lends when there is one, else the
+ * one a STUN server saw. Null when there is no server to ask: then there is nothing to wait for but the end.
+ */
+export const outsideAddress = (servers: { urls: string | string[] }[]): string | null => {
+  const urls = servers.flatMap((s) => s.urls)
+  return urls.some((u) => /^turns?:/.test(u)) ? ' typ relay' : urls.length ? ' typ srflx' : null
+}
+
+/**
+ * Resolves when the peer has gathered its addresses (no trickling: the description sent carries them all), or after `ms`. With `enough`
+ * it also does shortly after an address of that kind is there: on a computer with several networks gathering may not end for a long time.
+ */
+export const gathered = (pc: Pick<PeerLike, 'iceGatheringState' | 'onicegatheringstatechange' | 'localDescription'>, ms: number, enough: string | null = null) =>
   new Promise<void>((resolve) => {
     if (pc.iceGatheringState === 'complete') return resolve()
-    const t = setTimeout(resolve, ms)
+    const done = () => {
+      clearTimeout(t)
+      clearInterval(look)
+      resolve()
+    }
+    const t = setTimeout(done, ms)
+    const look = setInterval(() => {
+      if (!enough || !pc.localDescription?.sdp?.includes(enough)) return
+      clearInterval(look)
+      setTimeout(done, ADDRESS.restMs)
+    }, 100)
     pc.onicegatheringstatechange = () => {
-      if (pc.iceGatheringState === 'complete') {
-        clearTimeout(t)
-        resolve()
-      }
+      if (pc.iceGatheringState === 'complete') done()
     }
   })
 

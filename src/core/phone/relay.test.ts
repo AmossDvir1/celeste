@@ -1,7 +1,7 @@
 import { afterEach, describe, expect, it } from 'vitest'
 import type { CorePush } from '@shared/api'
-import { LABEL, RELAY_HOST_PROTOCOL, RELAY_PHONE_PROTOCOL, open, relaySocketUrl, seal, sessionKey, type PhoneBootstrap, type PhoneCancelPush, type PhonePairRequest, type PhoneRequestPush, type PhoneWake, type SealedReply } from '@shared/phone'
-import { PhoneLink, pair, type LinkState, type PhonePairing } from '@shared/phone-client'
+import { LABEL, RELAY_HOST_PROTOCOL, RELAY_PHONE_PROTOCOL, open, relaySocketUrl, seal, sessionKey, toB64, type PhoneBootstrap, type PhonePairRequest, type PhoneRequestPush, type PhoneWake, type SealedReply } from '@shared/phone'
+import { PhoneLink, pair, type LinkState, type PhonePairing, type Push } from '@shared/phone-client'
 import { BURST, CLOSE, hostFrame, role, take } from '../../../relay/src/rules'
 import { startGoogle, type StandInGoogle } from '../testing/google'
 import { startRelay, type StandInRelay } from '../testing/relay'
@@ -72,7 +72,7 @@ async function answerOverHttp(relay: StandInRelay, pairing: PhonePairing, method
 
 /** A phone that is away from home: the computer's Wi-Fi address does not answer it, until `home.at` is set. */
 function away(pairing: PhonePairing, home = { at: false }) {
-  const got: (CorePush | PhoneRequestPush | PhoneCancelPush)[] = []
+  const got: Push[] = []
   const states: LinkState[] = []
   const link = new PhoneLink(pairing, { fetch: (...a) => (home.at ? fetch(...a) : Promise.reject(new Error('unreachable'))), probeMs: 300, homeCheckMs: 100 })
   const stop = link.listen((p) => got.push(p), (s) => states.push(s))
@@ -169,6 +169,31 @@ describe('the relay, away from home', () => {
     await bridge.setEnabled(true)
     await waitFor(() => phone.states.includes('connected'), 15_000)
     expect(phone.link.route).toBe('relay')
+  })
+
+  it('a sentence for the remote goes out at once or not at all, while other calls wait for the line', async () => {
+    const { pairing } = await setup()
+    // A stream that is only just being opened: nothing can go out yet.
+    const phone = away(pairing)
+    await expect(phone.link.call('phone.remoteSay', 'open mail', null)).rejects.toThrow(/Can’t reach/)
+    await expect(phone.link.call('phone.remoteTalk', { id: 'a', n: 0, sound: '' })).rejects.toThrow(/Can’t reach/)
+    await expect(phone.link.call('phone.remoteHear', true)).rejects.toThrow(/Can’t reach/)
+    expect(phone.states).not.toContain('connected')
+    expect(await phone.link.call('phone.remoteStop')).toEqual({ echo: 'phone.remoteStop' })
+    expect(await phone.link.call('phone.remoteSay', 'open mail', null)).toEqual({ echo: 'phone.remoteSay' })
+  })
+
+  it('its voice reaches the phone that is the remote through the relay, in order', async () => {
+    const { bridge, pairing } = await setup()
+    const phone = away(pairing)
+    await waitFor(() => phone.states.includes('connected'), 15_000)
+    expect(phone.link.route).toBe('relay')
+    // Ten seconds of it at once: Google sends faster than anybody talks.
+    const said = Array.from({ length: 100 }, (_, i) => ({ type: 'remoteVoice' as const, at: 1 + Math.floor(i / 50), sound: toB64(new Uint8Array(2_400).fill(i)) }))
+    for (const piece of said) bridge.speak(pairing.phoneId, piece)
+    const voice = () => phone.got.filter((p) => p.type === 'remoteVoice')
+    await waitFor(() => voice().length === said.length, 10_000)
+    expect(voice()).toEqual(said)
   })
 
   it('goes back to the Wi-Fi when the computer answers there again', async () => {

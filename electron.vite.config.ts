@@ -131,7 +131,9 @@ export default defineConfig({
   },
   preload: {
     plugins: [externalizeDepsPlugin()],
-    resolve: { alias: { '@shared': resolve('src/shared') } }
+    resolve: { alias: { '@shared': resolve('src/shared') } },
+    // The app's window, and voice control's bar and microphone. They must share no code of their own: a sandboxed preload cannot load a second file.
+    build: { rollupOptions: { input: { index: resolve('src/preload/index.ts'), bar: resolve('src/preload/bar.ts'), ear: resolve('src/preload/ear.ts') } } }
   },
   renderer: {
     root: resolve('src/renderer'),

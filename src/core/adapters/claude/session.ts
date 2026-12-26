@@ -83,6 +83,17 @@ export class ClaudeAgentSession implements AgentSession {
     return this.id
   }
 
+  prepare(): void {
+    this.chain = this.chain
+      .then(async () => {
+        if (this.closed) return
+        await this.ensure()
+        // Closed while it was starting: what started just now is nobody's.
+        if (this.closed) this.dropQuery()
+      })
+      .catch(() => this.dropQuery())
+  }
+
   send(input: UserInput): void {
     this.chain = this.chain.then(() => this.run(input)).catch(() => undefined)
   }

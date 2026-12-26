@@ -67,7 +67,7 @@ function NeedsYou({ sessions }: { sessions: Session[] }) {
   )
 }
 
-function Row({ s, label }: { s: Session; label?: string }) {
+export function Row({ s, label }: { s: Session; label?: string }) {
   const waiting = needsYou(s)
   const working = s.status === 'working'
   return (

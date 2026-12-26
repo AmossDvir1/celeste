@@ -1,23 +1,30 @@
+import type { ComponentType } from 'react'
 import { Code, Laptop, MessageSquare, Moon, PictureInPicture2, Search, Settings, Sparkles, Sun, Workflow } from 'lucide-react'
 import { cn } from '@/lib/cn'
 import { Logo } from '@/components/Logo'
 import { Menu } from '@/components/menu'
 import { Avatar, IconButton } from '@/components/ui'
+import { StarIcon } from '@/features/voice/StarView'
 import { useSessions } from '@/stores/sessions'
 import { useSettings, type ThemePref } from '@/stores/settings'
 import { useUi, type AppMode } from '@/stores/ui'
+import { useVoice } from '@/stores/voice'
 
-export const TABS: { id: AppMode; label: string; icon: typeof Code }[] = [
+export const TABS: { id: AppMode; label: string; icon: ComponentType<{ className?: string }> }[] = [
   { id: 'chat', label: 'Chat', icon: MessageSquare },
   { id: 'develop', label: 'Develop', icon: Code },
-  { id: 'workflows', label: 'Workflows', icon: Workflow }
+  { id: 'workflows', label: 'Workflows', icon: Workflow },
+  { id: 'voice', label: 'Voice', icon: StarIcon }
 ]
 
 /** A small dot on a tab whose sessions are busy (or waiting for you) while you are looking at another tab. */
 export function BusyDot({ mode, className = 'top-2 right-3' }: { mode: AppMode; className?: string }) {
-  const busy = useSessions((s) => mode !== 'workflows' && Object.values(s.sessions).some((x) => x.mode === mode && x.status !== 'idle'))
-  const needs = useSessions((s) => mode !== 'workflows' && Object.values(s.sessions).some((x) => x.mode === mode && x.status === 'waiting'))
-  if (!busy) return null
+  const chats = useSessions((s) => Object.values(s.sessions).some((x) => x.mode === mode && x.status !== 'idle'))
+  const asks = useSessions((s) => Object.values(s.sessions).some((x) => x.mode === mode && x.status === 'waiting'))
+  const voice = useVoice((s) => mode === 'voice' && s.now.on)
+  const voiceAsks = useVoice((s) => mode === 'voice' && s.now.on && (s.now.state?.kind === 'asking' || s.now.state?.kind === 'paused'))
+  const needs = asks || voiceAsks
+  if (!chats && !voice) return null
   return (
     <span
       className={cn('absolute h-2 w-2 rounded-full bg-accent', className, !needs && 'animate-pulse motion-reduce:animate-none')}
@@ -69,7 +76,7 @@ export function TopBar() {
               aria-current={active ? 'page' : undefined}
               onClick={() => setMode(id)}
               className={cn(
-                'relative flex h-10 min-w-[112px] items-center justify-center gap-2.5 rounded-[10px] border border-transparent px-5 text-[15px] transition-colors',
+                'relative flex h-10 min-w-[104px] items-center justify-center gap-2.5 rounded-[10px] border border-transparent px-4 text-[15px] transition-colors',
                 active ? 'tab-active' : 'text-ink-muted hover:text-ink'
               )}
             >

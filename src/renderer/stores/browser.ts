@@ -1,6 +1,6 @@
 import { create } from 'zustand'
 import { useSessions } from './sessions'
-import { useUi } from './ui'
+import { chatsOf, useUi } from './ui'
 import { EMPTY_BROWSER_STATE, type BrowserCalls, type BrowserOp, type BrowserState } from '@shared/browser'
 
 /** Asks the main process, which owns the pages, to do something. */
@@ -22,8 +22,9 @@ export function startBrowser(): () => void {
   })
   // The assistant used the browser in a chat for the first time: bring it up beside that chat, if the person has it open.
   const stopReveal = window.celeste.browser.onReveal((chatId) => {
-    const { mode, revealBrowser } = useUi.getState()
-    if (mode !== 'workflows' && useSessions.getState().active[mode] === chatId) revealBrowser()
+    const { mode: shown, revealBrowser } = useUi.getState()
+    const mode = chatsOf(shown)
+    if (mode && useSessions.getState().active[mode] === chatId) revealBrowser()
   })
   void browserCall('state', undefined).then((state) => useBrowser.setState(state), () => undefined)
   return () => {

@@ -17,11 +17,15 @@ import {
   type PhoneModels,
   type PhoneNewSession,
   type PhoneProject,
+  type PhoneRemote,
+  type PhoneRemoteAsk,
+  type PhoneRemoteInfo,
   type PhoneUploaded,
   type PhoneUploadPart,
   type PhoneWorkflow
 } from '@shared/phone'
 import { isMoonPattern } from '@shared/moons'
+import type { VoiceHelper } from '@shared/voice'
 import { checkInputs, type InputDef, type WorkflowFull } from '@shared/workflow'
 import { readFilePart } from './file'
 
@@ -131,10 +135,54 @@ export function phoneLog(log: Awaited<ReturnType<CoreApi['sessions.get']>>): Awa
   }
 }
 
+/** The computer's side of the remote (`VoiceService.remote`). It decides itself what this phone may do. */
+export interface RemoteControl {
+  now(phone: string): PhoneRemote
+  look(phone: { id: string; watch?: boolean | undefined }): Promise<PhoneRemoteInfo>
+  begin(phone: { id: string; name: string }, ask: Partial<PhoneRemoteAsk> | undefined): Promise<PhoneRemote>
+  say(phone: string, text: unknown, seen: unknown): void
+  talk(phone: string, piece: unknown): void
+  hear(phone: string, on: unknown): void
+  files(phone: string, files: AttachmentInfo[]): void
+  unfile(phone: string, id: string): void
+  answer(phone: string, id: unknown, answer: unknown): void
+  resume(phone: string): void
+  stop(phone: { id: string; name: string }): void
+}
+
+/** The vendors' names, for a sentence. */
+const VENDOR_NAMES: Record<VendorId, string> = { copilot: 'GitHub Copilot', claude: 'Claude Agent', openai: 'OpenAI Codex', gemini: 'Google Gemini' }
+
+/**
+ * Who does the big tasks that a phone asks for: the model of the person's newest voice session, else of their newest chat, else their usual one, else
+ * the first one that there is. It has to see pictures. One that only plans could do nothing, so it asks before each step instead, as on the voice screen.
+ */
+export async function remoteHelper(a: Api): Promise<{ helper: VoiceHelper; vendor: string } | null> {
+  const { sessions, settings, vendors } = a['app.bootstrap']()
+  const works = sessions.filter((s) => vendors[s.vendor])
+  const like = works.filter((s) => s.mode === 'voice').sort((x, y) => y.updatedAt - x.updatedAt)[0] ?? likeNewest(works, 'chat')
+  const models = async (vendor: VendorId) => (await a['vendor.models']?.(vendor).catch(() => [])) ?? []
+  const usual = async () => {
+    const connected = Object.keys(vendors).filter((v) => vendors[v as VendorId]) as VendorId[]
+    const can = (await Promise.all(connected.map(models))).flat().filter((m) => m.images !== false)
+    return can.find((m) => m.id === settings.defaults.model) ?? can[0]
+  }
+  const own = like && (await models(like.vendor)).find((m) => m.id === like.model)
+  const model = own?.images !== false && own ? own : await usual()
+  if (!model) return null
+  const from = model === own ? like : undefined
+  const approval = from?.approval ?? settings.defaults.approval
+  const vendor = VENDOR_NAMES[model.vendor]
+  // A vendor's own choice is called "Default", which says nothing without the vendor.
+  const label = /^(default|auto)\b/i.test(model.label) ? vendor : model.label
+  return { helper: { vendor: model.vendor, model: model.id, effort: from ? from.effort : model.efforts.length ? (model.defaultEffort ?? model.efforts[0] ?? null) : null, approval: approval === 'plan' ? 'ask' : approval, label }, vendor }
+}
+
 export function phoneCalls(
   api: () => Api,
-  computerName: () => string
-): (method: PhoneMethod, params: unknown[], phone?: { id: string }) => Promise<unknown> {
+  computerName: () => string,
+  remote?: () => RemoteControl
+): (method: PhoneMethod, params: unknown[], phone?: { id: string; name?: string; watch?: boolean }) => Promise<unknown> {
   const kept = new Map<VendorId, ModelInfo[]>()
   const uploading = new Map<string, Upload>()
   /** Files finished a moment ago, so a last part sent again (its answer was lost) gets the same answer. */
@@ -224,10 +272,34 @@ export function phoneCalls(
     for (const f of list) mine?.delete(f.id)
   }
 
+  const control = () => {
+    if (!remote) throw new Error('Not available from a phone.')
+    return remote()
+  }
+
   return async (method, params, phone) => {
     const a = api()
     const phoneId = phone?.id ?? ''
+    const me = { id: phoneId, name: phone?.name ?? '' }
     switch (method) {
+      case 'phone.remote':
+        return control().look({ id: phoneId, watch: phone?.watch })
+      case 'phone.remoteBegin':
+        return control().begin(me, params[0] as Partial<PhoneRemoteAsk> | undefined)
+      case 'phone.remoteSay':
+        return control().say(phoneId, params[0], params[1])
+      case 'phone.remoteTalk':
+        return control().talk(phoneId, params[0])
+      case 'phone.remoteHear':
+        return control().hear(phoneId, params[0])
+      case 'phone.remoteFiles':
+        return control().files(phoneId, files(phoneId, params[0]))
+      case 'phone.remoteAnswer':
+        return control().answer(phoneId, params[0], params[1])
+      case 'phone.remoteResume':
+        return control().resume(phoneId)
+      case 'phone.remoteStop':
+        return control().stop(me)
       case 'phone.upload':
         return receive(a, phoneId, params[0] as Partial<PhoneUploadPart> | undefined)
       case 'phone.file': {
@@ -237,6 +309,7 @@ export function phoneCalls(
       }
       case 'phone.discard': {
         const id = String(params[0] ?? '')
+        remote?.().unfile(phoneId, id)
         if (saved.get(phoneId)?.delete(id)) a['attachments.discard']?.(id)
         return undefined
       }
@@ -273,7 +346,7 @@ export function phoneCalls(
       }
       case 'phone.hello': {
         const b = a['app.bootstrap']()
-        const reply: PhoneBootstrap = { computer: computerName(), version: b.version, userName: b.settings.userName, theme: b.settings.theme, sessions: b.sessions, moons: true }
+        const reply: PhoneBootstrap = { computer: computerName(), version: b.version, userName: b.settings.userName, theme: b.settings.theme, sessions: b.sessions, moons: true, ...(remote ? { remote: remote().now(phoneId) } : {}) }
         return reply
       }
       case 'phone.projects':

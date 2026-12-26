@@ -11,6 +11,7 @@ import { setSaveErrorHandler, useSettings } from '@/stores/settings'
 import { useUi } from '@/stores/ui'
 import { useUsage } from '@/stores/usage'
 import { useVendors } from '@/stores/vendors'
+import { useVoice } from '@/stores/voice'
 import { useWorkflows } from '@/stores/workflows'
 
 function within<T>(promise: Promise<T>, ms: number): Promise<T> {
@@ -46,11 +47,13 @@ export async function bootstrap(): Promise<void> {
     useUsage.getState().applyPush(push)
     useSchedules.getState().applyPush(push)
     useSettings.getState().applyPush(push)
+    useVoice.getState().applyPush(push)
   })
   // A phone may already be waiting for an answer from before this window opened.
   void usePhone.getState().refresh()
   // What Core knows about each vendor's usage, at once; the strip asks for a fresh reading itself.
   void useUsage.getState().load()
+  void useVoice.getState().load()
 
   const data = await within(core.call('app.bootstrap'), 15_000)
 

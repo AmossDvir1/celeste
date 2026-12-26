@@ -1,5 +1,5 @@
 import { describe, expect, it } from 'vitest'
-import { ZOOM_DOUBLE_TAP, ZOOM_MAX, ZOOM_MIN, ZOOM_STEP, clampZoom, distance, fractionAt, isDoubleTap, keepUnder, middle, pinchZoom, stepZoom } from './pinch'
+import { WHOLE, ZOOM_DOUBLE_TAP, ZOOM_MAX, ZOOM_MIN, ZOOM_STEP, clampZoom, distance, fractionAt, isDoubleTap, keepUnder, middle, onTurned, panView, pinchZoom, stepZoom, zoomView } from './pinch'
 
 describe('zoom', () => {
   it('stays between one times the screen and six times', () => {
@@ -72,6 +72,31 @@ describe('where the picture stays', () => {
   it('finds the distance and the place between two fingers', () => {
     expect(distance({ x: 0, y: 0 }, { x: 3, y: 4 })).toBe(5)
     expect(middle({ x: 0, y: 10 }, { x: 10, y: 30 })).toEqual({ x: 5, y: 20 })
+  })
+})
+
+describe('a picture that fills its place', () => {
+  const size = { width: 800, height: 400 }
+  it('keeps what is under the finger there when it is zoomed', () => {
+    const v = zoomView(WHOLE, 2, { x: 200, y: 100 }, { x: 200, y: 100 }, size)
+    expect(v).toEqual({ z: 2, x: -200, y: -100 })
+    // The same place of the picture, before and after: (at - corner) / zoom.
+    expect([(200 - v.x) / v.z, (100 - v.y) / v.z]).toEqual([200, 100])
+  })
+  it('follows two fingers that move while they pinch', () => {
+    expect(zoomView(WHOLE, 2, { x: 400, y: 200 }, { x: 350, y: 220 }, size)).toEqual({ z: 2, x: -450, y: -180 })
+  })
+  it('never leaves its place, and is whole again when it is zoomed out', () => {
+    expect(panView({ z: 2, x: -100, y: -100 }, { x: 500, y: -5000 }, size)).toEqual({ z: 2, x: 0, y: -400 })
+    expect(panView(WHOLE, { x: 50, y: -50 }, size)).toEqual(WHOLE)
+    expect(zoomView({ z: 3, x: -900, y: -300 }, 0.2, { x: 10, y: 10 }, { x: 10, y: 10 }, size)).toEqual(WHOLE)
+    expect(zoomView(WHOLE, 99, { x: 0, y: 0 }, { x: 0, y: 0 }, size).z).toBe(ZOOM_MAX)
+  })
+  it('knows where a finger is on a picture that is turned to the right', () => {
+    // The top left of the picture is at the top right of the phone, and its top right at the bottom right.
+    expect(onTurned({ x: 360, y: 0 }, 360)).toEqual({ x: 0, y: 0 })
+    expect(onTurned({ x: 360, y: 760 }, 360)).toEqual({ x: 760, y: 0 })
+    expect(onTurned({ x: 0, y: 0 }, 360)).toEqual({ x: 0, y: 360 })
   })
 })
 

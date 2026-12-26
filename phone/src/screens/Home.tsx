@@ -1,6 +1,6 @@
 import { useEffect, useLayoutEffect, useMemo, useRef, useState, type ReactNode } from 'react'
 import { createPortal } from 'react-dom'
-import { AlarmClock, AppWindow, Bell, CalendarClock, CalendarDays, ChevronRight, Hand, Code2, Images, Laptop, MapPin, MessageSquare, Monitor, Moon, Pencil, Phone, Pin, PinOff, Play, Plus, Search, ShieldOff, Smartphone, Sun, Trash2, Unplug, Wifi, Workflow } from 'lucide-react'
+import { AlarmClock, AppWindow, Bell, CalendarClock, CalendarDays, ChevronRight, Hand, Code2, Images, Laptop, MapPin, MessageSquare, Monitor, Moon, Pencil, Phone, Pin, PinOff, Play, Plus, Search, ShieldOff, Smartphone, Sparkles, Sun, Trash2, Unplug, Wifi, Workflow } from 'lucide-react'
 import type { Session } from '@/stores/types'
 import { abilities, appVersion, notificationsAllowed, type AbilityState } from '../native'
 import { PATTERNS } from '@shared/moons'
@@ -11,6 +11,7 @@ import { MoonsDots, moonsDoing, moonsParent } from '../Moons'
 import { askNotifications, useApp, type Tab } from '../store'
 import { Arc, Logo, Shimmer, buzz, greeting, rise, when } from '../ui'
 import { DeleteSheet } from './Chat'
+import { RemoteRow } from './Remote'
 
 export function Home({ tab }: { tab: Tab }) {
   const linkState = useApp((s) => s.linkState)
@@ -228,6 +229,7 @@ function Chats() {
           <ChevronRight size={18} />
         </button>
       )}
+      {boot && !query && <RemoteRow />}
       {list.length === 0 && <div className="empty">{query ? 'No chats match.' : boot ? 'No chats yet. Start one with New chat.' : <Shimmer>Loading your chats</Shimmer>}</div>}
       <div ref={listRef}>{items}</div>
       {menu && menuSession && createPortal(<ChatMenu at={menu} pinned={menuSession.pinnedAt != null} onClose={() => setListMenu(null)} onPin={() => togglePin(menuSession)} onRename={() => { setListMenu(null); setRenaming(menuSession) }} onDelete={() => { setListMenu(null); setDeleting(menuSession) }} />, document.querySelector('.app') ?? document.body)}
@@ -298,7 +300,7 @@ function ChatRow({ s, pinned, i, onOpen, onHold }: { s: Session; pinned: boolean
         onOpen(e.currentTarget, s.id)
       }}
     >
-      <span className={`avatar${s.status === 'waiting' ? ' needs-av' : ''}`}>{s.moons ? <MoonsDots pattern={s.moons.pattern} /> : s.mode === 'develop' ? <Code2 size={18} /> : <MessageSquare size={18} />}</span>
+      <span className={`avatar${s.status === 'waiting' ? ' needs-av' : ''}`}>{s.moons ? <MoonsDots pattern={s.moons.pattern} /> : s.mode === 'develop' ? <Code2 size={18} /> : s.mode === 'voice' ? <Sparkles size={18} /> : <MessageSquare size={18} />}</span>
       <div style={{ flex: 1, minWidth: 0 }}>
         <div className="top">
           {pinned && <Pin size={12} className="pin-ic" role="img" aria-label="Pinned" />}
@@ -416,7 +418,7 @@ function Preview({ s }: { s: Session }) {
         <Shimmer>{doing ?? 'Working…'}</Shimmer>
       </div>
     )
-  const where = s.mode === 'develop' ? (s.cwd?.split(/[\\/]/).filter(Boolean).pop() ?? 'Develop') + (s.branch ? ` · ${s.branch}` : '') : 'Chat'
+  const where = s.mode === 'develop' ? (s.cwd?.split(/[\\/]/).filter(Boolean).pop() ?? 'Develop') + (s.branch ? ` · ${s.branch}` : '') : s.mode === 'voice' ? 'Voice' : 'Chat'
   return <div className="prev">{s.moons ? `${PATTERNS[s.moons.pattern].label} · ${where}` : where}</div>
 }
 

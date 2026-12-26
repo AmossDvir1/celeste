@@ -41,10 +41,14 @@ export interface SdkClientHandle extends SdkClient {
     }[]
   >
   /** Signing in happens inside a session. */
-  createLoginSession(): Promise<LoginSession>
+  createLoginSession(leaveOut: string[]): Promise<LoginSession>
   deleteSession(sessionId: string): Promise<void>
   /** The runtime's own calls. Only what is read here is listed. */
-  rpc?: { account?: { getQuota?(params: Record<string, never>): Promise<{ quotaSnapshots?: Record<string, unknown> }> } }
+  rpc?: {
+    account?: { getQuota?(params: Record<string, never>): Promise<{ quotaSnapshots?: Record<string, unknown> }> }
+    /** The tool servers in the person's own Copilot settings. Their values may hold secrets: only the names are read. */
+    mcp?: { config?: { list?(): Promise<{ servers?: Record<string, unknown> }> } }
+  }
 }
 
 /** Where the runtime program comes from: found on this computer, or downloaded the first time. */
@@ -201,6 +205,20 @@ export class CopilotHost {
     return (await get.call(client.rpc?.account, {})).quotaSnapshots ?? {}
   }
 
+  /**
+   * The names of the tool servers in the person's own Copilot settings. Copilot would start them with every session, and its first answer
+   * seems to wait for them (16 s on the owner's PC). No session of Celeste uses them: its tools are the one list in Settings, Tools &
+   * Integrations, for every vendor, as Claude's own are left out too. Read each time, because the file may change. Never rejects.
+   */
+  async ownTools(): Promise<string[]> {
+    try {
+      const client = await this.running()
+      return Object.keys((await client.rpc?.mcp?.config?.list?.())?.servers ?? {})
+    } catch {
+      return []
+    }
+  }
+
   /** The models this account can use, with the effort levels each takes. Cached until the runtime restarts. */
   async models(): Promise<ModelInfo[]> {
     if (this.catalog) return this.catalog
@@ -255,7 +273,7 @@ export class CopilotHost {
         on({ state: 'done', account: auth.login ?? auth.statusMessage ?? 'GitHub' })
         return
       }
-      session = await client.createLoginSession()
+      session = await client.createLoginSession(await this.ownTools())
       if (cancelled()) return
       const begun = await session.rpc.accounts.login.begin({ kind: 'githubDotCom', method: method === 'code' ? 'device-code' : 'web' })
       flow = newFlow(begun.flowId, session, abort)

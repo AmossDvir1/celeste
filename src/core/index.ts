@@ -46,8 +46,10 @@ import { WorkflowService } from './workflows/service'
 import { CombinedTools, WorkflowTools } from './workflows/tools'
 import { DesktopControl } from './desktop/control'
 import { MainDesktopHost } from './desktop/main-host'
+import { VoiceService } from './voice/service'
 import { MainBrowserHost } from './browser/main-host'
 import { BrowserTools } from './browser/tools'
+import { WebTools } from './web/tools'
 import type { AdapterFactory } from './adapters/types'
 import { TerminalService } from './terminal'
 import { Worktrees } from './worktrees'
@@ -55,7 +57,7 @@ import { SessionService } from './service'
 import { VendorService } from './vendors'
 import { SqliteStore } from './sqlite-store'
 import { PhoneBridge } from './phone/bridge'
-import { phoneCalls } from './phone/calls'
+import { phoneCalls, remoteHelper } from './phone/calls'
 import { checkNetwork } from './phone/network'
 import { cachedApk, fetchReleasedApk } from './phone/apk'
 import { PhoneTools } from './phone/tools'
@@ -132,6 +134,7 @@ let api: CoreApi | undefined
 let store: SqliteStore | undefined
 let terminalsRef: TerminalService | undefined
 let desktopRef: DesktopControl | undefined
+let voiceRef: VoiceService | undefined
 const desktopHost = new MainDesktopHost((message) => parent.postMessage(message))
 const browserHost = new MainBrowserHost((message) => parent.postMessage(message))
 let browserToolsRef: BrowserTools | undefined
@@ -304,7 +307,8 @@ async function start(): Promise<void> {
     },
     onSessionStopped: (id) => {
       tools.cancel(id)
-      desktopRef?.sessionGone(id)
+      // The person told a big task something on the way: the turn is stopped for that, and goes on.
+      if (!voiceRef?.keeps(id)) desktopRef?.sessionGone(id)
       browserToolsRef?.sessionGone(id)
       phoneRef?.cancel(id)
       // The helpers a chat was running or waiting on stop with it.
@@ -313,7 +317,11 @@ async function start(): Promise<void> {
       moonsRef?.stopped(id)
     },
     // A turn ended and nothing follows from the queue: an assistant with a helper's answer waiting is told now.
-    onIdle: (id, type) => subAgentsRef?.onIdle(id, type),
+    onQuestion: (id) => desktopRef?.questions(id),
+    onIdle: (id, type) => {
+      voiceRef?.idle(id, type)
+      subAgentsRef?.onIdle(id, type)
+    },
     // Two Moons chats (src/core/moons): who gets a person's message, what the pen is told with it, and what follows the pen's turn.
     moons: {
       takes: (id, input) => moonsRef?.takes(id, input) ?? false,
@@ -448,10 +456,10 @@ async function start(): Promise<void> {
   const desktopControl = new DesktopControl({
     enabled: () => db.settings().desktopControl === true,
     host: desktopHost,
-    askConsent: (sessionId, request) => {
+    askConsent: (sessionId, request, over) => {
       // A step of a workflow asks in its run. One that is gone, or that is not in a run any more, is a no.
       if (sessionId.startsWith('wf-')) return stepAsk.get(sessionId)?.(request.title, request.detail) ?? Promise.resolve(false)
-      return (service as SessionService).requestApproval(sessionId, { kind: 'other', ...request })
+      return (service as SessionService).requestApproval(sessionId, { kind: 'other', ...request }, over)
     },
     // The slider is only on a chat's card: a step of a workflow gets the usual time.
     askDuration: async (sessionId, request) => {
@@ -461,11 +469,51 @@ async function start(): Promise<void> {
     never: () => (db.settings().desktopNeverApps as string[] | undefined) ?? [],
     logGrant: (entry) => db.setSetting('desktopGrants', [...((db.settings().desktopGrants as unknown[] | undefined) ?? []), entry].slice(-20)),
     pendingApprovals: (sessionId) => (service as SessionService).pendingApprovals(sessionId),
+    question: (sessionId) => (service as SessionService).waiting(sessionId),
+    answer: (sessionId, id, answer) => (service as SessionService).answerWaiting(sessionId, id, answer),
     record: (sessionId, event) => (service as SessionService).recordDesktop(sessionId, event),
     // One mouse and keyboard for the whole computer: a helper asks the assistant that started it.
     isHelper: (sessionId) => !!db.getSession(sessionId)?.spawn
   })
   desktopRef = desktopControl
+  // The person controls a window themself, in their own words (docs/plans/VOICE_CONTROL_PLAN.md). CELESTE_GEMINI_LIVE_URL is for the app checks: a
+  // stand-in for Google on this computer, and nowhere else, because the key goes there.
+  const standIn = process.env['CELESTE_GEMINI_LIVE_URL'] ?? ''
+  const voice = new VoiceService({
+    desktop: desktopControl,
+    host: desktopHost,
+    never: () => (db.settings().desktopNeverApps as string[] | undefined) ?? [],
+    key: () => getSecret('vendor.gemini.key'),
+    talk: () => {
+      const { voiceHow, voiceAloud } = (service as SessionService).api['settings.get']()
+      return { how: voiceHow, aloud: voiceAloud }
+    },
+    setTalk: ({ how, aloud }) => push({ type: 'settings', settings: (service as SessionService).api['settings.patch']({ ...(how ? { voiceHow: how } : {}), ...(aloud === undefined ? {} : { voiceAloud: aloud }) }) }),
+    changed: (now) => {
+      push({ type: 'voice', now })
+      phoneRef?.tellRemote((phone) => voice.remote.now(phone))
+    },
+    speak: (phone, piece) => phoneRef?.speak(phone, piece),
+    helper: () => remoteHelper(api as CoreApi),
+    // A big task runs in a chat like any other: it can be read there, gone on with, and stopped.
+    chats: {
+      create: (input, ready) => (ready && (service as SessionService).show(ready, input.title) ? ready : (service as SessionService).api['sessions.create'](input).id),
+      reserve: (input) => (service as SessionService).reserve(input),
+      release: (id) => (service as SessionService).release(id),
+      prepare: (id) => (service as SessionService).prepare(id),
+      refuses: (id) => (service as SessionService).refusesTask(id),
+      begin: (id, text, extra, files) => (service as SessionService).beginTask(id, text, extra, files),
+      say: (id, text, extra, mode, files) => (service as SessionService).tellTask(id, text, extra, mode, files),
+      steers: (id) => (service as SessionService).steers(id),
+      stop: (id) => {
+        if (db.getSession(id) && (service as SessionService).isBusy(id)) (service as SessionService).stop(id)
+      },
+      drop: (id) => (service as SessionService).api['sessions.remove'](id),
+      lastAnswer: (id) => (service as SessionService).lastAnswer(id)
+    },
+    ...(/^ws:\/\/127\.0\.0\.1:\d+\//.test(standIn) ? { url: standIn } : {})
+  })
+  voiceRef = voice
   // The phone's abilities, listed only while a phone is paired; each asks on the phone (src/core/phone/tools.ts).
   const phoneTools = new PhoneTools(
     () => phoneRef,
@@ -498,6 +546,13 @@ async function start(): Promise<void> {
     askFile: (sessionId, request) => (service as SessionService).requestApproval(sessionId, { kind: 'read', title: request.title, detail: request.detail })
   })
   browserToolsRef = browserTools
+  // Looking something up on the web, out of sight.
+  const webTools = new WebTools({
+    enabled: () => db.settings().browserTools !== false,
+    search: (words) => browserHost.search(words),
+    read: (url) => browserHost.read(url),
+    doing: (sessionId, words) => desktopControl.doing(sessionId, words)
+  })
   // Nobody can answer a card in a workflow step, so the tools that need one are refused there.
   const where = { step: (sessionId: string) => sessionId.startsWith('wf-') || stepAsk.has(sessionId) }
   // The assistant's tools for operating Celeste itself (docs/plans/INNER_TOOLS_PLAN.md): four that read, two that propose on a card.
@@ -554,7 +609,7 @@ async function start(): Promise<void> {
   // Two Moons (docs/plans/TWO_MOONS_PLAN.md): Celeste gives the two agents of such a chat their turns.
   moonsRef = new Moons({ service: service as SessionService, store: db })
   const agentTools = new AgentTools({ where, agents: subAgents })
-  servers.setExtraTools(new CombinedTools([new WorkflowTools(db, runner, (sessionId) => (service as SessionService).workFolder(sessionId)), appTools, agentTools, desktopControl, phoneTools, browserTools]))
+  servers.setExtraTools(new CombinedTools([new WorkflowTools(db, runner, (sessionId) => (service as SessionService).workFolder(sessionId)), appTools, agentTools, desktopControl, phoneTools, webTools, browserTools]))
   const workflows = new WorkflowService(db, runner, undefined, () => push({ type: 'workflows' }), dataDir, async () => (await mcp.resolved()).map((s) => s.key), (sessionId) => (service as SessionService).workFolder(sessionId), (source) =>
     // The assistant only has to write; it is in plan mode, so anything it asks to do is refused, and it has three minutes.
     draftWorkflow(source.kind === 'conversation' ? { kind: 'conversation', transcript: (service as SessionService).transcriptOf(source.sessionId) } : source, {
@@ -571,7 +626,7 @@ async function start(): Promise<void> {
   // Phones on the same Wi-Fi, when Settings → Phone is on. They reach a short list of methods only (src/shared/phone.ts).
   const phone = new PhoneBridge({
     store: db,
-    call: phoneCalls(() => api as CoreApi, () => hostname()),
+    call: phoneCalls(() => api as CoreApi, () => hostname(), () => voice.remote),
     computerName: () => hostname(),
     version: process.env['CELESTE_VERSION'] ?? '0.0.0',
     apkFile: () => findPhoneApk(dataDir),
@@ -581,10 +636,10 @@ async function start(): Promise<void> {
     networkWarning: (address) => checkNetwork(address),
     keyStore: { get: () => getSecret('phone.key'), set: (value) => storeSecret('phone.key', value) },
     announce: announcePhone,
-    // The computer's screen as video, for a phone the person allowed, only while the assistant has the computer.
+    // The computer's screen as video, for a phone the person allowed, only while the assistant has the computer or a phone is its remote.
     watch: {
       start: (phoneId, offer, servers) => {
-        if (!desktopControl.active()) return Promise.reject(new Error('The assistant is not using the computer now.'))
+        if (!desktopControl.watchable()) return Promise.reject(new Error('The assistant is not using the computer now.'))
         return desktopHost.watchStart(phoneId, offer, servers)
       },
       stop: (phoneId) => desktopHost.watchStop(phoneId)
@@ -626,17 +681,22 @@ async function start(): Promise<void> {
   api = {
     'usage.get': () => usage.get(),
     'usage.refresh': (vendor) => usage.refresh(vendor),
+    ...voice.api,
     'phone.status': () => {
       // Settings, Phone was opened: a good moment to look at the network again (at most once a minute).
       phone.checkNetwork()
       return phone.status()
     },
     'phone.setEnabled': async (on) => {
+      if (on !== true) voice.remote.gone()
       const status = await phone.setEnabled(on)
       ensureApk()
       return status
     },
-    'phone.remove': (id) => phone.remove(id),
+    'phone.remove': (id) => {
+      voice.remote.gone(id)
+      return phone.remove(id)
+    },
     'phone.setWatch': (id, on) => phone.setWatch(id, on === true),
     'phone.answer': (pairId, allow) => phone.answer(pairId, allow),
     ...service.api,
@@ -719,6 +779,8 @@ parent.on('message', (event) => {
     desktopRef?.extend()
   } else if (message?.type === 'desktop-resume') {
     desktopRef?.resume()
+  } else if (message?.type === 'voice-bar') {
+    voiceRef?.hear(message as { what?: unknown; value?: unknown })
   } else if (message?.type === 'power-resume') {
     // The computer woke up: what came due while it slept is looked at now, not at the next half minute.
     void schedulerRef?.tick()

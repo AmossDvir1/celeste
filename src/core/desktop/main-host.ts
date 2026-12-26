@@ -1,11 +1,13 @@
-import type { DesktopAction, DesktopBarState, DesktopResult, DesktopShot, ElementsResult, Inspection, ResolveResult, WindowInfo } from '@shared/desktop'
+import type { DesktopAction, DesktopBarState, DesktopResult, DesktopShot, ElementsResult, FindResult, Inspection, NamesResult, OpenResult, ProgramResult, ResolveResult, WindowInfo } from '@shared/desktop'
+import type { EarHow } from '@shared/voice'
+import type { VoiceEar } from '../voice/service'
 import type { DesktopHost } from './control'
 
 /**
  * The desktop host as Core sees it: the real one lives in the main process (the screen, the input, the windows), and this asks it over
  * the line Core already has to the main process.
  */
-export class MainDesktopHost implements DesktopHost {
+export class MainDesktopHost implements DesktopHost, VoiceEar {
   private next = 0
   private readonly waiting = new Map<number, { resolve: (v: unknown) => void; reject: (e: Error) => void; timer: ReturnType<typeof setTimeout> }>()
 
@@ -38,6 +40,11 @@ export class MainDesktopHost implements DesktopHost {
     return this.call<string | null>('unsupported')
   }
 
+  /** Whether the computer is locked: then nobody can control it, and a phone should hear why. */
+  locked(): Promise<boolean> {
+    return this.call<boolean>('locked')
+  }
+
   screenshot(): Promise<DesktopShot> {
     return this.call<DesktopShot>('screenshot')
   }
@@ -66,6 +73,49 @@ export class MainDesktopHost implements DesktopHost {
     return this.call<ResolveResult>('resolve', { id })
   }
 
+  find(name: string): Promise<FindResult> {
+    return this.call<FindResult>('find', { name })
+  }
+
+  /** The first time, Windows is asked for all that is installed, which can take a slow computer a while. */
+  program(name: string): Promise<ProgramResult> {
+    return this.call<ProgramResult>('program', { name }, 50_000)
+  }
+
+  open(id: string): Promise<OpenResult> {
+    return this.call<OpenResult>('open', { id }, 40_000)
+  }
+
+  openAddress(url: string): Promise<OpenResult> {
+    return this.call<OpenResult>('openAddress', { url }, 30_000)
+  }
+
+  names(begins: boolean, light = false): Promise<NamesResult> {
+    return this.call<NamesResult>('names', { begins, ...(light ? { light } : {}) })
+  }
+
+  async field(back: boolean): Promise<void> {
+    await this.call('field', { back })
+  }
+
+  // The microphone, the talk key and Celeste's own voice (src/main/voice/ear.ts).
+
+  async leaveField(): Promise<void> {
+    await this.call('field', { back: true, leave: true })
+  }
+
+  listen(how: EarHow | null): Promise<string | null> {
+    return this.call<string | null>('ear', how)
+  }
+
+  play(piece: Uint8Array): void {
+    void this.call('ear.play', piece).catch(() => undefined)
+  }
+
+  hush(): void {
+    void this.call('ear.hush').catch(() => undefined)
+  }
+
   /** The computer's screen as video for a phone (src/main/desktop/watch.ts): answers the phone's offer. */
   watchStart(phoneId: string, offer: string, servers: { urls: string[]; username?: string; credential?: string }[]): Promise<string> {
     return this.call<string>('watch.start', { phoneId, offer, servers }, 30_000)
@@ -75,7 +125,7 @@ export class MainDesktopHost implements DesktopHost {
     await this.call('watch.stop', phoneId ?? null)
   }
 
-  async bar(state: DesktopBarState | null): Promise<void> {
-    await this.call('bar', state)
+  async bar(state: DesktopBarState | null, last?: string, well?: boolean): Promise<void> {
+    await this.call('bar', state ?? (last ? { last, ...(well ? { well } : {}) } : null))
   }
 }

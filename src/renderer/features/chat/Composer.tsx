@@ -6,6 +6,7 @@ import type { SendMode } from '@shared/queue'
 import { cn } from '@/lib/cn'
 import { Menu } from '@/components/menu'
 import { IconButton } from '@/components/ui'
+import { StarButton } from '@/features/voice/VoiceScreen'
 import { MoonMention, mentionLooks, useMoonLooks } from '@/features/moons/MoonMention'
 import { slugify } from '@shared/workflow'
 import { lookupModel, useModels } from '@/stores/models'
@@ -205,6 +206,8 @@ export function Composer({
     slash.pick(item)
   }
 
+  // Not for a helper: only the chat that started it decides what it does. A chat of two assistants gets a chat of its own for this.
+  const star = ceiling === undefined && !busy && !slash.chip && <StarButton {...(home || moonPattern ? {} : { sessionId })} text={text} onTaken={() => onText('')} size={home ? 50 : 40} />
   const round = cn('flex shrink-0 items-center justify-center rounded-full transition-colors', home ? 'h-[50px] w-[50px]' : 'h-10 w-10')
   const sendButton = busy ? (
     <div className="ml-auto flex items-center gap-1.5">
@@ -247,6 +250,8 @@ export function Composer({
       </button>
     </div>
   ) : (
+    <>
+      {star && <div className={home ? 'absolute right-[80px] bottom-[18px]' : 'ml-auto'}>{star}</div>}
     <button
       type="button"
       aria-label="Send message"
@@ -255,13 +260,14 @@ export function Composer({
       className={cn(
         round,
         home && 'absolute right-[22px] bottom-[18px]',
-        !home && 'ml-auto',
+        !home && !star && 'ml-auto',
         canSend ? 'bg-accent-fill text-accent-ink hover:brightness-110' : 'bg-send text-send-ink',
         !canSend && 'cursor-default'
       )}
     >
       <Send className={home ? 'h-[22px] w-[22px]' : 'h-[18px] w-[18px]'} />
     </button>
+    </>
   )
 
   return (
@@ -414,7 +420,7 @@ export function Composer({
         }}
         className={cn(
           'selectable block w-full resize-none bg-transparent text-ink outline-none placeholder:text-ink-muted/65',
-          home ? 'min-h-[58px] pr-16 text-[17px] leading-7' : 'min-h-[28px] text-[15px] leading-6'
+          home ? 'min-h-[58px] pr-[116px] text-[17px] leading-7' : 'min-h-[28px] text-[15px] leading-6'
         )}
       />
 

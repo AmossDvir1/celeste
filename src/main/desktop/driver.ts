@@ -10,10 +10,17 @@ export interface InputDriver {
   button(b: MouseButton, down: boolean): void
   /** Wheel clicks: `dy` positive scrolls down, `dx` positive scrolls right. */
   wheel(dx: number, dy: number): void
-  /** Types text as the person would, one character after another (Unicode, so any language and symbols work). */
-  text(text: string): Promise<void>
+  /**
+   * Types text as the person would, one character after another (Unicode, so any language and symbols work). `over` is asked again and again while it types:
+   * once that says yes, the rest is left. Whether all of it was typed.
+   */
+  text(text: string, over?: () => boolean): Promise<boolean>
   /** Holds the modifiers, presses the key, lets go. Names are those of `parseKeys`. */
   keys(mods: string[], key: string): Promise<void>
+  /** Whether a key is held down now, by a name of `parseKeys`. */
+  isDown(key: string): boolean
+  /** Presses a key that no program knows. After it, Ctrl, Alt and Shift that are let go mean nothing to the program in front. */
+  mask(): void
 }
 
 export const sleep = (ms: number) => new Promise<void>((resolve) => setTimeout(resolve, ms))
@@ -37,11 +44,18 @@ const VK: Record<string, number> = {
   ctrl: 0x11,
   alt: 0x12,
   shift: 0x10,
-  win: 0x5b
+  win: 0x5b,
+  // They have no place of their own on many keyboards, and Windows gives them to whatever plays something.
+  mute: 0xad,
+  volumedown: 0xae,
+  volumeup: 0xaf,
+  nexttrack: 0xb0,
+  previoustrack: 0xb1,
+  playpause: 0xb3
 }
 
 /** Keys that need the "extended" flag, or the system sends the number-pad key of the same code. */
-const EXTENDED = new Set(['delete', 'home', 'end', 'pageup', 'pagedown', 'left', 'up', 'right', 'down', 'insert', 'win'])
+const EXTENDED = new Set(['delete', 'home', 'end', 'pageup', 'pagedown', 'left', 'up', 'right', 'down', 'insert', 'win', 'mute', 'volumedown', 'volumeup', 'nexttrack', 'previoustrack', 'playpause'])
 
 /** The Windows virtual-key code for a name from `parseKeys`, or undefined for one that is typed as a character instead (the plus sign). */
 export function virtualKey(name: string): number | undefined {
@@ -63,6 +77,8 @@ const MOUSE_UP: Record<MouseButton, number> = { left: 0x4, right: 0x10, middle: 
 const MOUSEEVENTF_WHEEL = 0x800
 const MOUSEEVENTF_HWHEEL = 0x1000
 const WHEEL_DELTA = 120
+/** A key code that belongs to no key. */
+const NO_KEY = 0xe8
 
 /** `SendInput` from user32 through koffi. Loaded only when used, and only on Windows. */
 export function createWindowsDriver(): InputDriver {
@@ -76,6 +92,7 @@ export function createWindowsDriver(): InputDriver {
   const SendInput = user32.func('uint32 __stdcall SendInput(uint32 n, INPUT *inputs, int size)')
   const GetCursorPos = user32.func('bool __stdcall GetCursorPos(_Out_ POINT *p)')
   const SetCursorPos = user32.func('bool __stdcall SetCursorPos(int x, int y)')
+  const GetAsyncKeyState = user32.func('int16 __stdcall GetAsyncKeyState(int vk)')
 
   const send = (list: unknown[]): void => {
     const sent = SendInput(list.length, list, koffi.sizeof(INPUT)) as number
@@ -110,7 +127,7 @@ export function createWindowsDriver(): InputDriver {
       if (dx) list.push(mouse(MOUSEEVENTF_HWHEEL, dx * WHEEL_DELTA))
       if (list.length) send(list)
     },
-    async text(text) {
+    async text(text, over = () => false) {
       const units: number[] = []
       for (let i = 0; i < text.length; i++) units.push(text.charCodeAt(i))
       let chunk: unknown[] = []
@@ -120,6 +137,7 @@ export function createWindowsDriver(): InputDriver {
         await sleep(15)
       }
       for (const code of units) {
+        if (!chunk.length && over()) return false
         // A new line is the Enter key and a tab is the Tab key: as characters, many programs ignore them.
         if (code === 0x0d) continue
         if (code === 0x0a || code === 0x09) {
@@ -133,6 +151,7 @@ export function createWindowsDriver(): InputDriver {
         if (chunk.length >= 80) await flush()
       }
       await flush()
+      return true
     },
     async keys(mods, key) {
       const main = virtualKey(key)
@@ -152,6 +171,13 @@ export function createWindowsDriver(): InputDriver {
       }
       send([...down, ...up])
       await sleep(20)
+    },
+    isDown(key) {
+      const code = virtualKey(key)
+      return code !== undefined && ((GetAsyncKeyState(code) as number) & 0x8000) !== 0
+    },
+    mask() {
+      SendInput(2, [vk(NO_KEY, false, false), vk(NO_KEY, true, false)], koffi.sizeof(INPUT))
     }
   }
 }

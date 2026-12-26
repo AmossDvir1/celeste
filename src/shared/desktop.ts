@@ -3,6 +3,8 @@
  * (see docs/DESKTOP_CONTROL_PLAN.md). Pure, so Core, the main process and the tests all use the same words.
  */
 
+import type { VoiceState, VoiceTask, VoiceThing } from './voice'
+
 /** Where on the screenshot, in the screenshot's own pixels. */
 export interface Point {
   x: number
@@ -24,7 +26,8 @@ export type DesktopAction =
   | { type: 'drag'; from: Point; to: Point }
   | { type: 'scroll'; at: Point; dx: number; dy: number }
   | { type: 'type'; text: string }
-  | { type: 'key'; keys: string }
+  /** `times`: pressed so often, one after the other, such as a key for the volume. Once when it is not said. */
+  | { type: 'key'; keys: string; times?: number }
 
 /** A picture of the screen, scaled down. `width` and `height` are the picture's pixels: the coordinates the assistant gives are in them. */
 export interface DesktopShot {
@@ -35,8 +38,12 @@ export interface DesktopShot {
   height: number
 }
 
-/** `moved` is set when the action was held back because the person moved the mouse since the last action. */
-export type DesktopResult = { ok: true } | { ok: false; reason: string; moved?: true }
+/**
+ * `moved` is set when the action was held back because the person moved the mouse since the last action, `writing` when they are writing in the
+ * bar's field (it can be tried again after that), and `outside` when the point is not in what may be used: something else is in front of it. `away` is
+ * only for a person who controls a window themself: another window has come to the front since the last action.
+ */
+export type DesktopResult = { ok: true } | { ok: false; reason: string; moved?: true; writing?: true; outside?: true; away?: true }
 
 /** What the assistant may see and use: the whole main screen, one program's windows, or one window (and the dialogs it opens). */
 export type DesktopScope = { kind: 'screen' } | { kind: 'app'; app: string } | { kind: 'window'; id: number; title: string; app: string }
@@ -53,6 +60,8 @@ export interface WindowInfo {
 export interface Inspection {
   label?: string
   password?: boolean
+  /** What is written in a field now, when it is asked for a person who controls a window themself. It stays on this computer. */
+  value?: string
 }
 
 /**
@@ -71,7 +80,36 @@ export type ElementsResult =
   | { ok: true; elements: ElementInfo[]; window: string; width: number; height: number; truncated: boolean }
   | { ok: false; reason: string }
 
+/** Something with a name that can be pressed, and its middle, in the screen's own pixels. `dialog`: it is in a window that belongs to the chosen one. */
+export type NamedThing = VoiceThing & Point & { dialog?: true }
+
+/** What can be pressed in the window a person controls, and the middle of it. `closed`: there is no such window any more. */
+export type NamesResult = { ok: true; things: NamedThing[]; middle?: Point; /** With the whole computer: which window that is. */ front?: string; /** What that window is called, often the name of what is open in it. Not for Google. */ title?: string } | { ok: false; closed: boolean; /** It runs as an administrator. */ admin?: true; /** Somebody moved the mouse at the computer while a phone has control, so their window was left in front. */ moved?: true }
+
+/** One thing that is done for a person who controls a window themself. */
+export type Deed =
+  /** `still`: the list is a moment old. What is under the mouse decides, and when the thing is not found any more, `why` is "stale" and nothing was done. */
+  | { do: 'press'; thing: NamedThing; how?: 'double' | 'right'; still?: true }
+  | { do: 'write'; thing: NamedThing; text: string; enter: boolean; replace: boolean; still?: true }
+  | { do: 'scroll'; at: Point; down: boolean }
+  /** `asks`: these keys can do something, so the person is asked first. */
+  | { do: 'keys'; keys: string; name: string; asks: boolean; times?: number }
+  /** A program, or a site in their own browser. Only with the whole computer. */
+  | { do: 'open'; program: string }
+  | { do: 'open'; site: string }
+
 export type ResolveResult = { ok: true; at: Point } | { ok: false; reason: string }
+
+/** Where something with a name is now, in the screenshot. `missing`: it is not there (yet), so it can be looked for again. */
+export type FindResult = { ok: true; at: Point } | { ok: false; reason: string; missing?: true }
+
+/** A program that is installed, found by its name. */
+export type ProgramResult = { ok: true; id: string; name: string } | { ok: false; reason: string }
+/**
+ * A program was started, and this is the window it showed. For a person it is a click in the taskbar when that has a button for it: then it can be held
+ * back as any other click (`moved`, `writing`). `there`: its window was open before, so what is in it is there at once. `same`: it was in front already.
+ */
+export type OpenResult = { ok: true; window: number; title: string; app: string; there?: true; same?: true } | { ok: false; reason: string; moved?: true; writing?: true }
 
 /** What the control bar shows while control is on. It is also how Core tells the main process the rules of the grant. */
 export interface DesktopBarState {
@@ -85,6 +123,16 @@ export interface DesktopBarState {
   never: string[]
   /** Why control is waiting for the person (they moved the mouse, an approval is open), or null. */
   paused: string | null
+  /** The person controls the window themself, in their own words: the bar is another one, with a field to write in. */
+  voice?: VoiceState
+  /** An assistant does a big task that the person asked for on the voice screen: it works as any assistant does, and the person's own bar shows it. */
+  job?: VoiceState
+  /** A big task goes on beside the person, who keeps the bar: `voice` is what it shows, and this stands over it. */
+  task?: VoiceTask
+  /** Whose turn it is with the mouse, while there is a `task`. The person's when it is not said. */
+  turn?: 'task'
+  /** The phone that all this is asked for from. Whoever is at the computer reads its name on the bar, can stop it and answer its questions, and no more. */
+  by?: string
 }
 
 export const DESKTOP_LIMITS = {
@@ -100,6 +148,12 @@ export const DESKTOP_LIMITS = {
   idleMs: 5 * 60_000,
   /** The most actions in one grant. */
   maxActions: 500,
+  /** The same two for a big task that the person started themself, with a time they chose: twenty things of a kind take many steps, and thought between them. */
+  jobIdleMs: 15 * 60_000,
+  jobMaxActions: 3000,
+  /** The most steps in one call of desktop_do, and how long one call may take: some vendors give up on a tool after a minute. */
+  maxSteps: 30,
+  maxStepsMs: 45_000,
   /** The least time between two actions, so a loop cannot run away. */
   minGapMs: 250,
   maxTextLength: 2000,
@@ -157,11 +211,26 @@ const KEY_ALIASES: Record<string, string> = {
   arrowright: 'right',
   ' ': 'space',
   spacebar: 'space',
-  bksp: 'backspace'
+  bksp: 'backspace',
+  'play/pause': 'playpause',
+  play: 'playpause',
+  pause: 'playpause',
+  mediaplaypause: 'playpause',
+  next: 'nexttrack',
+  medianexttrack: 'nexttrack',
+  previous: 'previoustrack',
+  mediaprevioustrack: 'previoustrack',
+  audiovolumeup: 'volumeup',
+  audiovolumedown: 'volumedown',
+  volumemute: 'mute',
+  audiovolumemute: 'mute'
 }
 
+/** They work whatever is in front: Windows gives them to the program that plays something. */
+export const MEDIA_KEYS = ['playpause', 'nexttrack', 'previoustrack', 'volumeup', 'volumedown', 'mute'] as const
+
 const NAMED_KEYS = new Set([
-  'enter', 'tab', 'space', 'backspace', 'delete', 'escape', 'home', 'end', 'pageup', 'pagedown', 'up', 'down', 'left', 'right', 'insert'
+  'enter', 'tab', 'space', 'backspace', 'delete', 'escape', 'home', 'end', 'pageup', 'pagedown', 'up', 'down', 'left', 'right', 'insert', ...MEDIA_KEYS
 ])
 
 export type ParsedKeys = { ok: true; mods: string[]; key: string } | { ok: false; reason: string }
@@ -195,7 +264,7 @@ export function parseKeys(input: string): ParsedKeys {
   const known = NAMED_KEYS.has(key) || /^[a-z0-9]$/.test(key) || /^f([1-9]|1\d|2[0-4])$/.test(key) || key === '+'
   if (!known) {
     if (MODIFIERS[key]) return { ok: false, reason: `“${raw}” on its own is not a key to press. Press it together with another: “ctrl+c”.` }
-    return { ok: false, reason: `“${raw}” is not a key I know. Use a letter, a digit, f1 to f24, enter, tab, space, backspace, delete, escape, home, end, pageup, pagedown, an arrow, or insert.` }
+    return { ok: false, reason: `“${raw}” is not a key I know. Use a letter, a digit, f1 to f24, enter, tab, space, backspace, delete, escape, home, end, pageup, pagedown, an arrow, insert, or ${MEDIA_KEYS.join(', ')}.` }
   }
   return { ok: true, mods, key }
 }
@@ -207,6 +276,7 @@ export function blockedKeys(parsed: Extract<ParsedKeys, { ok: true }>): string |
   if (has('win') && key === 'l') return 'Win+L locks the computer, and nothing can be controlled while it is locked.'
   if (has('ctrl') && has('alt') && key === 'delete') return 'Ctrl+Alt+Delete belongs to Windows and cannot be sent.'
   if (has('ctrl') && has('alt') && key === 'escape') return 'Ctrl+Alt+Esc is the key that stops desktop control, and only the person may press it.'
+  if (key === 'space' && has('ctrl') && (has('alt') || has('shift'))) return 'That is the key with which the person talks to Celeste, and only they may press it.'
   return null
 }
 
@@ -228,7 +298,7 @@ export function describeAction(a: DesktopAction): string {
     case 'type':
       return `Type “${a.text.length > 40 ? `${a.text.slice(0, 40)}…` : a.text}”`.replace(/\r?\n/g, '↵')
     case 'key':
-      return `Press ${a.keys}`
+      return `Press ${a.keys}${(a.times ?? 1) > 1 ? ` ${a.times} times` : ''}`
   }
 }
 
@@ -300,6 +370,12 @@ export function inScope(scope: DesktopScope, w: { id: number; app: string; owner
 
 const CONSEQUENTIAL =
   /\b(send|buy|purchase|pay|checkout|order|delete|remove|erase|discard|uninstall|install|format|reset|empty|confirm|submit|sign|transfer|post|publish|share|accept|agree|allow|grant|authori[sz]e|approve)\b/i
+
+/** Programs that take commands, or that change Windows itself: whoever has one of these open can change anything, past every other question. */
+const COMMANDS = /\b(power\s?shell|pwsh|command prompt|command line|terminal|console|cmd|bash|wsl|ubuntu|debian|registry editor|regedit)\b|^run$/i
+export function takesCommands(program: string): boolean {
+  return COMMANDS.test(program.trim())
+}
 
 /** Whether the name of a button or field is one whose press has a result that cannot be taken back. A net, not a guarantee. */
 export function isConsequential(label: string | undefined): boolean {

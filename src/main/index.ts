@@ -30,7 +30,10 @@ const core = new CoreProcess()
 const desktop = new DesktopService({
   stop: (why) => core.send({ type: 'desktop-stop', why }),
   extend: () => core.send({ type: 'desktop-extend' }),
-  resume: () => core.send({ type: 'desktop-resume' })
+  resume: () => core.send({ type: 'desktop-resume' }),
+  voice: (what, value) => core.send({ type: 'voice-bar', what, ...(value === undefined ? {} : { value }) }),
+  // The chat of a big task, from the star's bar.
+  show: (sessionId) => showMain().webContents.send('celeste:open', { kind: 'chat', target: sessionId })
 })
 core.setDesktop(desktop)
 // The browser pane (docs/BROWSER_PLAN.md): the pages are views laid over the window; the window says which are shown and where.
@@ -303,6 +306,7 @@ ipcMain.on('celeste:theme', (event, payload: { color?: unknown; symbolColor?: un
   if (!HEX.test(color) || !HEX.test(symbolColor)) return
   // The viewer page matches the window's theme, on every system.
   browser.setDark(color === '#080c17')
+  desktop.setDark(color === '#080c17')
   const win = BrowserWindow.fromWebContents(event.sender)
   if (!win || isMac) return
   win.setBackgroundColor(color)
@@ -458,6 +462,9 @@ if (!app.requestSingleInstanceLock()) {
     core.start()
     // What came due while the computer slept is looked at now, not at the next half minute.
     powerMonitor.on('resume', () => core.send({ type: 'power-resume' }))
+    // Nobody sees any more what is pressed or knows that the microphone is open, so whatever has control of the computer ends.
+    powerMonitor.on('lock-screen', () => desktop.stopNow('The computer was locked.'))
+    powerMonitor.on('suspend', () => desktop.stopNow('The computer went to sleep.'))
     serveAttachments()
     void browser.init()
     createWindow()

@@ -136,7 +136,7 @@ function BrowserSection() {
   const setPrefs = (patch: Partial<BrowserPrefs>) => void browserCall('setPrefs', patch).catch(failed)
   return (
     <Section title="Browser" description="Celeste’s own browser, beside the chat. You can use it, and so can the assistant.">
-      <Row title="Let the assistant use the browser" description="It can open pages, read them, click, type and take pictures of them, in its own chat’s tabs. A chat set to Ask asks before it uses a new site. Off: the browser is only yours.">
+      <Row title="Let the assistant use the browser" description="It can open pages, read them, click, type and take pictures of them, in its own chat’s tabs. A chat set to Ask asks before it uses a new site. It can also look things up on the web out of sight. Off: neither, and the browser is only yours.">
         <Switch label="Let the assistant use the browser" checked={settings.browserTools} onCheckedChange={(browserTools) => settings.set({ browserTools })} />
       </Row>
       <AllowedSites />
@@ -386,6 +386,7 @@ function Content({ section }: { section: SettingsSection }) {
           <RecentGrants />
           <div className="space-y-2 text-[13px] leading-relaxed text-ink-muted">
             <p>Each time, a card asks how long: 20 minutes unless you move the slider, up to 2 hours. A bar stays on screen with a Stop button, and Ctrl+Alt+Esc stops it at once from anywhere.</p>
+            <p>You can also control one window yourself, by writing what to press. That needs a Gemini key (AI vendors), and then has its own button at the top of the window.</p>
             <p>It asks you again before a button called Send, Buy, Delete or Allow, never types into password fields, and pauses when you move the mouse. What it sees goes to your AI vendor.</p>
             <details className="text-ink-faint">
               <summary className="cursor-pointer text-ink-muted">More about what it can do</summary>

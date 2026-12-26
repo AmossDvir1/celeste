@@ -526,7 +526,100 @@ svg.vlogo.sm { width:13px; height:13px; }
 .watchvid { width:100%; height:100%; object-fit:contain; background:#000; opacity:0; transition:opacity .4s var(--ease); }
 .watchvid.on { opacity:1; }
 .watchvid::-webkit-media-controls, .watchvid::-webkit-media-controls-start-playback-button, .watchvid::-webkit-media-controls-overlay-play-button { display:none !important; -webkit-appearance:none; }
-.watchnote { position:absolute; inset:0; display:flex; align-items:center; justify-content:center; text-align:center; padding:18px; color:var(--c-ink-soft); font-size:14.5px; }
+.watchnote { position:absolute; inset:0; display:flex; flex-direction:column; gap:4px; align-items:center; justify-content:center; text-align:center; padding:18px; color:var(--c-ink-soft); font-size:14.5px; }
+/* This phone as the computer's remote (screens/Remote.tsx) */
+.rm { position:relative; flex:1; min-height:0; display:flex; flex-direction:column; }
+.rm > :not(.voice-sky) { position:relative; }
+.rm-star { display:grid; place-items:center; padding:14px 0 4px; }
+.rm-head { display:flex; align-items:center; gap:8px; margin-bottom:10px; }
+.rm-head .h-l { flex:1; font-size:20px; }
+.watchsheet .watchbox { max-height:56vh; }
+.rm-pic { flex:none; }
+/* From edge to edge. */
+.rm-pic .watchbox { max-height:52vh; width:100%; border-radius:0; border-width:0 0 1px; }
+.rm-nopic { flex:none; margin:12px 16px 0; padding:12px 14px; border-radius:16px; background:var(--c-raised); border:1px solid var(--c-edge); font-size:13.5px; line-height:1.45; color:var(--c-ink-muted); }
+.rm-says { flex:1; min-height:0; overflow-y:auto; display:flex; flex-direction:column; align-items:center; justify-content:safe center; gap:8px; padding:8px 20px; text-align:center; }
+.rm-heard { font-size:14px; color:var(--c-ink-faint); overflow-wrap:anywhere; }
+.rm-line { font-size:21px; line-height:1.3; font-weight:400; overflow-wrap:anywhere; animation:fade-up .3s var(--ease) both; }
+.rm-where { flex:none; display:flex; justify-content:center; gap:6px; font-size:12.5px; color:var(--c-ink-faint); padding:8px 16px 0; }
+.rm-where span:first-child { overflow:hidden; text-overflow:ellipsis; white-space:nowrap; }
+.rm-where span:first-child::first-letter { text-transform:uppercase; }
+.rm-where span:last-child { flex:none; }
+/* A big task goes on beside what is asked for now: a light runs along the lower edge. */
+.rm-task { flex:none; position:relative; overflow:hidden; display:flex; align-items:center; gap:9px; height:38px; margin:8px 16px 0; padding:0 14px; border-radius:19px; border:1px solid var(--c-edge); background:var(--c-panel); font-size:13.5px; color:var(--c-ink-muted); }
+.live-row ~ .rm-task, .rm-task + .live-says { margin-top:8px; }
+.rm-task b { flex:none; max-width:36%; overflow:hidden; text-overflow:ellipsis; white-space:nowrap; font-weight:600; color:var(--c-ink); }
+.rm-task .doing { flex:1; min-width:0; overflow:hidden; text-overflow:ellipsis; white-space:nowrap; }
+.rm-task .time { flex:none; font-size:12.5px; font-variant-numeric:tabular-nums; }
+.rm-task .ok { flex:none; color:var(--c-success); }
+.rm-task.over .doing { color:var(--c-ink); }
+.rm-task .ring { flex:none; width:15px; height:15px; border-radius:50%; border:2px solid var(--c-edge); border-top-color:#f5487f; border-right-color:#8f7bff; animation:rm-turn .9s linear infinite; }
+.rm-task:not(.over)::after { content:''; position:absolute; left:0; bottom:0; width:38%; height:2px; background:linear-gradient(90deg,transparent,#8f7bff,#f5487f,transparent); animation:rm-run 1.7s cubic-bezier(.45,.05,.55,.95) infinite alternate; }
+@keyframes rm-turn { to { transform:rotate(1turn); } }
+@keyframes rm-run { from { transform:translateX(-20%); } to { transform:translateX(185%); } }
+@media (prefers-reduced-motion:reduce) { .rm-task .ring { animation-duration:4s; } .rm-task::after { animation:none; width:100%; opacity:.5; } }
+.rm-ask { flex:none; margin:0 12px 4px; }
+.rm-ask .q { padding:14px 14px 2px; font-size:16px; font-weight:500; line-height:1.4; overflow-wrap:anywhere; }
+.rm-ask .blind { padding:4px 14px 0; font-size:13px; color:var(--c-warning); }
+.rm-ask .choices { padding:10px 14px 6px; max-height:34vh; overflow-y:auto; }
+.rm-error { flex:none; margin:0 18px 6px; font-size:13.5px; color:var(--c-danger); text-align:center; }
+.rm-error.tip { color:var(--c-ink-muted); }
+.rm-error .btn { display:flex; margin:2px auto 0; }
+/* Hold to talk: large, and under the thumb. `--level` is how loud they talk, from 0 to 1. */
+.talkbtn { --level:0; position:relative; display:flex; align-items:center; justify-content:center; gap:10px; width:100%; height:58px; margin-bottom:8px; padding:0 22px; border-radius:29px; font-size:17px; font-weight:600; color:#fff; background:linear-gradient(100deg, #5b4fd6, #a83fae 55%, var(--c-accent-fill)); box-shadow:inset 0 1px 0 rgb(255 255 255 / .22), 0 8px 26px rgb(160 63 174 / .32); touch-action:none; user-select:none; -webkit-user-select:none; -webkit-touch-callout:none; transition:transform .16s var(--ease), box-shadow .12s linear, opacity .2s; }
+.talkbtn > * { pointer-events:none; }
+.talkbtn svg { flex:none; }
+.talkbtn span { overflow:hidden; text-overflow:ellipsis; white-space:nowrap; }
+.talkbtn.opening { transform:scale(.98); opacity:.85; }
+.talkbtn.on { transform:scale(.98); box-shadow:inset 0 1px 0 rgb(255 255 255 / .3), 0 0 0 calc(2px + var(--level) * 9px) rgb(245 72 127 / .34), 0 0 calc(18px + var(--level) * 46px) rgb(245 72 127 / .6); }
+.talkbtn.on svg { transform:scale(calc(1 + var(--level) * .35)); transition:transform .1s linear; }
+.talkbtn:disabled { opacity:.5; }
+/* With the keyboard open, or on its side, there is little room: it stands beside the field. It goes by the room and not by the focus, which is lost with
+   every tap: then Send would move away from under the finger. */
+@media (max-height:600px) {
+  .rm .composer-wrap { display:flex; flex-direction:row-reverse; align-items:flex-end; gap:8px; }
+  .rm .composer { flex:1; min-width:0; }
+  .rm .composer-wrap .talkbtn { width:54px; height:54px; margin:0; padding:0; flex:none; }
+  .rm .composer-wrap .talkbtn span { display:none; }
+}
+@media (max-height:600px) and (min-width:560px) {
+  .rm .composer-wrap .talkbtn { width:auto; padding:0 22px; }
+  .rm .composer-wrap .talkbtn span { display:block; }
+}
+.rm-acts { display:flex; gap:10px; justify-content:center; flex-wrap:wrap; margin-top:6px; }
+.rm-list { overflow-y:auto; }
+.rm-list .opt > span:last-child { min-width:0; }
+.rm-list .opt .nm { display:block; overflow:hidden; text-overflow:ellipsis; white-space:nowrap; }
+.rm-list .opt .box { border-radius:50%; }
+.rm-card { margin:10px 16px 0; border:1px solid var(--c-edge); }
+.rm-card .row { width:100%; text-align:left; border-bottom:1px solid var(--c-edge); }
+.rm-card .row .t { overflow:hidden; text-overflow:ellipsis; white-space:nowrap; }
+.rm-card .duration { padding:14px; }
+.rm-small { margin:12px 20px 0; font-size:13px; line-height:1.5; color:var(--c-ink-muted); }
+.rm-start { flex:none; padding:8px 16px calc(12px + env(safe-area-inset-bottom)); }
+.rm-other { flex:1; display:flex; flex-direction:column; align-items:center; justify-content:center; gap:14px; padding:24px 32px; text-align:center; color:var(--c-ink-soft); }
+/* The live picture over the phone's whole screen (Watch.tsx). A wide one lies on its side on a phone that is held upright. */
+.watchopen { position:absolute; inset:0; display:flex; align-items:flex-end; justify-content:flex-end; padding:8px; }
+.watchopen span { width:36px; height:36px; border-radius:12px; display:grid; place-items:center; color:#fff; background:rgb(6 9 20 / .62); border:1px solid rgb(255 255 255 / .16); }
+.live-whole { position:fixed; inset:0; z-index:84; overflow:hidden; background:#000; animation:vt-fade-up .2s both; --in-top:env(safe-area-inset-top, 0px); --in-right:env(safe-area-inset-right, 0px); --in-bottom:env(safe-area-inset-bottom, 0px); --in-left:env(safe-area-inset-left, 0px); }
+.live-stage { position:absolute; inset:0; }
+.live-stage.turned { inset:auto; left:50%; top:50%; width:100dvh; height:100dvw; transform:translate(-50%, -50%) rotate(90deg); --in-top:env(safe-area-inset-right, 0px); --in-right:env(safe-area-inset-bottom, 0px); --in-bottom:env(safe-area-inset-left, 0px); --in-left:env(safe-area-inset-top, 0px); }
+.live-touch { position:absolute; inset:0; overflow:hidden; touch-action:none; }
+.live-touch .watchvid { display:block; transform-origin:0 0; }
+.live-over { position:absolute; inset:0; pointer-events:none; display:flex; flex-direction:column; justify-content:space-between; gap:8px; padding:calc(10px + var(--in-top)) calc(12px + var(--in-right)) calc(10px + var(--in-bottom)) calc(12px + var(--in-left)); }
+.live-over > * > :not(.live-says) { pointer-events:auto; }
+.live-top { display:flex; justify-content:flex-end; align-items:center; gap:8px; }
+.live-top .iconbtn { color:#fff; background:rgb(6 9 20 / .62); border:1px solid rgb(255 255 255 / .16); }
+.live-top .btn { background:rgb(6 9 20 / .72); }
+.live-bottom { min-height:0; display:flex; flex-direction:column; align-items:center; gap:8px; }
+.live-row { max-width:100%; display:flex; flex-wrap:wrap; justify-content:center; align-items:flex-end; gap:8px; }
+.live-over .live-bottom .live-row { pointer-events:none; }
+.live-row > * { pointer-events:auto; }
+.live-says { max-width:min(440px, 100%); padding:9px 16px; border-radius:20px; background:rgb(6 9 20 / .72); border:1px solid rgb(255 255 255 / .16); color:#fff; font-size:14.5px; line-height:1.35; overflow-wrap:anywhere; display:-webkit-box; -webkit-box-orient:vertical; -webkit-line-clamp:2; overflow:hidden; }
+.live-row > .btn.tonal { color:#fff; background:rgb(6 9 20 / .72); border-color:rgb(255 255 255 / .16); }
+.live-bottom .talkbtn { width:320px; max-width:100%; height:48px; margin:0; font-size:16px; }
+.live-bottom .rm-ask { width:min(400px, 100%); margin:0; background:var(--c-panel); }
+.live-bottom .rm-ask .choices { max-height:132px; }
 .watchload { position:absolute; inset:0; display:grid; place-items:center; background:radial-gradient(circle at 50% 50%, rgb(255 255 255 / .05), transparent 65%); }
 .watchload .orbit { width:38px; height:38px; border-radius:50%; border:3px solid var(--c-edge-strong); border-top-color:var(--c-accent-text); animation:rotate .9s linear infinite; box-shadow:0 0 24px rgb(201 40 94 / .25); }
 

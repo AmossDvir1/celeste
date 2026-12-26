@@ -1,20 +1,24 @@
 import { useEffect, useMemo, useState } from 'react'
 import { Code, MessageSquare, Search } from 'lucide-react'
+import type { SessionMode } from '@shared/agent'
 import type { SearchHit } from '@shared/api'
 import { core } from '@/api'
 import { cn } from '@/lib/cn'
 import { Modal } from '@/components/Dialog'
+import { StarIcon } from '@/features/voice/StarView'
 import { useSessions } from '@/stores/sessions'
 import { useUi } from '@/stores/ui'
 
 interface Result {
   key: string
   label: string
-  kind: 'Chat' | 'Develop'
+  mode: SessionMode
   /** The part of the conversation that matched, when it was not the title. */
   snippet?: string
   run: () => void
 }
+
+const KINDS = { chat: { name: 'Chat', icon: MessageSquare }, develop: { name: 'Develop', icon: Code }, voice: { name: 'Voice', icon: StarIcon } } as const
 
 /** Ctrl+K: jump to any chat or Develop session. */
 export function SearchDialog() {
@@ -50,19 +54,19 @@ export function SearchDialog() {
   const results = useMemo<Result[]>(() => {
     const needle = q.trim().toLowerCase()
     const out: Result[] = []
-    const open = (id: string, mode: 'chat' | 'develop') => () => {
+    const open = (id: string, mode: SessionMode) => () => {
       setMode(mode)
       openSession(id)
     }
     if (needle) {
       for (const h of hits.slice(0, 8)) {
-        out.push({ key: h.sessionId, label: h.title, snippet: h.snippet, kind: h.mode === 'develop' ? 'Develop' : 'Chat', run: open(h.sessionId, h.mode) })
+        out.push({ key: h.sessionId, label: h.title, snippet: h.snippet, mode: h.mode, run: open(h.sessionId, h.mode) })
       }
     } else {
       Object.values(sessions)
         .sort((a, b) => b.updatedAt - a.updatedAt)
         .slice(0, 8)
-        .forEach((s) => out.push({ key: s.id, label: s.title, kind: s.mode === 'develop' ? 'Develop' : 'Chat', run: open(s.id, s.mode) }))
+        .forEach((s) => out.push({ key: s.id, label: s.title, mode: s.mode, run: open(s.id, s.mode) }))
     }
     return out.slice(0, 12)
   }, [q, hits, sessions, setMode, openSession])
@@ -84,7 +88,7 @@ export function SearchDialog() {
         }
       }}
       title="Search"
-      description="Find a chat or a Develop session"
+      description="Find a chat or a session"
       hideTitle
       className="w-[min(600px,calc(100vw-48px))]"
     >
@@ -119,7 +123,7 @@ export function SearchDialog() {
       </div>
       <ul id="search-results" role="listbox" aria-label="Results" className="max-h-[360px] overflow-y-auto p-2">
         {results.map((r, i) => {
-          const Icon = r.kind === 'Chat' ? MessageSquare : Code
+          const { icon: Icon, name } = KINDS[r.mode]
           return (
             <li
               key={r.key}
@@ -135,7 +139,7 @@ export function SearchDialog() {
                 <span className="block truncate text-ink">{r.label}</span>
                 {r.snippet && <span className="block truncate text-[12px] text-ink-faint">{r.snippet}</span>}
               </span>
-              <span className="shrink-0 text-xs text-ink-faint">{r.kind}</span>
+              <span className="shrink-0 text-xs text-ink-faint">{name}</span>
             </li>
           )
         })}

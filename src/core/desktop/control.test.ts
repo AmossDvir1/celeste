@@ -1,6 +1,7 @@
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
-import { DESKTOP_LIMITS, PAUSED_APPROVAL, PAUSED_MOUSE, type DesktopAction, type DesktopBarState, type DesktopResult, type ElementsResult, type Inspection, type ResolveResult, type WindowInfo } from '@shared/desktop'
-import { DesktopControl, type DesktopHost, type DesktopLogEvent } from './control'
+import { DESKTOP_LIMITS, DESKTOP_SLIDER, PAUSED_APPROVAL, PAUSED_MOUSE, type DesktopAction, type DesktopBarState, type DesktopResult, type ElementsResult, type FindResult, type Inspection, type OpenResult, type ProgramResult, type NamedThing, type NamesResult, type ResolveResult, type WindowInfo, type Deed } from '@shared/desktop'
+import { VOICE_TEXT, type VoiceQuestion, type VoiceState } from '@shared/voice'
+import { DesktopControl, type DesktopHost, type DesktopLogEvent, type EndedBy, type Job, type Person } from './control'
 
 class FakeHost implements DesktopHost {
   acted: { action: DesktopAction; at: number }[] = []
@@ -16,6 +17,9 @@ class FakeHost implements DesktopHost {
   focused: number[] = []
   inspection: Inspection = {}
   inspected: DesktopAction[] = []
+  /** What the next action gives back instead of being done. */
+  result: DesktopResult | null = null
+  lasts: (string | undefined)[] = []
   /** How many of the next actions say the person moved the mouse. */
   moved = 0
   async windows(never: string[]) {
@@ -42,6 +46,20 @@ class FakeHost implements DesktopHost {
     this.resolved.push(id)
     return this.resolveResult ?? { ok: true, at: { x: 640, y: 360 } }
   }
+  /** What a person's window shows, one after another; the last one stays. */
+  seen: NamesResult[] = []
+  begun = 0
+  async names(begins: boolean): Promise<NamesResult> {
+    if (begins) this.begun++
+    return (this.seen.length > 1 ? this.seen.shift() : this.seen[0]) ?? { ok: true, things: [] }
+  }
+  async field() {}
+  addresses: string[] = []
+  opens: OpenResult = { ok: true, window: 9, title: 'Inbox', app: 'msedge' }
+  async openAddress(url: string): Promise<OpenResult> {
+    this.addresses.push(url)
+    return this.opens
+  }
   async unsupported() {
     return this.unsupportedReason
   }
@@ -55,12 +73,37 @@ class FakeHost implements DesktopHost {
       this.moved--
       return { ok: false, reason: 'The person moved the mouse.', moved: true }
     }
+    if (this.result) return this.result
     this.acted.push({ action, at: Date.now() })
     return this.refuse ? { ok: false, reason: this.refuse } : { ok: true }
   }
-  async bar(state: DesktopBarState | null) {
+  /** Whether the last words were those of something finished. */
+  well: boolean | undefined
+  async bar(state: DesktopBarState | null, last?: string, well?: boolean) {
     if (this.barFails && state) throw new Error('the bar would not open')
     this.bars.push(state)
+    if (!state) {
+      this.lasts.push(last)
+      this.well = well
+    }
+  }
+  /** Where things with a name are. What is not here is missing. */
+  named: Record<string, { x: number; y: number }> = {}
+  looked: string[] = []
+  async find(name: string): Promise<FindResult> {
+    this.looked.push(name)
+    const at = this.named[name]
+    return at ? { ok: true, at } : { ok: false, missing: true, reason: `Nothing called “${name}” is there.` }
+  }
+  programResult: ProgramResult = { ok: true, id: 'calc', name: 'Calculator' }
+  openResult: OpenResult = { ok: true, window: 5, title: 'Calculator', app: 'calculatorapp' }
+  opened: string[] = []
+  async program(): Promise<ProgramResult> {
+    return this.programResult
+  }
+  async open(id: string): Promise<OpenResult> {
+    this.opened.push(id)
+    return this.openResult
   }
 }
 
@@ -74,15 +117,32 @@ let log: { sessionId: string; event: DesktopLogEvent }[]
 let neverList: string[]
 let pending: number
 let control: DesktopControl
+/** The card of a big task that waits in its chat, as the session service keeps it. */
+let card: { question: VoiceQuestion; answer: (yes: boolean) => void } | null
 
 const make = () =>
   new DesktopControl({
     enabled: () => enabled,
     host,
-    askConsent: async (sessionId, request) => {
+    askConsent: async (sessionId, request, over) => {
       cards.push({ sessionId, ...request })
-      return answer
+      if (request.short === undefined) return answer
+      return new Promise<boolean>((resolve) => {
+        const done = (yes: boolean) => {
+          if (!card) return
+          card = null
+          pending = 0
+          resolve(yes)
+          queueMicrotask(() => control.questions(sessionId))
+        }
+        card = { question: { id: `q${cards.length}`, text: request.short ?? '' }, answer: done }
+        pending = 1
+        over?.addEventListener('abort', () => done(false))
+        queueMicrotask(() => control.questions(sessionId))
+      })
     },
+    question: () => card?.question ?? null,
+    answer: (_sessionId, id, a) => void (card?.question.id === id && 'yes' in a && card.answer(a.yes)),
     askDuration: async (sessionId, request) => {
       cards.push({ sessionId, ...request })
       return answer ? (chosen ?? request.slider.value) : null
@@ -133,6 +193,8 @@ describe('the tools', () => {
       'desktop_list_windows',
       'desktop_focus_window',
       'desktop_elements',
+      'desktop_do',
+      'desktop_open',
       'desktop_move',
       'desktop_click',
       'desktop_double_click',
@@ -1017,5 +1079,1035 @@ describe('a helper (docs/plans/SUB_AGENTS_PLAN.md, D15)', () => {
     // A chat of the person's still asks.
     expect((await control.call('s1', 'desktop_request_control', { reason: 'Change the default browser' })).isError).toBe(false)
     expect(cards).toHaveLength(1)
+  })
+})
+
+describe('a person who controls a window themself (docs/plans/VOICE_CONTROL_PLAN.md)', () => {
+  const scope = { kind: 'window', id: 7, title: 'Mail', app: 'mail' } as const
+  const thing = (name: string, over: Partial<NamedThing> = {}): NamedThing => ({ id: 1, name, x: 100, y: 50, ...over })
+  const screenOf = (...things: NamedThing[]) => ({ ok: true as const, things })
+  let asked: string[]
+  let says: boolean
+  let ends: string[]
+  let over: AbortController
+  const person = (): Person => ({
+    state: { kind: 'ready' },
+    ask: async (name, question) => {
+      asked.push(question ?? name)
+      return says
+    },
+    ended: (why) => {
+      ends.push(why)
+      return `${why} Bye.`
+    }
+  })
+  const begin = (minutes = 20) => control.startByPerson('voice-1', scope, minutes, person())
+  async function press(t: NamedThing, seen = screenOf(t)) {
+    host.seen = host.seen.length ? host.seen : [seen]
+    const p = control.doFor('voice-1', { do: 'press', thing: t }, seen, over.signal)
+    await vi.advanceTimersByTimeAsync(2_000)
+    return p
+  }
+  beforeEach(() => {
+    asked = []
+    says = true
+    ends = []
+    over = new AbortController()
+  })
+
+  it('the question says which row a button is in', async () => {
+    await begin()
+    says = false
+    await press(thing('Delete', { of: 'Offer 2' }))
+    expect(asked).toEqual(['Press “Delete” for “Offer 2”?'])
+    expect(host.acted).toEqual([])
+  })
+
+  describe('with a list that is a moment old', () => {
+    const go = async (t: NamedThing, seen: Extract<NamesResult, { ok: true }>, deed: Partial<Extract<Deed, { do: 'press' }>> = {}) => {
+      const p = control.doFor('voice-1', { do: 'press', thing: t, still: true, ...deed }, seen, over.signal)
+      await vi.advanceTimersByTimeAsync(2_000)
+      return p
+    }
+
+    it('one look under the mouse is enough, and the window is not read again', async () => {
+      await begin()
+      host.inspection = { label: 'Reply ' }
+      host.seen = [screenOf()]
+      expect(await go(thing('Reply'), screenOf(thing('Reply')))).toEqual({ ok: true })
+      expect(host.acted.map((a) => a.action)).toEqual([expect.objectContaining({ type: 'click', at: { x: 100, y: 50 } })])
+    })
+
+    it('the first click of a request comes at once, without the pause that slows an assistant', async () => {
+      await begin()
+      host.inspection = { label: 'Reply' }
+      await control.namesFor('voice-1', true, true)
+      const p = control.doFor('voice-1', { do: 'press', thing: thing('Reply'), still: true }, screenOf(thing('Reply')), over.signal)
+      await vi.advanceTimersByTimeAsync(5)
+      expect(host.acted).toHaveLength(1)
+      expect(await p).toEqual({ ok: true })
+    })
+
+    it('something else there, or two of one name: it is looked for, and clicked where it is now', async () => {
+      await begin()
+      const moved = screenOf(thing('Reply', { y: 90 }))
+      host.inspection = { label: 'Archive' }
+      host.seen = [moved]
+      expect(await go(thing('Reply'), screenOf(thing('Reply')))).toEqual({ ok: true })
+      expect(host.acted.at(-1)?.action).toMatchObject({ at: { x: 100, y: 90 } })
+      const two = [thing('More'), thing('More', { id: 2, y: 80 })]
+      host.inspection = { label: 'More' }
+      host.seen = [screenOf(thing('More', { y: 70 }), thing('More', { id: 2, y: 100 }))]
+      expect(await go(two[1] as NamedThing, screenOf(...two))).toEqual({ ok: true })
+      expect(host.acted.at(-1)?.action).toMatchObject({ at: { x: 100, y: 100 } })
+    })
+
+    it('when it has gone nothing is clicked, and whoever asked is told that the list is old', async () => {
+      await begin()
+      host.inspection = {}
+      host.seen = [screenOf(thing('Other'))]
+      expect(await go(thing('Reply'), screenOf(thing('Reply')))).toMatchObject({ ok: false, why: 'stale' })
+      expect(host.acted).toEqual([])
+    })
+
+    it('what is asked about first is looked for again after the answer', async () => {
+      await begin()
+      host.inspection = { label: 'Send' }
+      host.seen = [screenOf(thing('Send', { y: 200 }))]
+      expect(await go(thing('Send'), screenOf(thing('Send')))).toEqual({ ok: true })
+      expect(asked).toEqual(['Send'])
+      expect(host.acted.at(-1)?.action).toMatchObject({ at: { x: 100, y: 200 } })
+    })
+  })
+
+  it('starts without a card, for the window they chose, and the bar is theirs', async () => {
+    expect(await begin()).toBeNull()
+    expect(cards).toEqual([])
+    expect(host.bars).toEqual([expect.objectContaining({ sessionId: 'voice-1', scope, voice: { kind: 'ready' }, until: Date.now() + 20 * 60_000 })])
+    control.showPerson('voice-1', { kind: 'working', heard: 'open mail', done: [] })
+    expect(host.bars.at(-1)?.voice).toEqual({ kind: 'working', heard: 'open mail', done: [] })
+    control.showPerson('voice-2', { kind: 'ready' })
+    expect(host.bars).toHaveLength(2)
+    expect(control.watchable()).toBe(false)
+  })
+
+  describe('writing, scrolling and keys', () => {
+    const search = thing('Search', { field: true })
+    const message = thing('Message Dana', { field: true })
+    const tour = thing('Summer tour', { id: 3 })
+    async function does(deed: Deed) {
+      const seen = screenOf(search, message, tour)
+      host.seen = [seen]
+      const p = control.doFor('voice-1', deed, seen, over.signal)
+      await vi.advanceTimersByTimeAsync(3_000)
+      return p
+    }
+    const did = () => host.acted.map(({ action: a }) => (a.type === 'click' ? `${a.count === 2 ? 'double ' : ''}${a.button} click` : a.type === 'type' ? a.text : a.type === 'key' ? a.keys : a.type))
+    beforeEach(async () => {
+      await begin()
+      host.inspection = { password: false, value: '' }
+    })
+
+    it('searches without a question, and an old search makes room', async () => {
+      host.inspection = { password: false, value: 'an old search' }
+      expect(await does({ do: 'write', thing: search, text: 'Miles\nDavis', enter: true, replace: false })).toEqual({ ok: true })
+      expect(did()).toEqual(['left click', 'ctrl+a', 'Miles Davis', 'enter'])
+      expect(asked).toEqual([])
+    })
+
+    it('asks before Enter in any other field, and a no writes nothing', async () => {
+      says = false
+      expect(await does({ do: 'write', thing: message, text: 'On my way', enter: true, replace: false })).toMatchObject({ ok: false, why: 'stopped', text: 'Nothing was written in “Message Dana”.' })
+      expect(asked).toEqual(['Write “On my way” in “Message Dana” and press Enter?'])
+      expect(did()).toEqual([])
+      says = true
+      expect(await does({ do: 'write', thing: message, text: 'On my way', enter: true, replace: false })).toEqual({ ok: true })
+      expect(did()).toEqual(['left click', 'On my way', 'enter'])
+    })
+
+    it('adds to words that are there, and replaces them only after a yes', async () => {
+      host.inspection = { password: false, value: 'My own words' }
+      await does({ do: 'write', thing: message, text: 'more', enter: false, replace: false })
+      expect(did()).toEqual(['left click', 'ctrl+end', 'more'])
+      host.acted = []
+      says = false
+      expect(await does({ do: 'write', thing: message, text: 'other', enter: false, replace: true })).toMatchObject({ ok: false })
+      expect(asked).toEqual(['Replace what is in “Message Dana” with “other”?'])
+      expect(did()).toEqual(['left click'])
+    })
+
+    it('never writes in a password field, whatever the list said', async () => {
+      host.inspection = { password: true }
+      expect(await does({ do: 'write', thing: search, text: 'hello', enter: true, replace: false })).toEqual({ ok: false, why: 'stopped', text: VOICE_TEXT.password })
+      expect(did()).toEqual(['left click'])
+    })
+
+    it('does not write it twice when the person opens their field in between', async () => {
+      const act = host.act.bind(host)
+      host.act = async (a) => (a.type === 'key' ? { ok: false, reason: 'writing', writing: true } : act(a))
+      expect(await does({ do: 'write', thing: search, text: 'jazz', enter: true, replace: false })).toEqual({ ok: false, why: 'stopped', text: VOICE_TEXT.noEnter })
+      expect(did()).toEqual(['left click', 'jazz'])
+    })
+
+    it('asks before keys that do something, and scrolls and moves around without', async () => {
+      expect(await does({ do: 'scroll', at: { x: 5, y: 6 }, down: true })).toEqual({ ok: true })
+      expect(await does({ do: 'keys', keys: 'escape', name: 'Escape', asks: false })).toEqual({ ok: true })
+      says = false
+      expect(await does({ do: 'keys', keys: 'ctrl+s', name: 'Ctrl+S', asks: true })).toMatchObject({ ok: false, text: '“Ctrl+S” was not pressed.' })
+      expect(did()).toEqual(['scroll', 'escape'])
+      expect(asked).toEqual(['Ctrl+S'])
+    })
+
+    it('opens with a double click, and asks about Delete all the same', async () => {
+      await does({ do: 'press', thing: tour, how: 'double' })
+      host.seen = []
+      const t = thing('Delete')
+      await press(t)
+      expect(did()).toEqual(['double left click', 'left click'])
+      expect(asked).toEqual(['Delete'])
+    })
+  })
+
+  it('does not start when it is switched off, does not work here, or the bar will not open', async () => {
+    enabled = false
+    expect(await begin()).toMatch(/switched off/)
+    enabled = true
+    host.unsupportedReason = 'Windows only.'
+    expect(await begin()).toBe('Windows only.')
+    host.unsupportedReason = null
+    host.barFails = true
+    expect(await begin()).toBe('the bar would not open')
+    expect(control.active()).toBe(false)
+  })
+
+  it('one at a time: not while an assistant has the screen, and an assistant not while the person has it', async () => {
+    await grant()
+    expect(control.watchable()).toBe(true)
+    expect(await begin()).toMatch(/An assistant is using/)
+    control.stop('done')
+    expect(await begin()).toBeNull()
+    expect(await begin()).toMatch(/already/)
+    expect(await control.call('s1', 'desktop_request_control', { reason: 'x' })).toMatchObject({ isError: true, text: expect.stringContaining('The user is controlling a window') })
+    expect(cards).toHaveLength(1) // the card of the assistant that had it before
+  })
+
+  it('not while an assistant’s card is open, and the card does not come when the person was quicker', async () => {
+    let yes: (minutes: number | null) => void = () => undefined
+    const deps = { enabled: () => true, host, askConsent: async () => true, never: () => [], pendingApprovals: () => 0, record: () => undefined }
+    let opened = 0
+    control = new DesktopControl({ ...deps, askDuration: () => (opened++, new Promise((r) => (yes = r))) })
+    const card = control.call('s1', 'desktop_request_control', { reason: 'x' })
+    await vi.advanceTimersByTimeAsync(10)
+    expect(await begin()).toMatch(/An assistant is asking/)
+    yes(null)
+    expect((await card).isError).toBe(true)
+    // The person starts while the windows for the card are being read.
+    let list: (w: WindowInfo[]) => void = () => undefined
+    host.windows = () => new Promise((r) => (list = r))
+    const late = control.call('s2', 'desktop_request_control', { reason: 'x', window: 'mail' })
+    await vi.advanceTimersByTimeAsync(10)
+    expect(await begin()).toBeNull()
+    list([{ id: 7, title: 'Mail', app: 'mail', focused: true }])
+    expect(await late).toMatchObject({ isError: true, text: expect.stringContaining('The user is controlling a window') })
+    expect(opened).toBe(1)
+  })
+
+  it('gives an assistant nothing: no tool starts it, and no chat has its id', async () => {
+    await begin()
+    expect(control.list().map((t) => t.name).join()).not.toMatch(/voice|person/)
+    expect(await run('desktop_click', { x: 1, y: 1 })).toMatchObject({ isError: true, text: expect.stringContaining('You do not have control') })
+    expect(host.acted).toEqual([])
+  })
+
+  it('presses the thing where it is, without asking about an ordinary one', async () => {
+    await begin()
+    expect(await press(thing('Inbox'))).toEqual({ ok: true })
+    expect(host.acted.map((a) => a.action)).toEqual([{ type: 'click', at: { x: 100, y: 50 }, button: 'left', count: 1 }])
+    expect(asked).toEqual([])
+  })
+
+  it('waits until a sliding screen stands still, and presses it there', async () => {
+    await begin()
+    host.seen = [300, 200, 120, 100].map((x) => screenOf(thing('Inbox', { x })))
+    expect(await press(thing('Inbox', { x: 400 }))).toEqual({ ok: true })
+    expect(host.acted[0]?.action).toMatchObject({ at: { x: 100, y: 50 } })
+  })
+
+  it('does not press what has gone, or what it cannot tell apart any more', async () => {
+    await begin()
+    for (const now of [screenOf(thing('Other')), screenOf(thing('Inbox'), thing('Inbox', { id: 2, y: 90 }))]) {
+      host.seen = [now]
+      expect(await press(thing('Inbox'))).toEqual({ ok: false, why: 'stopped', text: VOICE_TEXT.gone('Inbox') })
+    }
+    expect(host.acted).toEqual([])
+  })
+
+  it('asks before Send, by the name of the thing and by what is really under the mouse', async () => {
+    await begin()
+    says = false
+    expect(await press(thing('Send'))).toEqual({ ok: false, why: 'stopped', text: VOICE_TEXT.saidNo('Send') })
+    host.inspection = { label: 'Delete all' }
+    host.seen = []
+    expect(await press(thing('Next'))).toEqual({ ok: false, why: 'stopped', text: VOICE_TEXT.saidNo('Delete all') })
+    expect(host.acted).toEqual([])
+    says = true
+    expect(await press(thing('Next'))).toEqual({ ok: true })
+    expect(asked).toEqual(['Send', 'Delete all', 'Delete all'])
+    expect(cards).toEqual([]) // never in a chat
+  })
+
+  it('asks about OK in a dialog only', async () => {
+    await begin()
+    await press(thing('OK'))
+    expect(asked).toEqual([])
+    host.seen = []
+    await press(thing('OK', { dialog: true }))
+    expect(asked).toEqual(['OK'])
+  })
+
+  it('stops, and does not pause, when they moved the mouse', async () => {
+    await begin()
+    host.moved = 1
+    expect(await press(thing('Inbox'))).toEqual({ ok: false, why: 'stopped', text: VOICE_TEXT.mouseMoved })
+    expect(host.bars.at(-1)?.paused).toBeNull()
+    expect(await press(thing('Inbox'))).toEqual({ ok: true })
+  })
+
+  it('says when something is in front, and when the field has the keyboard', async () => {
+    await begin()
+    host.result = { ok: false, reason: 'long words for an assistant', outside: true }
+    expect(await press(thing('Inbox'))).toEqual({ ok: false, why: 'stopped', text: VOICE_TEXT.covered('Inbox') })
+    host.result = { ok: false, reason: 'long words for an assistant', away: true }
+    expect(await press(thing('Inbox'))).toEqual({ ok: false, why: 'stopped', text: VOICE_TEXT.otherWindow })
+    host.result = { ok: false, reason: VOICE_TEXT.admin }
+    expect(await press(thing('Inbox'))).toEqual({ ok: false, why: 'stopped', text: VOICE_TEXT.admin })
+    host.result = { ok: false, reason: 'x', writing: true }
+    expect(await press(thing('Inbox'))).toMatchObject({ ok: false, why: 'writing' })
+  })
+
+  it('presses nothing for a command that is over, also when it ends while the question is open', async () => {
+    await begin()
+    over.abort()
+    expect(await press(thing('Inbox'))).toMatchObject({ ok: false, why: 'ended' })
+    over = new AbortController()
+    const mine = person()
+    control.stop('x')
+    await control.startByPerson('voice-1', scope, 20, { ...mine, ask: async () => (over.abort(), true) })
+    expect(await press(thing('Send'))).toMatchObject({ ok: false, why: 'ended' })
+    expect(host.acted).toEqual([])
+  })
+
+  it('presses nothing after Stop, and tells the bar the last words', async () => {
+    await begin()
+    const t = thing('Inbox')
+    host.seen = [screenOf(t)]
+    const p = control.doFor('voice-1', { do: 'press', thing: t }, screenOf(t), over.signal)
+    control.stop('You pressed Stop.')
+    await vi.advanceTimersByTimeAsync(2_000)
+    expect(await p).toMatchObject({ ok: false, why: 'ended' })
+    expect(host.acted).toEqual([])
+    expect(ends).toEqual(['You pressed Stop.'])
+    expect(host.lasts).toEqual(['You pressed Stop. Bye.'])
+    expect(await control.namesFor('voice-1', true)).toEqual({ ok: false, closed: true })
+  })
+
+  describe('from their phone', () => {
+    let held: (VoiceState | null)[]
+    const from = (state: VoiceState = { kind: 'working', heard: 'open mail', done: [] }): Person => ({ ...person(), state, by: 'Galaxy S24', held: (s) => void held.push(s) })
+    const waiting = { kind: 'paused', heard: 'open mail', text: VOICE_TEXT.theirMouse, go: 'continue' }
+    const later = () => vi.advanceTimersByTimeAsync(2_000)
+    beforeEach(async () => {
+      held = []
+      expect(await control.startByPerson('voice-1', scope, 20, from())).toBeNull()
+    })
+
+    it('the bar says which phone it is, the list of grants too, and that phone may watch', () => {
+      expect(host.bars.at(-1)).toMatchObject({ by: 'Galaxy S24', voice: { kind: 'working' } })
+      expect(log[0]?.event).toMatchObject({ type: 'desktop.started', reason: 'You, from Galaxy S24' })
+      expect(control.watchable()).toBe(true)
+    })
+
+    it('a moved mouse waits for Continue, and then the same thing is pressed', async () => {
+      host.moved = 1
+      const t = thing('Inbox')
+      host.seen = [screenOf(t)]
+      const p = control.doFor('voice-1', { do: 'press', thing: t }, screenOf(t), over.signal)
+      await later()
+      expect(host.acted).toEqual([])
+      expect(host.bars.at(-1)).toMatchObject({ paused: PAUSED_MOUSE, voice: waiting })
+      expect(held).toEqual([waiting])
+      control.resume()
+      await later()
+      expect(await p).toEqual({ ok: true })
+      expect(host.acted).toHaveLength(1)
+      expect(held.at(-1)).toBeNull()
+      expect(host.bars.at(-1)).toMatchObject({ paused: null, voice: { kind: 'working' } })
+    })
+
+    it('after Continue it asks about Send once more, because something else can be there now', async () => {
+      host.moved = 1
+      const t = thing('Send')
+      host.seen = [screenOf(t)]
+      const p = control.doFor('voice-1', { do: 'press', thing: t }, screenOf(t), over.signal)
+      await later()
+      expect(asked).toEqual(['Send'])
+      says = false
+      control.resume()
+      await later()
+      expect(await p).toEqual({ ok: false, why: 'stopped', text: VOICE_TEXT.saidNo('Send') })
+      expect(asked).toEqual(['Send', 'Send'])
+      expect(host.acted).toEqual([])
+    })
+
+    it('what is written already is not written twice', async () => {
+      host.inspection = { password: false, value: '' }
+      const act = host.act.bind(host)
+      host.act = async (a) => (a.type === 'key' ? { ok: false, reason: 'moved', moved: true } : act(a))
+      const t = thing('Search', { field: true })
+      host.seen = [screenOf(t)]
+      const p = control.doFor('voice-1', { do: 'write', thing: t, text: 'jazz', enter: true, replace: false }, screenOf(t), over.signal)
+      await later()
+      expect(await p).toEqual({ ok: false, why: 'stopped', text: VOICE_TEXT.noEnter })
+      expect(host.acted.filter((a) => a.action.type === 'type')).toHaveLength(1)
+    })
+
+    it('the window is not taken from somebody who is at the computer, until Continue', async () => {
+      host.seen = [{ ok: false, closed: false, moved: true }, screenOf(thing('Inbox'))]
+      const p = control.namesFor('voice-1', true)
+      await later()
+      expect(host.begun).toBe(1)
+      expect(held).toEqual([waiting])
+      control.resume()
+      await later()
+      expect(await p).toMatchObject({ ok: true })
+      expect(host.begun).toBe(2)
+    })
+
+    it('waits no longer when it is stopped, or when they ask for something else', async () => {
+      host.moved = 2
+      const t = thing('Inbox')
+      host.seen = [screenOf(t)]
+      const go = (signal: AbortSignal) => control.doFor('voice-1', { do: 'press', thing: t }, screenOf(t), signal)
+      const first = go(over.signal)
+      await later()
+      over.abort()
+      await later()
+      expect(await first).toMatchObject({ ok: false, why: 'ended' })
+      // It is still paused, so the next one waits as well.
+      const second = go(new AbortController().signal)
+      await later()
+      expect(host.acted).toEqual([])
+      control.stop('Stopped on Galaxy S24.')
+      await later()
+      expect(await second).toMatchObject({ ok: false, why: 'ended' })
+      expect(host.acted).toEqual([])
+      expect(ends).toEqual(['Stopped on Galaxy S24.'])
+    })
+  })
+
+  it('ends when the window was closed, and when the time runs out', async () => {
+    await begin()
+    host.seen = [{ ok: false, closed: true }]
+    await control.namesFor('voice-1', false)
+    expect(ends).toEqual([VOICE_TEXT.windowClosed])
+    await begin(1) // shorter than the slider allows
+    await vi.advanceTimersByTimeAsync(DESKTOP_SLIDER.min * 60_000 + 10)
+    expect(ends).toEqual([VOICE_TEXT.windowClosed, 'The time ran out.'])
+  })
+})
+
+describe('several things in one call', () => {
+  /** A call of desktop_do, with enough time for all of it. */
+  const all = async (steps: unknown[], more: object = {}, ms = 20_000) => {
+    const p = control.call('s1', 'desktop_do', { steps, ...more })
+    await vi.advanceTimersByTimeAsync(ms)
+    return p
+  }
+  beforeEach(() => grant())
+
+  it('does them in order, says how each went, and shows the screen once at the end', async () => {
+    host.named = { 'New event': { x: 40, y: 50 } }
+    const r = await all([{ do: 'click', name: 'New event' }, { do: 'type', text: 'Dentist' }, { do: 'key', keys: 'tab' }, { do: 'scroll', x: 300, y: 400, direction: 'down' }, { do: 'wait', seconds: 0.5 }])
+    expect(r.isError).toBe(false)
+    expect(host.acted.map((a) => a.action)).toEqual([
+      { type: 'click', at: { x: 40, y: 50 }, button: 'left', count: 1 },
+      { type: 'type', text: 'Dentist' },
+      { type: 'key', keys: 'tab' },
+      { type: 'scroll', at: { x: 300, y: 400 }, dx: 0, dy: 3 }
+    ])
+    expect(r.text.split('\n').slice(0, 5).map((l) => l.slice(0, 2))).toEqual(['1.', '2.', '3.', '4.', '5.'])
+    expect(r.text).toContain('(“New event”)')
+    expect(r.image).toEqual({ mime: 'image/jpeg', data: 'AAAA' })
+    expect(host.shots).toBe(1)
+  })
+
+  it('stops at the first that does not work, and says what was not done', async () => {
+    const r = await all([{ do: 'type', text: 'a' }, { do: 'click', name: 'Nowhere' }, { do: 'type', text: 'b' }, { do: 'type', text: 'c' }])
+    expect(r.isError).toBe(true)
+    expect(r.text).toContain('2. Nothing called “Nowhere” is there.')
+    expect(r.text).toContain('The 2 steps after it were not done.')
+    expect(host.acted).toHaveLength(1)
+    // It still sees the screen, to find out why.
+    expect(r.image).toBeDefined()
+  })
+
+  it('waits for a name that a step before it brings up', async () => {
+    setTimeout(() => (host.named['Save as'] = { x: 7, y: 8 }), 1_500)
+    const r = await all([{ do: 'key', keys: 'f12' }, { do: 'click', name: 'Save as' }])
+    expect(r.isError).toBe(false)
+    expect(host.acted.at(-1)?.action).toMatchObject({ type: 'click', at: { x: 7, y: 8 } })
+    expect(host.looked.length).toBeGreaterThan(3)
+  })
+
+  it('takes the numbers of the list from before the first step, since a step can change the screen', async () => {
+    await all([{ do: 'click', id: 4 }, { do: 'double_click', id: 5 }, { do: 'right_click', id: 4 }])
+    expect(host.resolved).toEqual([4, 5])
+    expect(host.acted.map((a) => a.action)).toMatchObject([{ button: 'left', count: 1 }, { button: 'left', count: 2 }, { button: 'right', count: 1 }])
+  })
+
+  it('holds every step to the rules of a call of its own: a second yes, no passwords, no blocked keys', async () => {
+    host.inspection = { label: 'Delete everything' }
+    answer = false
+    const r = await all([{ do: 'click', x: 1, y: 1 }, { do: 'type', text: 'x' }])
+    expect(cards.at(-1)?.title).toContain('Delete everything')
+    expect(r).toMatchObject({ isError: true, text: expect.stringContaining('the user did not allow') })
+    host.inspection = { password: true }
+    expect((await all([{ do: 'type', text: 'hunter2' }])).text).toContain('password field')
+    host.inspection = {}
+    expect((await all([{ do: 'key', keys: 'ctrl+alt+escape' }])).isError).toBe(true)
+    expect(host.acted).toEqual([])
+  })
+
+  it('gives back what was asked for: the list, both, or nothing', async () => {
+    const step = [{ do: 'key', keys: 'tab' }]
+    const list = await all(step, { look: 'list' })
+    expect(list.image).toBeUndefined()
+    expect(list.text).toContain('1: button “Save” at 640,360')
+    const both = await all(step, { look: 'both' })
+    expect(both.image).toBeDefined()
+    expect(both.text).toContain('1: button “Save”')
+    const shots = host.shots
+    expect((await all(step, { look: 'none' })).image).toBeUndefined()
+    expect(host.shots).toBe(shots)
+  })
+
+  it('does not go on for longer than one call may take', async () => {
+    const r = await all(Array.from({ length: 8 }, () => ({ do: 'wait', seconds: 10 })), {}, 70_000)
+    expect(r.isError).toBe(false)
+    expect(r.text).toMatch(/The time for one call is up, so the last 3 steps were not done/)
+  })
+
+  it('does nothing more once the person has pressed Stop', async () => {
+    const p = control.call('s1', 'desktop_do', { steps: [{ do: 'type', text: 'a' }, { do: 'wait', seconds: 5 }, { do: 'type', text: 'b' }] })
+    await vi.advanceTimersByTimeAsync(1_000)
+    control.stop('You pressed Stop.')
+    await vi.advanceTimersByTimeAsync(10_000)
+    expect(await p).toMatchObject({ isError: true, text: expect.stringContaining('Control has ended.') })
+    expect(host.acted).toHaveLength(1)
+  })
+
+  it('refuses what makes no sense, and more steps than one call may have', async () => {
+    expect((await all([])).isError).toBe(true)
+    expect((await all([{ do: 'format' }])).isError).toBe(true)
+    expect((await all(Array.from({ length: DESKTOP_LIMITS.maxSteps + 1 }, () => ({ do: 'wait' })))).isError).toBe(true)
+    expect((await all([{ do: 'click' }])).text).toContain('Give a name, an id from desktop_elements, or both x and y.')
+  })
+})
+
+describe('opening an address in their own browser', () => {
+  const open = async (args: Record<string, unknown>) => {
+    const p = control.call('s1', 'desktop_open', args)
+    await vi.advanceTimersByTimeAsync(3_000)
+    return p
+  }
+
+  it('shows the window that came, and the chat says only which site', async () => {
+    await grant()
+    const r = await open({ address: 'https://mail.example.com/#search/hotel' })
+    expect(host.addresses).toEqual(['https://mail.example.com/#search/hotel'])
+    expect(r).toMatchObject({ isError: false, image: { data: 'AAAA' } })
+    expect(r.text).toMatch(/^mail\.example\.com is opening in window 9, “Inbox” \(msedge\)/)
+    expect(events('desktop.action').map((l) => (l.event as { text: string }).text)).toEqual(['Open mail.example.com in the browser'])
+  })
+
+  it('opens nothing but full addresses of the web, without a password in them, and one thing at a time', async () => {
+    await grant()
+    for (const address of ['mail.example.com', 'file:///C:/x.html', 'javascript:alert(1)', 'ms-settings:display', 'https://me:secret@example.com/']) expect([address, (await open({ address })).isError]).toEqual([address, true])
+    expect((await open({ address: 'https://example.com', name: 'Calculator' })).isError).toBe(true)
+    expect((await open({})).isError).toBe(true)
+    expect([host.addresses, host.opened]).toEqual([[], []])
+  })
+
+  it('says why it did not come', async () => {
+    await grant()
+    host.opens = { ok: false, reason: 'No window of a browser was seen.' }
+    expect(await open({ address: 'https://example.com' })).toMatchObject({ isError: true, text: 'No window of a browser was seen.' })
+  })
+})
+
+describe('opening a program', () => {
+  const open = async (name = 'Calculator') => {
+    const p = control.call('s1', 'desktop_open', { name })
+    await vi.advanceTimersByTimeAsync(2_000)
+    return p
+  }
+
+  it('starts it and shows what came', async () => {
+    await grant()
+    const r = await open()
+    expect(host.opened).toEqual(['calc'])
+    expect(r).toMatchObject({ isError: false, image: { data: 'AAAA' } })
+    expect(r.text).toMatch(/^“Calculator” is open: window 5, “Calculator” \(calculatorapp\)/)
+    expect(events('desktop.action').map((l) => (l.event as { text: string }).text)).toEqual(['Open “Calculator”'])
+  })
+
+  it('says when there is none, and when it did not open', async () => {
+    await grant()
+    host.programResult = { ok: false, reason: 'No program called “Foo” is in the Start menu.' }
+    expect(await open('Foo')).toMatchObject({ isError: true, text: expect.stringContaining('No program called') })
+    expect(host.opened).toEqual([])
+    host.programResult = { ok: true, id: 'x', name: 'X' }
+    host.openResult = { ok: false, reason: 'No window came.' }
+    expect(await open('X')).toMatchObject({ isError: true, text: 'No window came.' })
+  })
+
+  it('asks before one whose name says that it changes something', async () => {
+    await grant()
+    answer = false
+    host.programResult = { ok: true, id: 'gone', name: 'Uninstall Notes' }
+    expect(await open('Uninstall Notes')).toMatchObject({ isError: true, text: expect.stringContaining('did not allow') })
+    expect(host.opened).toEqual([])
+  })
+
+  it('asks before one that takes commands: those would get past every other question', async () => {
+    await grant()
+    answer = false
+    for (const name of ['Windows PowerShell', 'Command Prompt', 'Terminal', 'Git Bash', 'Run', 'Registry Editor', 'Ubuntu 24.04 LTS']) {
+      host.programResult = { ok: true, id: name, name }
+      expect(await open(name), name).toMatchObject({ isError: true, text: expect.stringContaining('did not allow') })
+    }
+    expect(host.opened).toEqual([])
+    for (const name of ['Calculator', 'Prune Photos', 'Runner', 'Cashbash']) {
+      host.programResult = { ok: true, id: name, name }
+      expect((await open(name)).isError, name).toBe(false)
+    }
+  })
+
+  it('is refused when only a window was given, and without control', async () => {
+    expect((await open()).isError).toBe(true)
+    host.windowList = [{ id: 7, title: 'Mail', app: 'mail', focused: true }]
+    await control.call('s1', 'desktop_request_control', { reason: 'x', app: 'mail' })
+    expect(await open()).toMatchObject({ isError: true, text: expect.stringContaining('no other program can be opened') })
+    expect(host.opened).toEqual([])
+  })
+})
+
+describe('a big task from the voice screen', () => {
+  let states: VoiceState[]
+  let over: { why: string; by: EndedBy; said?: string }[]
+  const job: Job = {
+    wish: 'Put the totals of all invoices in one table',
+    changed: (state) => void states.push(state),
+    ended: (why, by, said) => (over.push({ why, by, ...(said === undefined ? {} : { said }) }), said ?? why)
+  }
+  const start = (minutes = 60) => control.startJob('c1', { kind: 'screen' }, minutes, job)
+  const does = async (name: string, args: unknown = {}, ms = 5_000) => {
+    const p = control.call('c1', name, args)
+    await vi.advanceTimersByTimeAsync(ms)
+    return p
+  }
+  const shown = () => states.at(-1)
+  beforeEach(() => {
+    states = []
+    over = []
+  })
+
+  it('gives control without a card, for as long as was chosen, and the bar says what goes on', async () => {
+    expect(await start(90)).toBeNull()
+    expect(cards).toEqual([])
+    expect((control.until('c1') ?? 0) - Date.now()).toBe(90 * 60_000)
+    expect(host.bars[0]?.job).toEqual({ kind: 'working', heard: job.wish, done: [VOICE_TEXT.jobStarts] })
+    expect(control.watchable()).toBe(true)
+    await does('desktop_do', { doing: 'Invoice 3 of 20: writing the total', steps: [{ do: 'type', text: '42' }] })
+    expect(shown()).toEqual({ kind: 'working', heard: job.wish, done: ['Invoice 3 of 20: writing the total'] })
+  })
+
+  it('does not start when it is switched off, when somebody has the computer, or without a bar', async () => {
+    enabled = false
+    expect(await start()).toMatch(/switched off/)
+    enabled = true
+    await grant('s1')
+    expect(await start()).toMatch(/An assistant is using the computer/)
+    control.stop('done')
+    host.barFails = true
+    expect(await start()).toBe('the bar would not open')
+    expect(control.active()).toBe(false)
+  })
+
+  it('asks on a card in the chat and on the bar, and the first answer counts', async () => {
+    await start()
+    host.inspection = { label: 'Send' }
+    const before = states.length
+    const p = control.call('c1', 'desktop_click', { x: 1, y: 1 })
+    await vi.advanceTimersByTimeAsync(1_000)
+    expect(shown()).toEqual({ kind: 'asking', heard: job.wish, label: '', question: VOICE_TEXT.ask('Send'), chat: 'c1' })
+    // There was no other state on the way to it.
+    expect(states.slice(before).map((s) => s.kind)).toEqual(['asking'])
+    expect(control.question('c1')).toMatchObject({ text: VOICE_TEXT.ask('Send') })
+    expect(control.question('another chat')).toBeNull()
+    expect(host.acted).toEqual([])
+    control.answerJob({ yes: true }, 'another question')
+    expect(control.question('c1')).not.toBeNull()
+    control.answerJob({ yes: true })
+    await vi.advanceTimersByTimeAsync(1_000)
+    expect((await p).isError).toBe(false)
+    expect(host.acted).toHaveLength(1)
+    expect(cards).toHaveLength(1)
+    expect(shown()?.kind).toBe('working')
+    expect(control.question('c1')).toBeNull()
+    const no = control.call('c1', 'desktop_click', { x: 1, y: 1 })
+    await vi.advanceTimersByTimeAsync(1_000)
+    // In the chat this time.
+    card?.answer(false)
+    expect(await no).toMatchObject({ isError: true, text: expect.stringContaining('did not allow pressing “Send”') })
+    expect(host.acted).toHaveLength(1)
+  })
+
+  describe('the computer passes between the person and the assistant', () => {
+    const ends: string[] = []
+    const person: Person = { state: { kind: 'ready' }, ask: async () => true, ended: (why) => (ends.push(why), why), rests: () => true }
+    beforeEach(() => void (ends.length = 0))
+
+    it('the assistant gets the time that is left, and the bar is never away', async () => {
+      await control.startByPerson('voice-1', { kind: 'screen' }, 60, person)
+      await vi.advanceTimersByTimeAsync(10 * 60_000)
+      expect(await control.handOver('voice-1', 'c1', job)).toBeNull()
+      expect((control.until('c1') ?? 0) - Date.now()).toBe(50 * 60_000)
+      expect([host.bars.includes(null), ends, control.watchable()]).toEqual([false, [], true])
+      expect(host.bars.at(-1)?.job).toMatchObject({ heard: job.wish })
+      expect((await does('desktop_screenshot')).isError).toBe(false)
+      expect(events('desktop.ended')).toHaveLength(1)
+    })
+
+    it('and the person has it back when the assistant is done, for what is left', async () => {
+      await control.startByPerson('voice-1', { kind: 'screen' }, 60, person)
+      const back: Job = { ...job, ended: (why, by) => (over.push({ why, by }), { id: 'voice-1', person: { ...person, state: { kind: 'note', text: 'All in the table.', done: [] } } }) }
+      await control.handOver('voice-1', 'c1', back)
+      await vi.advanceTimersByTimeAsync(5 * 60_000)
+      control.stop('It is finished.', 'done')
+      await vi.advanceTimersByTimeAsync(10)
+      expect([host.bars.includes(null), control.active(), control.watchable(), control.until('c1')]).toEqual([false, true, false, null])
+      expect(host.bars.at(-1)).toMatchObject({ sessionId: 'voice-1', voice: { kind: 'note', text: 'All in the table.' } })
+      expect((await does('desktop_screenshot')).isError).toBe(true)
+    })
+
+    it('nobody can hand over what they do not have', async () => {
+      expect(await control.handOver('voice-1', 'c1', job)).not.toBeNull()
+      await start()
+      expect(await control.handOver('c1', 'c2', job)).not.toBeNull()
+      expect(control.until('c2')).toBeNull()
+    })
+
+    it('an assistant that is asked in a chat gets it while the person only waits, and not while something is pressed for them', async () => {
+      await control.startByPerson('voice-1', { kind: 'screen' }, 60, { ...person, rests: () => false })
+      expect((await control.call('s1', 'desktop_request_control', { reason: 'Change the default browser' })).isError).toBe(true)
+      control.stop('done')
+      await control.startByPerson('voice-1', { kind: 'screen' }, 60, person)
+      expect((await control.call('s1', 'desktop_request_control', { reason: 'Change the default browser' })).isError).toBe(false)
+      expect(control.watchable()).toBe(true)
+    })
+  })
+
+  describe('a big task beside the person', () => {
+    const chip = { by: 'A Model', wish: 'sort it', doing: 'Looking', since: 1 }
+    let lends: boolean
+    let ends: string[]
+    const mine = (): Person => ({ state: { kind: 'ready' }, ask: async () => true, ended: (why) => (ends.push(why), why), rests: () => false, lends: () => lends, task: () => chip })
+    const begin = async (minutes = 60) => {
+      expect(await control.startByPerson('voice-1', { kind: 'screen' }, minutes, mine())).toBeNull()
+      expect(control.beside('voice-1', 'c1', job)).toBeNull()
+    }
+    const seen = { ok: true as const, things: [{ id: 1, name: 'Play', x: 100, y: 50 }] }
+    const press = async () => {
+      host.seen = [seen]
+      const p = control.doFor('voice-1', { do: 'press', thing: seen.things[0] as NamedThing }, seen, new AbortController().signal)
+      await vi.advanceTimersByTimeAsync(1_000)
+      return p
+    }
+    beforeEach(() => {
+      lends = true
+      ends = []
+    })
+
+    it('the person keeps the computer, and the bar shows both', async () => {
+      await begin()
+      expect(host.bars.at(-1)).toMatchObject({ sessionId: 'voice-1', voice: { kind: 'ready' }, task: chip })
+      expect(host.bars.at(-1)?.turn).toBeUndefined()
+      expect([control.active('voice-1'), control.active('c1'), control.watchable()]).toEqual([true, true, true])
+      // Nothing was in its hands yet, so its chat says nothing of it.
+      expect(events('desktop.started')).toHaveLength(1)
+      expect(control.beside('voice-1', 'c2', job)).toMatch(/Another big task/)
+      expect(control.beside('nobody', 'c2', job)).not.toBeNull()
+    })
+
+    it('the assistant gets it with its first step, and the person has it back with theirs', async () => {
+      await begin()
+      expect((await does('desktop_screenshot')).isError).toBe(false)
+      expect(host.bars.at(-1)?.turn).toBe('task')
+      expect(events('desktop.started')).toHaveLength(2)
+      expect(await press()).toEqual({ ok: true })
+      expect(host.bars.at(-1)?.turn).toBeUndefined()
+      const acted = host.acted.length
+      // What it saw means nothing any more: first it has to look again.
+      const blind = await does('desktop_click', { x: 1, y: 1 })
+      expect(blind).toMatchObject({ isError: true, text: expect.stringContaining('Take a look first') })
+      expect(host.acted).toHaveLength(acted)
+      expect((await does('desktop_screenshot')).isError).toBe(false)
+      expect((await does('desktop_click', { x: 1, y: 1 })).isError).toBe(false)
+      expect(host.acted).toHaveLength(acted + 1)
+    })
+
+    it('waits while something is done for the person, and tells the assistant to go on with something else when that takes long', async () => {
+      await begin()
+      lends = false
+      let done = false
+      const waits = control.call('c1', 'desktop_screenshot', {}).finally(() => void (done = true))
+      await vi.advanceTimersByTimeAsync(3_000)
+      expect([done, host.bars.at(-1)?.turn]).toEqual([false, undefined])
+      lends = true
+      await vi.advanceTimersByTimeAsync(1_000)
+      expect((await waits).isError).toBe(false)
+      await press()
+      lends = false
+      const never = control.call('c1', 'desktop_screenshot', {})
+      await vi.advanceTimersByTimeAsync(50_000)
+      expect(await never).toMatchObject({ isError: true, text: expect.stringContaining('using the computer themself') })
+      expect(control.active('c1')).toBe(true)
+    })
+
+    it('the person does not wait for the rest of what the assistant is doing', async () => {
+      await begin()
+      await does('desktop_screenshot')
+      const many = control.call('c1', 'desktop_do', { doing: 'Many', steps: Array.from({ length: 10 }, () => ({ do: 'wait', ms: 900 })) })
+      await vi.advanceTimersByTimeAsync(1_200)
+      const before = Date.now()
+      const p = control.doFor('voice-1', { do: 'keys', keys: 'playpause', name: 'Play/Pause', asks: false }, seen, new AbortController().signal)
+      await vi.advanceTimersByTimeAsync(300)
+      expect(await p).toEqual({ ok: true })
+      expect(Date.now() - before).toBeLessThan(400)
+      const cut = await many
+      expect(cut.text).toContain('needed the computer for a moment')
+      expect(control.active('c1')).toBe(true)
+    })
+
+    it('when it is done, or cannot go on, the person goes on', async () => {
+      await begin()
+      await does('desktop_screenshot')
+      await does('desktop_release_control', { said: 'All sorted.' })
+      expect(over).toEqual([{ why: 'The assistant said it was done.', by: 'done', said: 'All sorted.' }])
+      expect([ends, control.active('voice-1'), control.active('c1')]).toEqual([[], true, false])
+      expect(host.bars.includes(null)).toBe(false)
+      expect(control.beside('voice-1', 'c1', job)).toBeNull()
+      await does('desktop_screenshot')
+      control.sessionGone('c1')
+      expect(over.at(-1)).toMatchObject({ by: 'chat' })
+      expect([ends, control.active('voice-1')]).toEqual([[], true])
+      expect(host.bars.at(-1)).toMatchObject({ sessionId: 'voice-1' })
+      expect(host.bars.at(-1)?.turn).toBeUndefined()
+    })
+
+    it('Stop ends both, whoever has the mouse, and so does the end of the time', async () => {
+      for (const taken of [false, true]) {
+        await begin()
+        if (taken) await does('desktop_screenshot')
+        control.stop('You pressed Stop.')
+        expect(over.at(-1)).toMatchObject({ by: 'person' })
+        expect(ends).toHaveLength(1)
+        expect(control.active()).toBe(false)
+        expect((await does('desktop_screenshot')).isError).toBe(true)
+        ends = []
+      }
+      await begin(5)
+      await does('desktop_screenshot')
+      await vi.advanceTimersByTimeAsync(5 * 60_000)
+      expect(over.at(-1)).toMatchObject({ by: 'over' })
+      expect([ends.length, control.active()]).toEqual([1, false])
+    })
+
+    it('does not end because the assistant is busy with something else, such as pages', async () => {
+      await begin()
+      await vi.advanceTimersByTimeAsync(20 * 60_000)
+      expect([control.active('c1'), control.active('voice-1')]).toEqual([true, true])
+    })
+  })
+
+  describe('opening something for the person', () => {
+    const asked: string[] = []
+    const mine: Person = { state: { kind: 'ready' }, ask: async (name, question) => (asked.push(question ?? name), says), ended: (why) => why }
+    let says = true
+    const empty = { ok: true as const, things: [] }
+    const open = async (deed: Deed) => {
+      const p = control.doFor('voice-1', deed, empty, new AbortController().signal)
+      await vi.advanceTimersByTimeAsync(2_000)
+      return p
+    }
+    beforeEach(() => {
+      says = true
+      asked.length = 0
+    })
+
+    it('a program and a site, with the whole computer only', async () => {
+      host.programResult = { ok: true, id: 'spotify', name: 'Spotify' }
+      await control.startByPerson('voice-1', { kind: 'screen' }, 60, mine)
+      expect(await open({ do: 'open', program: 'Spotify' })).toEqual({ ok: true, what: 'Spotify' })
+      expect(await open({ do: 'open', site: 'www.youtube.com/results?search_query=jazz' })).toEqual({ ok: true, what: 'youtube.com' })
+      host.programResult = { ok: false, reason: 'No program of that name.' }
+      expect(await open({ do: 'open', program: 'Nothing' })).toMatchObject({ ok: false, why: 'missing' })
+      for (const site of ['javascript:alert(1)', 'file:///C:/x', 'nothing', 'https://me:secret@example.com/']) expect(await open({ do: 'open', site })).toMatchObject({ ok: false, why: 'missing' })
+      expect(asked).toEqual([])
+      control.stop('done')
+      await control.startByPerson('voice-1', { kind: 'window', id: 7, title: 'Mail', app: 'mail' }, 60, mine)
+      expect((await open({ do: 'open', program: 'Spotify' })).ok).toBe(false)
+    })
+
+    it('asks first when it is something in which anything can be done', async () => {
+      host.programResult = { ok: true, id: 'terminal', name: 'Terminal' }
+      await control.startByPerson('voice-1', { kind: 'screen' }, 60, mine)
+      says = false
+      expect((await open({ do: 'open', program: 'Terminal' })).ok).toBe(false)
+      expect(asked).toEqual([VOICE_TEXT.askOpen('Terminal')])
+      says = true
+      expect((await open({ do: 'open', program: 'Terminal' })).ok).toBe(true)
+    })
+  })
+
+  it('shows what the person says to it, and then again what is being done', async () => {
+    await start()
+    control.talking('c1', { kind: 'listening', heard: 'in blue' })
+    expect(shown()).toEqual({ kind: 'listening', heard: 'in blue' })
+    control.talking('another chat', { kind: 'note', text: 'no', done: [] })
+    expect(shown()).toEqual({ kind: 'listening', heard: 'in blue' })
+    // A question is more important than anything that is said.
+    host.inspection = { label: 'Send' }
+    const p = control.call('c1', 'desktop_click', { x: 1, y: 1 })
+    await vi.advanceTimersByTimeAsync(1_000)
+    expect(shown()).toMatchObject({ kind: 'asking', heard: 'in blue', says: 'now' })
+    control.talking('c1', { kind: 'working', heard: 'yes', done: [] })
+    expect(shown()).toMatchObject({ kind: 'asking', heard: 'yes', says: 'last' })
+    control.talking('c1', null)
+    expect(shown()).toMatchObject({ kind: 'asking', heard: job.wish })
+    expect(shown()).not.toHaveProperty('says')
+    control.answerJob({ yes: false })
+    await p
+    control.talking('c1', null)
+    expect(shown()).toEqual({ kind: 'working', heard: job.wish, done: [VOICE_TEXT.jobStarts] })
+  })
+
+  it('a question that nobody answered is a no when it is stopped', async () => {
+    await start()
+    host.inspection = { label: 'Buy now' }
+    const p = control.call('c1', 'desktop_click', { x: 1, y: 1 })
+    await vi.advanceTimersByTimeAsync(1_000)
+    control.stop('You pressed Stop.')
+    expect((await p).isError).toBe(true)
+    expect(host.acted).toEqual([])
+    // Its card does not wait in the chat for ever.
+    expect(card).toBeNull()
+    expect(over).toEqual([{ why: 'You pressed Stop.', by: 'person' }])
+  })
+
+  it('waits when the person moves the mouse, and says how to go on', async () => {
+    await start()
+    host.moved = 1
+    const p = control.call('c1', 'desktop_click', { x: 1, y: 1 })
+    await vi.advanceTimersByTimeAsync(1_000)
+    expect(shown()).toEqual({ kind: 'paused', heard: job.wish, text: VOICE_TEXT.jobMouse, go: 'continue' })
+    control.resume()
+    await vi.advanceTimersByTimeAsync(1_000)
+    expect((await p).isError).toBe(false)
+    expect(shown()?.kind).toBe('working')
+  })
+
+  it('from a phone the bar says which one, and it is somebody else who moved the mouse', async () => {
+    await control.startJob('c1', { kind: 'screen' }, 60, { ...job, by: 'Galaxy S24' })
+    host.moved = 1
+    const p = control.call('c1', 'desktop_click', { x: 1, y: 1 })
+    await vi.advanceTimersByTimeAsync(1_000)
+    expect(shown()).toMatchObject({ kind: 'paused', text: VOICE_TEXT.theirMouse })
+    expect(host.bars.at(-1)?.by).toBe('Galaxy S24')
+    control.resume()
+    await vi.advanceTimersByTimeAsync(1_000)
+    expect((await p).isError).toBe(false)
+  })
+
+  it('has the questions of the assistant itself on the bar, one after another', async () => {
+    await start()
+    pending = 1
+    card = { question: { id: 'a#0', text: 'Which year?', options: ['2025', '2026'] }, answer: () => undefined }
+    control.questions('c1')
+    expect(shown()).toEqual({ kind: 'asking', heard: job.wish, label: '', question: 'Which year?', options: ['2025', '2026'], chat: 'c1' })
+    const before = states.length
+    control.questions('c1')
+    expect(states).toHaveLength(before)
+    card = { question: { id: 'a#1', text: 'Which client?', options: [] }, answer: () => undefined }
+    control.questions('c1')
+    expect(shown()).toMatchObject({ question: 'Which client?' })
+    card = null
+    pending = 0
+    control.questions('c1')
+    expect(shown()?.kind).toBe('working')
+  })
+
+  it('says that a question waits in Celeste, and goes on when it was answered', async () => {
+    await start()
+    pending = 1
+    control.questions('c1')
+    expect(shown()).toEqual({ kind: 'paused', heard: job.wish, text: VOICE_TEXT.jobQuestion, go: 'show' })
+    control.questions('another chat')
+    pending = 0
+    control.questions('c1')
+    expect(shown()?.kind).toBe('working')
+  })
+
+  it('may take many more steps and longer breaks than a chat that asked', async () => {
+    await start(DESKTOP_SLIDER.until)
+    await vi.advanceTimersByTimeAsync(DESKTOP_LIMITS.idleMs + 60_000)
+    expect((await does('desktop_screenshot')).isError).toBe(false)
+    await vi.advanceTimersByTimeAsync(DESKTOP_LIMITS.jobIdleMs + 1_000)
+    expect(await does('desktop_screenshot')).toMatchObject({ isError: true, text: expect.stringContaining('fifteen minutes') })
+    expect(over).toEqual([{ why: 'Nothing was done for a while.', by: 'limit' }])
+  })
+
+  it('ends when the time is up', async () => {
+    await start(30)
+    await vi.advanceTimersByTimeAsync(30 * 60_000 + 10)
+    expect(control.active()).toBe(false)
+    expect(over).toEqual([{ why: 'The time ran out.', by: 'over' }])
+  })
+
+  it('ends with the words of the assistant, as something finished', async () => {
+    await start()
+    await does('desktop_release_control', { said: 'All 20 invoices are in the table.' })
+    expect(over).toEqual([{ why: 'The assistant said it was done.', by: 'done', said: 'All 20 invoices are in the table.' }])
+    expect(host.lasts).toEqual(['All 20 invoices are in the table.'])
+    expect(host.well).toBe(true)
+  })
+
+  it('stopping the chat is not the person’s Stop on the bar', async () => {
+    await start()
+    control.sessionGone('c1')
+    expect(over).toEqual([{ why: 'You stopped the chat.', by: 'chat' }])
+  })
+
+  it('waits while the person writes on the bar, and does the step after that', async () => {
+    await start()
+    host.result = { ok: false, reason: 'writing', writing: true }
+    const p = control.call('c1', 'desktop_type', { text: 'x' })
+    await vi.advanceTimersByTimeAsync(5_000)
+    expect(host.acted).toEqual([])
+    host.result = null
+    await vi.advanceTimersByTimeAsync(1_000)
+    expect((await p).isError).toBe(false)
+    expect(host.acted).toHaveLength(1)
   })
 })

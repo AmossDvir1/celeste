@@ -92,6 +92,17 @@ export class GeminiAgentSession implements AgentSession {
     return this.id
   }
 
+  prepare(): void {
+    this.chain = this.chain
+      .then(async () => {
+        if (this.closed) return
+        await this.ensure()
+        // Closed while it was starting: what started just now is nobody's.
+        if (this.closed) this.dropClient()
+      })
+      .catch(() => this.dropClient())
+  }
+
   send(input: UserInput): void {
     this.chain = this.chain.then(() => this.run(input)).catch(() => undefined)
   }

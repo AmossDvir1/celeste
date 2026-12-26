@@ -1,0 +1,158 @@
+/* The voice screen: a star over the edge of a planet at night, and at dawn in the light theme. */
+.voice-sky {
+  position: absolute;
+  inset: 0;
+  overflow: hidden;
+  pointer-events: none;
+  background: linear-gradient(#060914, #150f2b);
+}
+.voice-sky::before {
+  content: '';
+  position: absolute;
+  inset: 0;
+  opacity: 0.9;
+  background-image: radial-gradient(circle at 12% 18%, rgb(205 182 245 / 0.8) 0 1px, transparent 2px), radial-gradient(circle at 26% 44%, rgb(205 182 245 / 0.5) 0 0.8px, transparent 1.8px),
+    radial-gradient(circle at 8% 62%, rgb(205 182 245 / 0.6) 0 1px, transparent 2px), radial-gradient(circle at 38% 10%, rgb(205 182 245 / 0.45) 0 0.8px, transparent 1.7px),
+    radial-gradient(circle at 63% 15%, rgb(205 182 245 / 0.7) 0 1px, transparent 2px), radial-gradient(circle at 74% 38%, rgb(205 182 245 / 0.5) 0 0.8px, transparent 1.8px),
+    radial-gradient(circle at 89% 22%, rgb(205 182 245 / 0.85) 0 1.2px, transparent 2.2px), radial-gradient(circle at 93% 58%, rgb(205 182 245 / 0.5) 0 0.8px, transparent 1.8px),
+    radial-gradient(circle at 81% 70%, rgb(205 182 245 / 0.4) 0 0.8px, transparent 1.7px), radial-gradient(circle at 19% 78%, rgb(205 182 245 / 0.4) 0 0.8px, transparent 1.7px),
+    radial-gradient(circle at 52% 5%, rgb(205 182 245 / 0.6) 0 0.9px, transparent 1.9px), radial-gradient(circle at 4% 35%, rgb(205 182 245 / 0.5) 0 0.8px, transparent 1.8px);
+}
+.voice-sky::after {
+  content: '';
+  position: absolute;
+  left: 50%;
+  top: calc(100% - 58px);
+  width: max(190%, 1500px);
+  aspect-ratio: 1;
+  translate: -50% 0;
+  border-radius: 50%;
+  background: #080c17;
+  box-shadow:
+    0 -2px 3px #d95fae,
+    0 -10px 34px rgb(192 88 214 / 0.5),
+    0 -34px 110px rgb(192 88 214 / 0.5);
+}
+[data-theme='light'] .voice-sky {
+  background: linear-gradient(#efeafd, #fbf4fb);
+}
+[data-theme='light'] .voice-sky::before {
+  opacity: 0;
+}
+[data-theme='light'] .voice-sky::after {
+  background: #e6dffa;
+  box-shadow:
+    0 -2px 3px #ee5f9c,
+    0 -10px 34px rgb(206 140 230 / 0.55),
+    0 -34px 110px rgb(206 140 230 / 0.45);
+}
+
+.voice-field {
+  background: color-mix(in srgb, var(--c-field) 88%, transparent);
+  border: 1px solid var(--c-edge-strong);
+  transition: border-color 0.15s;
+}
+.voice-field:focus-within {
+  border-color: var(--c-accent);
+}
+.voice-chip {
+  background: color-mix(in srgb, var(--c-raised) 82%, transparent);
+  border: 1px solid var(--c-edge-strong);
+  transition: border-color 0.15s;
+}
+.voice-chip:hover,
+.voice-chip[data-state='open'] {
+  border-color: var(--c-accent-edge);
+}
+
+/* The model's button, as round as the two beside it. */
+.voice-model > div {
+  height: 36px;
+  align-items: stretch;
+  border-radius: 18px;
+}
+.voice-model > div > button {
+  height: auto;
+}
+.voice-model > div > button:first-child {
+  padding-inline: 14px 10px;
+  border-radius: 17px 0 0 17px;
+}
+.voice-model > div > button:last-child {
+  width: 38px;
+  border-radius: 0 17px 17px 0;
+}
+
+.voice-dot {
+  display: inline-block;
+  border-radius: 50%;
+  background: radial-gradient(circle at 35% 30%, #ffd3e2, #f5487f 38%, #7440a0 75%, #2b2a6b);
+  box-shadow: 0 0 8px rgb(245 72 127 / 0.55);
+}
+
+.voice-words {
+  animation: voice-words 0.35s both;
+}
+@keyframes voice-words {
+  from {
+    opacity: 0;
+    filter: blur(6px);
+  }
+}
+@media (prefers-reduced-motion: reduce) {
+  .voice-words {
+    animation: none;
+  }
+}
+
+/* A big task goes on: a light runs along the lower edge. */
+.voice-task {
+  position: relative;
+  overflow: hidden;
+  border: 1px solid var(--c-edge-strong);
+  background: var(--c-panel);
+}
+.voice-task:not([data-over])::after {
+  content: '';
+  position: absolute;
+  left: 0;
+  bottom: 0;
+  width: 38%;
+  height: 2px;
+  background: linear-gradient(90deg, transparent, #8f7bff, #f5487f, transparent);
+  animation: voice-task 1.7s cubic-bezier(0.45, 0.05, 0.55, 0.95) infinite alternate;
+}
+.voice-task-ring {
+  width: 15px;
+  height: 15px;
+  flex: none;
+  border: 2px solid var(--c-edge-strong);
+  border-top-color: #f5487f;
+  border-right-color: #8f7bff;
+  border-radius: 50%;
+  animation: voice-task-turn 0.9s linear infinite;
+}
+@keyframes voice-task-turn {
+  to {
+    transform: rotate(360deg);
+  }
+}
+
+@keyframes voice-task {
+  from {
+    transform: translateX(-20%);
+  }
+  to {
+    transform: translateX(185%);
+  }
+}
+@media (prefers-reduced-motion: reduce) {
+  .voice-task::after {
+    animation: none;
+    width: 100%;
+    opacity: 0.5;
+  }
+  .voice-task-ring {
+    animation-duration: 4s;
+  }
+}

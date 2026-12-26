@@ -16,8 +16,8 @@ export const COMPACT = {
   maxHeight: 700,
   /** A share of the work area's height. */
   heightShare: 0.7,
-  /** Wide enough for the whole top bar: the mark, the three modes, the pin and the way back, and the native window buttons beside them. */
-  minWidth: 400,
+  /** Wide enough for the whole top bar: the mark, the four modes, the pin and the way back, and the native window buttons beside them. */
+  minWidth: 432,
   minHeight: 480,
   margin: 12,
   /** The height of the top bar in compact view, which the native window buttons are drawn to match. */

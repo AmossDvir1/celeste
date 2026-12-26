@@ -1,11 +1,14 @@
 import { create } from 'zustand'
-import type { ApprovalMode, Effort, ModelInfo } from '@shared/agent'
+import type { ApprovalMode, Effort, ModelInfo, SessionMode } from '@shared/agent'
 import type { MoonPattern } from '@shared/moons'
 import { effortFor } from '@/lib/vendors'
 import { lookupModel, modelOf, useModels } from './models'
 import { useSettings } from '@/stores/settings'
 
-export type AppMode = 'chat' | 'develop' | 'workflows'
+export type AppMode = 'chat' | 'develop' | 'workflows' | 'voice'
+
+/** The list of sessions that a mode shows. Null for the one that shows none. */
+export const chatsOf = (mode: AppMode): SessionMode | null => (mode === 'workflows' ? null : mode)
 export type RightPanel = null | 'tools' | 'changes' | 'terminal' | 'files' | 'browser' | 'canvas'
 
 /** How wide the browser panel is, in pixels. It is dragged by its edge and remembered. */

@@ -1,5 +1,5 @@
 import { describe, expect, it } from 'vitest'
-import { afterClosing, cleanUserAgent, displayUrl, isLocalHost, isLocalUrl, isOpenable, isWindowKey, originOf, resolveAddress, type KeyInput } from './browser'
+import { afterClosing, cleanUserAgent, displayUrl, isInsideAddress, isInsideHost, isLocalHost, isLocalUrl, isOpenable, isWindowKey, originOf, resolveAddress, type KeyInput } from './browser'
 
 const key = (k: string, mods: Partial<KeyInput> = {}): KeyInput => ({ key: k, control: false, shift: false, alt: false, meta: false, ...mods })
 
@@ -148,5 +148,16 @@ describe('addressFor and a path on this computer', () => {
       expect(localPath(text), text).toBeNull()
       expect(addressFor(text), text).toBeNull()
     }
+  })
+})
+
+describe('addresses that are not on the web', () => {
+  it('knows this computer and the networks it is in, by name and by number', () => {
+    for (const h of ['localhost', 'app.localhost', '127.0.0.1', '0.0.0.0', '10.1.2.3', '172.16.0.1', '172.31.9.9', '192.168.1.1', '169.254.1.1', '100.64.0.1', '[::1]', '[fd00::1]', '[fe80::1]', '[::ffff:192.168.1.1]', 'router', 'nas.local', 'printer.lan', 'wiki.corp', 'router.'])
+      expect([h, isInsideHost(h)]).toEqual([h, true])
+    for (const h of ['example.com', 'www.example.co.il', '8.8.8.8', '172.32.0.1', '192.169.1.1', '100.128.0.1', '[2606:4700::1111]', 'local.example.com', 'fd.example']) expect([h, isInsideHost(h)]).toEqual([h, false])
+    expect(isInsideAddress('::ffff:10.0.0.1')).toBe(true)
+    expect(isInsideAddress('::ffff:8.8.8.8')).toBe(false)
+    expect(isInsideAddress('2a00:1450::200e')).toBe(false)
   })
 })

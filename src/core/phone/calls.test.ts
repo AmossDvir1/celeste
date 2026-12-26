@@ -3,7 +3,7 @@ import type { Bootstrap, CreateSessionInput, SessionPatch, SessionSummary, Vendo
 import type { AttachmentInfo, ModelInfo, UserInput, VendorId } from '@shared/agent'
 import { DEFAULT_SETTINGS } from '@shared/defaults'
 import type { PhoneModels } from '@shared/phone'
-import { phoneCalls, titleFromText } from './calls'
+import { phoneCalls, remoteHelper, titleFromText, type RemoteControl } from './calls'
 
 const summary = (over: Partial<SessionSummary>): SessionSummary => ({
   id: 's', vendor: 'copilot', mode: 'chat', title: 't', model: 'copilot-auto', effort: null, approval: 'auto', status: 'idle', createdAt: 1, updatedAt: 1, lastSeq: 0, ...over
@@ -53,6 +53,64 @@ describe('phone calls', () => {
     expect(r.events[0]?.event.text?.endsWith('THE END')).toBe(true)
     expect(r.events[1]?.event.result?.endsWith('THE END')).toBe(true)
     expect(r.events[2]?.event.text).toBe('hello')
+  })
+
+  it('passes the remote on, always with the phone that asks, and says in hello that there is one', async () => {
+    const { api } = fakeApi([])
+    const got: unknown[][] = []
+    const now = { on: false, mine: false, by: null }
+    const remote = new Proxy({} as RemoteControl, { get: (_t, what) => (...args: unknown[]) => (got.push([what, ...args]), now) })
+    const call = phoneCalls(() => api, () => 'PC', () => remote)
+    const phone = { id: 'p1', name: 'Galaxy S24', watch: true }
+    const ask = { where: { kind: 'window', windowId: 7 }, minutes: 20 }
+    await call('phone.remote', [], phone)
+    await call('phone.remoteBegin', [ask], phone)
+    await call('phone.remoteSay', ['open it', 'ask-1'], phone)
+    await call('phone.remoteTalk', [{ id: 'a', n: 0, sound: '' }], phone)
+    await call('phone.remoteHear', [false], phone)
+    await call('phone.remoteFiles', [[]], phone)
+    await call('phone.remoteAnswer', ['ask-1', { yes: true }], phone)
+    await call('phone.remoteResume', [], phone)
+    await call('phone.remoteStop', [], phone)
+    expect(got).toEqual([
+      ['look', { id: 'p1', watch: true }],
+      ['begin', { id: 'p1', name: 'Galaxy S24' }, ask],
+      ['say', 'p1', 'open it', 'ask-1'],
+      ['talk', 'p1', { id: 'a', n: 0, sound: '' }],
+      ['hear', 'p1', false],
+      ['files', 'p1', []],
+      ['answer', 'p1', 'ask-1', { yes: true }],
+      ['resume', 'p1'],
+      ['stop', { id: 'p1', name: 'Galaxy S24' }]
+    ])
+    expect(await call('phone.hello', [], phone)).toMatchObject({ remote: now })
+    await expect(phoneCalls(() => api, () => 'PC')('phone.remote', [], phone)).rejects.toThrow('Not available from a phone.')
+    expect(await phoneCalls(() => api, () => 'PC')('phone.hello', [], phone)).not.toHaveProperty('remote')
+  })
+
+  it('a big task from the phone goes to the model of the newest voice session, else of the newest chat, else the usual one', async () => {
+    const model = (vendor: VendorId, id: string, over: Partial<ModelInfo> = {}) => ({ id, vendor, label: id.toUpperCase(), efforts: ['low', 'high'], defaultEffort: 'high', ...over }) as ModelInfo
+    const models: Partial<Record<VendorId, ModelInfo[]>> = { claude: [model('claude', 'claude-sonnet'), model('claude', 'claude-haiku')], copilot: [model('copilot', 'copilot-auto', { label: 'Auto' }), model('copilot', 'blind', { images: false })] }
+    const pick = (sessions: SessionSummary[], vendors: object = { claude: { method: 'key' }, copilot: { method: 'key' } }) => {
+      const { api } = fakeApi(sessions)
+      const boot = api['app.bootstrap']()
+      return remoteHelper({ ...api, 'app.bootstrap': () => ({ ...boot, vendors: vendors as VendorRecords }), 'vendor.models': async (v: VendorId) => models[v] ?? [] } as never)
+    }
+    const chat = summary({ id: 'c', vendor: 'claude', model: 'claude-haiku', effort: 'low', updatedAt: 9 })
+    expect(await pick([chat, summary({ id: 'v', mode: 'voice', model: 'copilot-auto', approval: 'plan', updatedAt: 2 })])).toEqual({ helper: { vendor: 'copilot', model: 'copilot-auto', effort: null, approval: 'ask', label: 'GitHub Copilot' }, vendor: 'GitHub Copilot' })
+    expect(await pick([chat])).toMatchObject({ helper: { model: 'claude-haiku', effort: 'low', approval: 'auto', label: 'CLAUDE-HAIKU' }, vendor: 'Claude Agent' })
+    const usual = { helper: { vendor: 'claude', model: 'claude-sonnet', effort: 'high', approval: 'ask' } }
+    expect(await pick([])).toMatchObject(usual)
+    // One that cannot see, and one of a vendor that is not connected any more.
+    expect(await pick([summary({ model: 'blind' })])).toMatchObject(usual)
+    expect(await pick([summary({ model: 'copilot-auto' })], { claude: { method: 'key' } })).toMatchObject(usual)
+    expect(await pick([], {})).toBeNull()
+    // A vendor that was connected just now, while the usual model is of another one.
+    models.claude = [model('claude', 'claude-new')]
+    models.copilot?.reverse()
+    expect(await pick([], { copilot: { method: 'key' } })).toMatchObject({ helper: { vendor: 'copilot', model: 'copilot-auto' } })
+    models.copilot = [model('copilot', 'blind', { images: false })]
+    expect(await pick([], { copilot: { method: 'key' } })).toBeNull()
   })
 
   it('hello gives the chat list and the person’s name', async () => {

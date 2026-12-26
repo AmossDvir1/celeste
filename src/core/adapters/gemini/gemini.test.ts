@@ -324,6 +324,38 @@ const collect = async (session: GeminiAgentSession, until: string[], into: Agent
 }
 const tick = () => new Promise((r) => setTimeout(r, 25))
 
+describe('Gemini gets ready before the first message', () => {
+  it('starts the program and opens the conversation, sends nothing, and the first message goes to that one', async () => {
+    const { session, processes } = sessionWith({ answers: { 'session/prompt': () => ({ stopReason: 'end_turn' }) } })
+    session.prepare()
+    await tick()
+    expect(processes).toHaveLength(1)
+    expect(processes[0]?.method('session/prompt')).toEqual([])
+    session.send({ text: 'hi', attachments: [] })
+    await tick()
+    expect(processes).toHaveLength(1)
+    expect(processes[0]?.method('session/prompt')).toHaveLength(1)
+    await session.close()
+  })
+
+  it('one that starts badly is closed without a word, and the first message starts it again', async () => {
+    let bad = true
+    const { session, processes } = sessionWith({ answers: { 'session/prompt': () => ({ stopReason: 'end_turn' }), 'session/new': () => (bad ? Promise.reject(new Error('busy')) : { sessionId: 'g-1' }) } })
+    session.prepare()
+    await tick()
+    expect(processes).toHaveLength(1)
+    expect(processes[0]?.killed).toBe(true)
+    bad = false
+    session.send({ text: 'hi', attachments: [] })
+    const events = await collect(session, ['turn.started'])
+    expect(events.map((e) => e.type)).toEqual(['turn.started'])
+    await tick()
+    expect(processes).toHaveLength(2)
+    expect(processes[1]?.method('session/prompt')).toHaveLength(1)
+    await session.close()
+  })
+})
+
 describe('what Gemini is told about pictures', () => {
   const prompts = async (over: Parameters<typeof sessionWith>[0], messages: string[]) => {
     const { session, processes } = sessionWith({ ...over, answers: { 'session/prompt': () => ({ stopReason: 'end_turn' }) } })

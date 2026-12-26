@@ -6,7 +6,7 @@ import { BusyDot, TABS } from '@/app/TopBar'
 import { useUi } from '@/stores/ui'
 
 /**
- * The top bar of the small side window: the mark, the three modes as icons, the pin, and the way back to the full window, which sits
+ * The top bar of the small side window: the mark, the four modes as icons, the pin, and the way back to the full window, which sits
  * where the button that made the window small sits in the full one. The native window buttons are drawn over the right edge.
  */
 export function CompactHeader() {

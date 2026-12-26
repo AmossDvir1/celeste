@@ -1,0 +1,23 @@
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta http-equiv="Content-Security-Policy" content="default-src 'none'; style-src 'unsafe-inline'; script-src 'self'">
+<title>Speed test window</title>
+<style>
+  body { margin: 0; padding: 24px; font: 16px/1.4 "Segoe UI", sans-serif; background: #14161f; color: #e9ebf5; user-select: none; }
+  h1 { margin: 0 0 4px; font-size: 22px; }
+  #say { min-height: 24px; margin: 0 0 18px; color: #a9b0d0; }
+  #items { display: grid; grid-template-columns: 1fr 1fr; gap: 12px; }
+  button { padding: 18px; font: inherit; color: inherit; background: #232738; border: 1px solid #363c55; border-radius: 10px; text-align: left; }
+  button.on { background: #3a4a8c; border-color: #7f93ea; }
+  button.hit { outline: 3px solid #ffd479; }
+</style>
+</head>
+<body>
+<h1 id="title"></h1>
+<p id="say">Nothing here is real. This window only shows which button was clicked.</p>
+<div id="items"></div>
+<script src="window.js"></script>
+</body>
+</html>

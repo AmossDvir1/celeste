@@ -7,6 +7,7 @@ import { z } from 'zod'
 import { canOpenFile, formatBytes } from '@shared/produced'
 import { fileAddress, fileTitle, previewInfo, VIEWER_MAX_BYTES, type ViewerView } from '@shared/preview'
 import { serveViewer } from '../viewer/protocol'
+import { WebReader } from '../web/reader'
 import { CdpBridge, type BridgeTab } from './bridge'
 import {
   afterClosing,
@@ -124,7 +125,9 @@ const coreSchemas = {
   selectTab: z.object({ id }),
   closeTab: z.object({ id }),
   reveal: z.object({ chatId: id }),
-  openFile: z.object({ chatId: id, path })
+  openFile: z.object({ chatId: id, path }),
+  search: z.object({ words: z.string().min(1).max(300) }),
+  read: z.object({ url: z.string().min(1).max(2000) })
 }
 
 /** A short reason in plain words for a page that would not load. */
@@ -140,6 +143,7 @@ export function describeFailure(code: number, description: string, url: string):
 export class BrowserService {
   private host: BrowserWindow | null = null
   private ses: Session | null = null
+  private readonly web = new WebReader()
   private readonly tabs = new Map<string, Tab>()
   private readonly selected = new Map<string, string>()
   private chat: string | null = null
@@ -288,6 +292,11 @@ export class BrowserService {
         const { chatId, path: file } = coreSchemas.openFile.parse(raw)
         return this.openFile(chatId, file)
       }
+      // Out of sight, and with nothing of the person's: not in the browser that they see.
+      case 'search':
+        return this.web.search(coreSchemas.search.parse(raw).words, this.prefs.search)
+      case 'read':
+        return this.web.read(coreSchemas.read.parse(raw).url)
       default:
         throw new Error('Unknown browser call')
     }

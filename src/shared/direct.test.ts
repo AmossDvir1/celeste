@@ -1,5 +1,51 @@
-import { describe, expect, it } from 'vitest'
-import { DIRECT_MAX_FRAME, DIRECT_PIECE, Reassembler, pieces } from './direct'
+import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
+import { ADDRESS, DIRECT_MAX_FRAME, DIRECT_PIECE, gathered, outsideAddress, Reassembler, pieces } from './direct'
+
+describe('gathering addresses', () => {
+  beforeEach(() => void vi.useFakeTimers())
+  afterEach(() => void vi.useRealTimers())
+  const HOME = 'a=candidate:1 1 udp 1 10.0.0.2 5000 typ host'
+  const SEEN = 'a=candidate:2 1 udp 1 203.0.113.7 5000 typ srflx raddr 0.0.0.0'
+  const start = (enough: string | null) => {
+    const pc = { iceGatheringState: 'gathering', localDescription: { sdp: HOME }, onicegatheringstatechange: null as (() => void) | null }
+    let over = false
+    void gathered(pc, ADDRESS.mostMs, enough).then(() => (over = true))
+    const after = async (ms: number) => (await vi.advanceTimersByTimeAsync(ms), over)
+    return { pc, after }
+  }
+
+  it('which address matters depends on the servers that can be asked', () => {
+    expect(outsideAddress([])).toBeNull()
+    expect(outsideAddress([{ urls: ['stun:a:1'] }, { urls: 'stun:b:1' }])).toBe(' typ srflx')
+    expect(outsideAddress([{ urls: ['stun:a:1', 'turns:b:443'] }])).toBe(' typ relay')
+  })
+
+  it('waits for the address from outside on a slow computer, and not much longer', async () => {
+    const { pc, after } = start(' typ srflx')
+    expect(await after(7_000)).toBe(false)
+    pc.localDescription.sdp += '\n' + SEEN
+    expect(await after(ADDRESS.restMs - 1)).toBe(false)
+    expect(await after(102)).toBe(true)
+  })
+
+  it('does not take the address that was seen for the one that was lent', async () => {
+    const { pc, after } = start(' typ relay')
+    pc.localDescription.sdp += '\n' + SEEN
+    expect(await after(ADDRESS.mostMs - 1)).toBe(false)
+    expect(await after(1)).toBe(true)
+  })
+
+  it('ends with the gathering, or when it takes too long', async () => {
+    const ended = start(' typ srflx')
+    ended.pc.iceGatheringState = 'complete'
+    ended.pc.onicegatheringstatechange?.()
+    expect(await ended.after(0)).toBe(true)
+    const none = start(null)
+    none.pc.localDescription.sdp += '\n' + SEEN
+    expect(await none.after(ADDRESS.mostMs - 1)).toBe(false)
+    expect(await none.after(1)).toBe(true)
+  })
+})
 
 describe('frames over a data channel', () => {
   it('cuts a frame into pieces and puts it together again, even interleaved', () => {

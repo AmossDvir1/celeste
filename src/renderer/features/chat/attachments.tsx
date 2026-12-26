@@ -27,6 +27,30 @@ async function readDimensions(file: File): Promise<{ width: number; height: numb
   }
 }
 
+/** Saves files that were picked, dropped or pasted, next to the `have` that are there. `notice`: what was left out, and why. */
+export async function saveFiles(input: FileList | File[], have: number): Promise<{ saved: AttachmentInfo[]; notice: string | null }> {
+  const files = Array.from(input)
+  const room = Math.max(0, MAX_FILES - have)
+  const small = files.filter((f) => f.size <= MAX_BYTES)
+  const notice = small.length < files.length ? `Files over ${formatBytes(MAX_BYTES)} were skipped.` : small.length > room ? `You can attach up to ${MAX_FILES} files at once.` : null
+  try {
+    const saved = await Promise.all(
+      small.slice(0, room).map(async (f): Promise<AttachmentInfo> => {
+        const dims = f.type.startsWith('image/') ? await readDimensions(f) : null
+        return core.call('attachments.save', {
+          name: f.name || 'pasted-image.png',
+          mime: f.type || 'application/octet-stream',
+          data: await f.arrayBuffer(),
+          ...(dims ?? {})
+        })
+      })
+    )
+    return { saved, notice }
+  } catch {
+    return { saved: [], notice: 'That file could not be attached.' }
+  }
+}
+
 export interface AttachmentsApi {
   items: AttachmentInfo[]
   add: (files: FileList | File[]) => Promise<void>
@@ -47,35 +71,10 @@ export function useAttachments(draftKey: string): AttachmentsApi {
 
   const add = useCallback(
     async (input: FileList | File[]) => {
-      const files = Array.from(input)
-      if (files.length === 0) return
-      const have = useDrafts.getState().drafts[draftKey]?.attachments.length ?? 0
-      const room = Math.max(0, MAX_FILES - have)
-      const small = files.filter((f) => f.size <= MAX_BYTES)
-      const accepted = small.slice(0, room)
-      if (small.length < files.length) {
-        setNotice(`Files over ${formatBytes(MAX_BYTES)} were skipped.`)
-      } else if (small.length > room) {
-        setNotice(`You can attach up to ${MAX_FILES} files at once.`)
-      } else {
-        setNotice(null)
-      }
-      try {
-        const saved = await Promise.all(
-          accepted.map(async (f): Promise<AttachmentInfo> => {
-            const dims = f.type.startsWith('image/') ? await readDimensions(f) : null
-            return core.call('attachments.save', {
-              name: f.name || 'pasted-image.png',
-              mime: f.type || 'application/octet-stream',
-              data: await f.arrayBuffer(),
-              ...(dims ?? {})
-            })
-          })
-        )
-        useDrafts.getState().setAttachments(draftKey, (cur) => [...cur, ...saved])
-      } catch {
-        setNotice('That file could not be attached.')
-      }
+      if (!input.length) return
+      const { saved, notice: left } = await saveFiles(input, useDrafts.getState().drafts[draftKey]?.attachments.length ?? 0)
+      setNotice(left)
+      if (saved.length) useDrafts.getState().setAttachments(draftKey, (cur) => [...cur, ...saved])
     },
     [draftKey]
   )

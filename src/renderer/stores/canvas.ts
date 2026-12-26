@@ -1,15 +1,15 @@
 import { create } from 'zustand'
 import { chatNow } from '@/features/visuals/chat'
-import { useUi } from './ui'
+import { chatsOf, useUi } from './ui'
 
 /** The elements of a scene, kept without the library's own types: the library is only loaded when a drawing is needed. */
 export type Elements = readonly Record<string, unknown>[]
 
-/** Where the canvas belongs: the chat that is open, or the page where a new one starts. Null on the workflows screen. */
+/** Where the canvas belongs: the chat that is open, or the page where a new one starts. Null on the workflows and voice screens. */
 export function canvasTarget(): string | null {
-  const { mode } = useUi.getState()
-  if (mode === 'workflows') return null
-  return chatNow()?.id ?? `home:${mode}`
+  const mode = chatsOf(useUi.getState().mode)
+  if (!mode) return null
+  return chatNow()?.id ?? (mode === 'voice' ? null : `home:${mode}`)
 }
 
 /**

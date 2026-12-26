@@ -17,6 +17,8 @@ export interface WinRecord {
   /** The visible frame, in screen pixels. */
   bounds: Rect
   minimized: boolean
+  /** Whether it takes clicks: a window waits like this while its dialog is open. */
+  enabled: boolean
 }
 
 export interface WindowsApi {
@@ -33,10 +35,16 @@ export interface WindowsApi {
   idAt(p: Point): number
   /** One window by its handle, or null when it has gone. */
   byId(id: number): WinRecord | null
+  /**
+   * Whether a program runs as an administrator and Celeste does not. Windows then drops every click and key that Celeste sends there, and mostly does not
+   * even say so. False when Windows does not tell.
+   */
+  aboveUs(pid: number): boolean
   /** Brings a window to the front (and out of the taskbar if it was minimized). Whether it is in front now. */
   focus(id: number): boolean
   /** The field that has the keyboard: whether it takes a password and what it is called. Empty when the system cannot say. */
-  focusedField(): Inspection
+  /** `withValue`: also what is written in it now. */
+  focusedField(withValue?: boolean): Inspection
   /** The button or field under a point: what it is called. */
   elementAt(p: Point): Inspection
   /**
@@ -45,6 +53,8 @@ export interface WindowsApi {
    * At most `max`.
    */
   elementsOf(windowId: number, max?: number): UiElement[]
+  /** The taskbar, for `elementsOf`, or 0. */
+  taskbar?(): number
 }
 
 /** One thing in a window that can be pressed or typed into. */
@@ -55,6 +65,12 @@ export interface UiElement {
   /** In screen pixels. */
   bounds: Rect
   password?: boolean
+  /** A switch or a box to tick that is on or off now. Not there for anything else. */
+  on?: boolean
+  /** Only for a tab: whether it is the one that is open. */
+  open?: boolean
+  /** It takes text: a text field, or a search field that also opens a list, which Windows calls a dropdown. */
+  field?: true
 }
 
 /** The kinds of element worth listing, by their UI Automation control type. */
@@ -74,8 +90,14 @@ export const UIA_ROLES: Record<number, string> = {
   50031: 'split button'
 }
 
+/**
+ * What a tab is called without what the browser adds to it. Edge and Chrome say how much memory it uses ("Mail - Memory usage - 19.1 MB"), which is
+ * another number every few seconds, so the tab would have another name each time.
+ */
+export const tabName = (name: string): string => name.replace(/ - [^-]{2,40} - [\d.,]+\s*(?:[KMGT]B|[קמג]["״]ב)$/i, '')
+
 const GA_ROOT = 2
-const GA_ROOTOWNER = 3
+const GW_OWNER = 4
 const WS_EX_TOOLWINDOW = 0x80
 const WS_EX_TRANSPARENT = 0x20
 const DWMWA_EXTENDED_FRAME_BOUNDS = 9
@@ -93,6 +115,8 @@ const UIA_CREATE_OR_CONDITION_FROM_ARRAY = 30
 const UIACACHE_ADD_PROPERTY = 3
 const UIACACHE_PUT_ELEMENT_MODE = 11
 const UIAELEMENT_FIND_ALL_CACHED = 8
+const UIAELEMENT_PROPERTY = 10
+const UIAELEMENT_CACHED_PROPERTY = 12
 const UIAELEMENT_NAME = 23
 const UIAELEMENT_ISPASSWORD = 35
 const UIAELEMENT_CACHED_CONTROL_TYPE = 53
@@ -109,7 +133,13 @@ const PROP_NAME = 30005
 const PROP_IS_ENABLED = 30010
 const PROP_IS_PASSWORD = 30019
 const PROP_IS_OFFSCREEN = 30022
+const PROP_HAS_TEXT = 30040
+const PROP_VALUE = 30045
+const PROP_VALUE_IS_READONLY = 30046
+const PROP_IS_SELECTED = 30079
+const PROP_TOGGLE_STATE = 30086
 const VT_I4 = 3
+const VT_BSTR = 8
 const VT_BOOL = 11
 const VARIANT_TRUE = 0xffff
 
@@ -121,19 +151,23 @@ export function createWindowsApi(): WindowsApi {
   const kernel32 = koffi.load('kernel32.dll')
   const ole32 = koffi.load('ole32.dll')
   const oleaut32 = koffi.load('oleaut32.dll')
+  const advapi32 = koffi.load('advapi32.dll')
 
   const RECT = koffi.struct('CLWRECT', { left: 'int32', top: 'int32', right: 'int32', bottom: 'int32' })
   const POINT = koffi.struct('CLWPOINT', { x: 'int32', y: 'int32' })
   const CLWEnumProc = koffi.proto('bool __stdcall CLWEnumProc(intptr hwnd, intptr lparam)')
   const EnumWindows = user32.func('bool __stdcall EnumWindows(CLWEnumProc *cb, intptr lparam)')
+  const FindWindowW = user32.func('intptr __stdcall FindWindowW(str16 cls, str16 name)')
   const IsWindow = user32.func('bool __stdcall IsWindow(intptr h)')
   const IsWindowVisible = user32.func('bool __stdcall IsWindowVisible(intptr h)')
   const IsIconic = user32.func('bool __stdcall IsIconic(intptr h)')
+  const IsWindowEnabled = user32.func('bool __stdcall IsWindowEnabled(intptr h)')
   const ShowWindow = user32.func('bool __stdcall ShowWindow(intptr h, int cmd)')
   const GetWindowTextW = user32.func('int __stdcall GetWindowTextW(intptr h, _Out_ uint16 *buf, int max)')
   const GetWindowThreadProcessId = user32.func('uint32 __stdcall GetWindowThreadProcessId(intptr h, _Out_ uint32 *pid)')
   const GetWindowRect = user32.func('bool __stdcall GetWindowRect(intptr h, _Out_ CLWRECT *r)')
   const GetAncestor = user32.func('intptr __stdcall GetAncestor(intptr h, uint32 flags)')
+  const GetWindow = user32.func('intptr __stdcall GetWindow(intptr h, uint32 which)')
   const GetForegroundWindow = user32.func('intptr __stdcall GetForegroundWindow()')
   const SetForegroundWindow = user32.func('bool __stdcall SetForegroundWindow(intptr h)')
   const BringWindowToTop = user32.func('bool __stdcall BringWindowToTop(intptr h)')
@@ -145,6 +179,8 @@ export function createWindowsApi(): WindowsApi {
   const DwmInt = dwm.func('int32 __stdcall DwmGetWindowAttribute(intptr h, uint32 attr, _Out_ int32 *out, uint32 size)')
   const OpenProcess = kernel32.func('intptr __stdcall OpenProcess(uint32 access, bool inherit, uint32 pid)')
   const CloseHandle = kernel32.func('bool __stdcall CloseHandle(intptr h)')
+  const OpenProcessToken = advapi32.func('bool __stdcall OpenProcessToken(intptr process, uint32 access, _Out_ intptr *token)')
+  const GetTokenInformation = advapi32.func('bool __stdcall GetTokenInformation(intptr token, int32 what, _Out_ uint32 *out, uint32 size, _Out_ uint32 *used)')
   const QueryFullProcessImageNameW = kernel32.func('bool __stdcall QueryFullProcessImageNameW(intptr h, uint32 flags, _Out_ uint16 *buf, _Inout_ uint32 *size)')
 
   const text = (buf: Uint16Array, n: number) => String.fromCharCode(...buf.subarray(0, Math.max(0, n)))
@@ -163,18 +199,46 @@ export function createWindowsApi(): WindowsApi {
       CloseHandle(h)
     }
   }
+  const elevated = (pid: number): boolean => {
+    const h = OpenProcess(0x1000, false, pid) as number
+    if (!h) return false
+    const token = [0]
+    try {
+      if (!OpenProcessToken(h, 8, token)) return false // TOKEN_QUERY
+      const on = [0]
+      return !!GetTokenInformation(token[0], 20, on, 4, [0]) && on[0] !== 0 // TokenElevation
+    } finally {
+      if (token[0]) CloseHandle(token[0])
+      CloseHandle(h)
+    }
+  }
+  let weAre: boolean | undefined
   const frameOf = (h: number): Rect => {
     const f = { left: 0, top: 0, right: 0, bottom: 0 }
     // The visible frame, without the invisible border Windows adds round a window for resizing; the plain rectangle if it cannot say.
     if (DwmFrame(h, DWMWA_EXTENDED_FRAME_BOUNDS, f, 16) !== 0) GetWindowRect(h, f)
     return { x: f.left, y: f.top, width: f.right - f.left, height: f.bottom - f.top }
   }
+  /**
+   * The window a dialog belongs to, all the way up. Not GetAncestor: that one misses a dialog without the style WS_POPUP, which many programs open.
+   * Owners that nobody can see are left out: some programs hang all their windows on one of those, and then every window would belong to it.
+   */
+  const ownerOf = (h: number): number => {
+    let top = h
+    for (let i = 0; i < 8; i++) {
+      const up = GetWindow(top, GW_OWNER) as number
+      if (!up || !IsWindowVisible(up)) return top
+      const f = frameOf(up)
+      if (f.width < 2 || f.height < 2) return top
+      top = up
+    }
+    return top
+  }
   const record = (h: number): WinRecord | null => {
     if (!h || !IsWindow(h)) return null
     const pid = [0]
     GetWindowThreadProcessId(h, pid)
-    const owner = (GetAncestor(h, GA_ROOTOWNER) as number) || h
-    return { id: h, ownerId: owner, pid: pid[0] as number, title: titleOf(h), app: appName(exeOf(pid[0] as number)), bounds: frameOf(h), minimized: !!IsIconic(h) }
+    return { id: h, ownerId: ownerOf(h), pid: pid[0] as number, title: titleOf(h), app: appName(exeOf(pid[0] as number)), bounds: frameOf(h), minimized: !!IsIconic(h), enabled: !!IsWindowEnabled(h) }
   }
 
   const list = (all = false): WinRecord[] => {
@@ -223,6 +287,7 @@ export function createWindowsApi(): WindowsApi {
   const PFindAllCached = koffi.proto('int32 __stdcall FindAllBuildCache(void *self, int32 scope, void *cond, void *request, _Out_ void **out)')
   koffi.struct('CLWVARIANT', { vt: 'uint16', r1: 'uint16', r2: 'uint16', r3: 'uint16', val: 'int64', pad: 'int64' })
   const PCondition = koffi.proto('int32 __stdcall CreatePropertyCondition(void *self, int32 property, CLWVARIANT value, _Out_ void **out)')
+  const PGetProperty = koffi.proto('int32 __stdcall GetCachedPropertyValue(void *self, int32 property, _Out_ CLWVARIANT *out)')
   const PAnd = koffi.proto('int32 __stdcall CreateAndCondition(void *self, void *a, void *b, _Out_ void **out)')
   const POr = koffi.proto('int32 __stdcall CreateOrConditionFromNativeArray(void *self, void **list, int32 count, _Out_ void **out)')
   const PSetInt = koffi.proto('int32 __stdcall SetInt(void *self, int32 value)')
@@ -262,13 +327,16 @@ export function createWindowsApi(): WindowsApi {
     }
     return { password: r1 === 0 ? pw[0] !== 0 : undefined, label: label || undefined }
   }
-  const withElement = (get: (a: unknown, out: unknown[]) => number): Inspection => {
+  const withElement = (get: (a: unknown, out: unknown[]) => number, withValue = false): Inspection => {
     try {
       const a = uia()
       const out: unknown[] = [null]
       if (get(a, out) !== 0 || !out[0]) return {}
       try {
-        return describe(out[0])
+        const info = describe(out[0])
+        // What is in a password field is not read at all.
+        const value = withValue && info.password === false ? valueOf(out[0]) : undefined
+        return value === undefined ? info : { ...info, value }
       } finally {
         slot(out[0], RELEASE, PRelease)(out[0])
       }
@@ -299,9 +367,33 @@ export function createWindowsApi(): WindowsApi {
     const usable = both(is(PROP_IS_OFFSCREEN, VT_BOOL, 0), is(PROP_IS_ENABLED, VT_BOOL, VARIANT_TRUE))
     const which = both(both(made(slot(a, UIA_CONTROL_VIEW_CONDITION, PGetFocused)(a, out)), role), usable)
     const facts = made(slot(a, UIA_CREATE_CACHE_REQUEST, PGetFocused)(a, out))
-    for (const property of [PROP_BOUNDING_RECT, PROP_CONTROL_TYPE, PROP_NAME, PROP_IS_PASSWORD]) slot(facts, UIACACHE_ADD_PROPERTY, PSetInt)(facts, property)
+    for (const property of [PROP_BOUNDING_RECT, PROP_CONTROL_TYPE, PROP_NAME, PROP_IS_PASSWORD, PROP_IS_SELECTED, PROP_TOGGLE_STATE, PROP_VALUE_IS_READONLY, PROP_HAS_TEXT]) slot(facts, UIACACHE_ADD_PROPERTY, PSetInt)(facts, property)
     slot(facts, UIACACHE_PUT_ELEMENT_MODE, PSetInt)(facts, 0) // only the facts, no line back to each element
     return (asking = { which, facts })
+  }
+  /** 0 is off and 1 is on. Everything that is no switch says 2, "neither", and so does a box that is ticked for a part of a list only. */
+  const isOn = (el: unknown): boolean | undefined => {
+    const value = { vt: 0, r1: 0, r2: 0, r3: 0, val: 0, pad: 0 }
+    if ((slot(el, UIAELEMENT_CACHED_PROPERTY, PGetProperty)(el, PROP_TOGGLE_STATE, value) as number) !== 0 || value.vt !== VT_I4) return undefined
+    const state = Number(BigInt(value.val) & 0xffffffffn)
+    return state === 0 ? false : state === 1 ? true : undefined
+  }
+  const isTrue = (el: unknown, property: number): boolean | undefined => {
+    const value = { vt: 0, r1: 0, r2: 0, r3: 0, val: 0, pad: 0 }
+    if ((slot(el, UIAELEMENT_CACHED_PROPERTY, PGetProperty)(el, property, value) as number) !== 0 || value.vt !== VT_BOOL) return undefined
+    return (BigInt(value.val) & 0xffffn) !== 0n
+  }
+  /** Whether text can be put in it. A list to choose from says that it is not locked either, but it has no text of its own. */
+  const takesText = (el: unknown, role: string): boolean => isTrue(el, PROP_VALUE_IS_READONLY) === false && (role === 'text field' || isTrue(el, PROP_HAS_TEXT) === true)
+  /** What is written in a field now, or undefined when the program does not say. */
+  const valueOf = (el: unknown): string | undefined => {
+    const value = { vt: 0, r1: 0, r2: 0, r3: 0, val: 0, pad: 0 }
+    if ((slot(el, UIAELEMENT_PROPERTY, PGetProperty)(el, PROP_VALUE, value) as number) !== 0 || value.vt !== VT_BSTR) return undefined
+    const at = BigInt(value.val)
+    if (!at) return ''
+    const text = koffi.decode(at, 'char16_t', -1) as string
+    SysFreeString(at)
+    return text
   }
   const elementsOf = (windowId: number, max = 200): UiElement[] => {
     const a = uia()
@@ -327,11 +419,17 @@ export function createWindowsApi(): WindowsApi {
           if ((slot(el, UIAELEMENT_CACHED_BOUNDING_RECT, PGetRect)(el, r) as number) !== 0) continue
           if (r.right - r.left < 2 || r.bottom - r.top < 2) continue
           const info = describe(el, UIAELEMENT_CACHED_ISPASSWORD, UIAELEMENT_CACHED_NAME)
+          const on = isOn(el)
+          const field = !info.password && (role === 'text field' || role === 'dropdown') && takesText(el, role)
+          const name = (info.label ?? '').replace(/\s+/g, ' ').trim()
           out.push({
             role: info.password ? 'password field' : role,
-            name: info.password ? '' : (info.label ?? '').replace(/\s+/g, ' ').trim().slice(0, 120),
+            name: info.password ? '' : (role === 'tab' ? tabName(name) : name).slice(0, 120),
             bounds: { x: r.left, y: r.top, width: r.right - r.left, height: r.bottom - r.top },
-            ...(info.password ? { password: true } : {})
+            ...(info.password ? { password: true } : {}),
+            ...(on === undefined ? {} : { on }),
+            ...(role === 'tab' ? { open: isTrue(el, PROP_IS_SELECTED) === true } : {}),
+            ...(field ? { field: true as const } : {})
           })
         } finally {
           release(el)
@@ -357,6 +455,8 @@ export function createWindowsApi(): WindowsApi {
     },
     idAt,
     byId: (id) => record(id),
+    taskbar: () => Number(FindWindowW('Shell_TrayWnd', null)) || 0,
+    aboveUs: (pid) => !(weAre ??= elevated(process.pid)) && elevated(pid),
     focus: (id) => {
       if (!IsWindow(id)) return false
       if (IsIconic(id)) ShowWindow(id, 9) // SW_RESTORE
@@ -373,7 +473,7 @@ export function createWindowsApi(): WindowsApi {
       }
       return topLevel(GetForegroundWindow() as number) === (GetAncestor(id, GA_ROOT) as number || id)
     },
-    focusedField: () => withElement((a, out) => slot(a, UIA_GET_FOCUSED_ELEMENT, PGetFocused)(a, out) as number),
+    focusedField: (withValue = false) => withElement((a, out) => slot(a, UIA_GET_FOCUSED_ELEMENT, PGetFocused)(a, out) as number, withValue),
     elementAt: (p) => withElement((a, out) => slot(a, UIA_ELEMENT_FROM_POINT, PElementFromPoint)(a, { x: Math.round(p.x), y: Math.round(p.y) }, out) as number)
   }
 }

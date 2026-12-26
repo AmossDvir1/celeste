@@ -1,4 +1,4 @@
-import { BrowserWindow, screen } from 'electron'
+import { BrowserWindow, screen, type Display } from 'electron'
 import { DESKTOP_HOTKEY, describeScope, PAUSED_MOUSE, type DesktopBarState } from '@shared/desktop'
 
 /*
@@ -65,7 +65,22 @@ const BORDER = `<!doctype html><html><head><meta charset="utf-8"><style>
 const BAR_HEIGHT = 172
 const BAR_HEIGHT_PAUSED = 232
 
-const dataUrl = (html: string) => `data:text/html;charset=utf-8,${encodeURIComponent(html)}`
+export const dataUrl = (html: string) => `data:text/html;charset=utf-8,${encodeURIComponent(html)}`
+
+const common = { frame: false, show: false, focusable: false, skipTaskbar: true, resizable: false, minimizable: false, maximizable: false, hasShadow: false } as const
+const web = { sandbox: true, contextIsolation: true, nodeIntegration: false, devTools: false } as const
+
+/** The border round the screen for as long as somebody controls it. Every click goes through it. */
+export async function openBorder(display: Display, page = BORDER): Promise<BrowserWindow> {
+  const { x, y, width, height } = display.bounds
+  const border = new BrowserWindow({ ...common, x, y, width, height, transparent: true, webPreferences: web })
+  border.setIgnoreMouseEvents(true)
+  border.setAlwaysOnTop(true, 'screen-saver')
+  border.setContentProtection(true)
+  await border.loadURL(dataUrl(page))
+  border.showInactive()
+  return border
+}
 
 export class ControlBar {
   private bar: BrowserWindow | null = null
@@ -102,16 +117,7 @@ export class ControlBar {
   private async open(): Promise<void> {
     const display = screen.getPrimaryDisplay()
     const area = display.workArea
-    const common = { frame: false, show: false, focusable: false, skipTaskbar: true, resizable: false, minimizable: false, maximizable: false, hasShadow: false } as const
-    const web = { sandbox: true, contextIsolation: true, nodeIntegration: false, devTools: false } as const
-
-    const border = new BrowserWindow({ ...common, x: display.bounds.x, y: display.bounds.y, width: display.bounds.width, height: display.bounds.height, transparent: true, webPreferences: web })
-    border.setIgnoreMouseEvents(true)
-    border.setAlwaysOnTop(true, 'screen-saver')
-    border.setContentProtection(true)
-    await border.loadURL(dataUrl(BORDER))
-    border.showInactive()
-    this.border = border
+    this.border = await openBorder(display)
 
     const width = 520
     const bar = new BrowserWindow({ ...common, x: Math.round(area.x + (area.width - width) / 2), y: area.y + 12, width, height: BAR_HEIGHT, webPreferences: web })

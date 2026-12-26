@@ -1,7 +1,6 @@
 import { afterEach, describe, expect, it } from 'vitest'
-import type { CorePush } from '@shared/api'
-import { LABEL, open, seal, sessionKey, type PhonePairRequest, type PhoneCancelPush, type PhoneRequestPush, type SealedReply } from '@shared/phone'
-import { PhoneLink, pair, type LinkState, type PhonePairing } from '@shared/phone-client'
+import { LABEL, open, seal, sessionKey, type PhonePairRequest, type SealedReply } from '@shared/phone'
+import { PhoneLink, pair, type LinkState, type PhonePairing, type Push } from '@shared/phone-client'
 import { PhoneBridge, isPrivate } from './bridge'
 
 function makeBridge(opts: { answer?: (r: PhonePairRequest, b: PhoneBridge) => void } = {}) {
@@ -153,7 +152,7 @@ describe('phone bridge', () => {
 
   it('streams the pushes a phone may see, sealed, in order', async () => {
     const { pairing, bridge } = await paired()
-    const got: (CorePush | PhoneRequestPush | PhoneCancelPush)[] = []
+    const got: Push[] = []
     const states: LinkState[] = []
     const stop = new PhoneLink(pairing).listen((p) => got.push(p), (s) => states.push(s))
     await waitFor(() => states.includes('connected'))
@@ -170,6 +169,28 @@ describe('phone bridge', () => {
     stop()
   })
 
+  it('tells each phone how it is with the remote, and each only what is meant for it', async () => {
+    const t = await paired()
+    const second = await pair(t.base, 'Second', () => undefined)
+    const got: Record<string, unknown[]> = {}
+    const stops = [t.pairing, second].map((p) => {
+      const mine: unknown[] = (got[p.phoneId] = [])
+      return new PhoneLink(p).listen((push) => mine.push(push), () => undefined)
+    })
+    await waitFor(() => t.bridge.listening().length === 2)
+    t.bridge.tellRemote((id) => ({ on: true, mine: id === second.phoneId, by: 'Second' }))
+    await waitFor(() => Object.values(got).every((g) => g.length === 1))
+    expect(got[second.phoneId]).toEqual([{ type: 'remote', now: { on: true, mine: true, by: 'Second' } }])
+    expect(got[t.pairing.phoneId]).toEqual([{ type: 'remote', now: { on: true, mine: false, by: 'Second' } }])
+    // Its voice too, in the order in which it was said.
+    const said = [1, 2, 3].map((at) => ({ type: 'remoteVoice' as const, at, sound: 'gICA' }))
+    for (const piece of said) t.bridge.speak(second.phoneId, piece)
+    await waitFor(() => got[second.phoneId]?.length === 4)
+    expect(got[second.phoneId]?.slice(1)).toEqual(said)
+    expect(got[t.pairing.phoneId]).toHaveLength(1)
+    for (const stop of stops) stop()
+  })
+
   it('answers nothing but the install page, hello and pairing to a phone that is not paired', async () => {
     const t = await started()
     expect((await fetch(`${t.base}/hello`)).status).toBe(200)
@@ -181,7 +202,7 @@ describe('phone bridge', () => {
 
   it('starts the stream again when it goes quiet past the pings, and pushes reach the new one', async () => {
     const { pairing, bridge } = await paired()
-    const got: (CorePush | PhoneRequestPush | PhoneCancelPush)[] = []
+    const got: Push[] = []
     const states: LinkState[] = []
     // The bridge pings every 20 s: a phone that expects to hear something every 300 ms takes the line for dead.
     const stop = new PhoneLink(pairing, { silentMs: 300 }).listen((p) => got.push(p), (s) => states.push(s))
@@ -196,7 +217,7 @@ describe('phone bridge', () => {
 
   it('opens a new stream at once when asked, without going offline, and pushes reach it', async () => {
     const { pairing, bridge } = await paired()
-    const got: (CorePush | PhoneRequestPush | PhoneCancelPush)[] = []
+    const got: Push[] = []
     const states: LinkState[] = []
     const link = new PhoneLink(pairing)
     const stop = link.listen((p) => got.push(p), (s) => states.push(s))

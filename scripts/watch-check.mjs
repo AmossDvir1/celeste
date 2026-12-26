@@ -15,7 +15,7 @@ const require = createRequire(import.meta.url)
 
 // 1. The module under test, bundled the way the app bundles it (Electron and Node left outside).
 const bundle = join(work, 'watch.bundle.mjs')
-const built = spawnSync(process.execPath, [join(root, 'node_modules', 'rolldown', 'bin', 'cli.mjs'), join(root, 'src', 'main', 'desktop', 'watch.ts'), '--format', 'esm', '--platform', 'node', '--external', 'electron', '--file', bundle], { encoding: 'utf8' })
+const built = spawnSync(process.execPath, [join(root, 'node_modules', 'rolldown', 'bin', 'cli.mjs'), join(root, 'src', 'main', 'desktop', 'watch.ts'), '--format', 'esm', '--platform', 'node', '--external', 'electron', '--tsconfig', join(root, 'tsconfig.node.json'), '--file', bundle], { encoding: 'utf8' })
 if (built.status !== 0) {
   console.error(built.stdout + built.stderr)
   process.exit(1)
@@ -26,14 +26,14 @@ writeFileSync(join(work, 'phone.html'), '<!doctype html><meta charset="utf-8"><t
 writeFileSync(
   join(work, 'main.mjs'),
   `
-import { app, BrowserWindow } from 'electron'
+import { app, BrowserWindow, screen } from 'electron'
 import { join } from 'node:path'
 import { WatchService } from ${JSON.stringify('file:///' + bundle.replace(/\\/g, '/'))}
 
 const log = (k, v) => console.log('RESULT ' + k + ' ' + JSON.stringify(v))
 // Not awaited at the top level: Electron waits for this file to finish loading before it says it is ready.
 app.whenReady().then(async () => {
-const gate = { blockedNow: false, ready: () => null, blocked: () => gate.blockedNow }
+const gate = { blockedNow: false, maskNow: null, ready: () => null, blocked: () => gate.blockedNow, mask: () => gate.maskNow }
 const svc = new WatchService(gate)
 // Something moving on the screen, or the video of a still screen would send almost nothing (which is right, but proves little).
 const mover = new BrowserWindow({ x: 40, y: 40, width: 360, height: 240, frame: false, focusable: false, skipTaskbar: true, alwaysOnTop: true, webPreferences: { sandbox: true } })
@@ -85,6 +85,28 @@ await new Promise((r) => setTimeout(r, 1200))
 const back = await sample(1500)
 log('unblocked', back)
 
+// Only one window may be seen: the moving one. Then it is all that is sent.
+svc.stop('phone-1')
+const { width, height } = screen.getPrimaryDisplay().size
+const scale = screen.getPrimaryDisplay().scaleFactor
+const px = (r) => Object.fromEntries(Object.entries(r).map(([k, v]) => [k, Math.round(v * scale)]))
+gate.maskNow = { screen: px({ x: 0, y: 0, width, height }), layers: [{ ...px({ x: 0, y: 0, width, height }), show: false }, { ...px(mover.getBounds()), show: true }] }
+const offer2 = await run(\`(async () => {
+  pc.close()
+  pc = window.pc = new RTCPeerConnection({ iceServers: [] })
+  pc.addTransceiver('video', { direction: 'recvonly' })
+  pc.ontrack = (e) => { v.srcObject = e.streams[0] || new MediaStream([e.track]); v.play().catch(() => {}) }
+  await pc.setLocalDescription(await pc.createOffer())
+  await new Promise((r) => { if (pc.iceGatheringState === 'complete') return r(); pc.onicegatheringstatechange = () => pc.iceGatheringState === 'complete' && r(); setTimeout(r, 3000) })
+  return pc.localDescription.sdp
+})()\`)
+const answer2 = await svc.start('phone-1', offer2, [])
+await run('pc.setRemoteDescription({ type: "answer", sdp: ' + JSON.stringify(answer2) + ' })')
+log('oneWindow', await sample(3000))
+gate.maskNow = { ...gate.maskNow, layers: gate.maskNow.layers.slice(0, 1) }
+await new Promise((r) => setTimeout(r, 1200))
+log('noWindow', await sample(1200))
+
 svc.stop('phone-1')
 mover.destroy()
 phone.destroy()
@@ -111,9 +133,13 @@ const check = (name, ok, detail = '') => {
 }
 check('the computer answers a phone’s offer with video', r.answerIsSdp === true)
 check('video arrives and is decoded', r.live?.frames > 20 && r.live?.w > 200 && r.live?.h > 100, r.live ? `${(r.live.frames / 6).toFixed(1)} fps, ${r.live.w}x${r.live.h}, ${r.live.state}` : 'no result')
+check('in its full size, so it can be read when it fills a phone', r.live?.w >= 1200, r.live ? `${r.live.w}x${r.live.h}` : '')
 check('it shows the screen (not black)', r.live?.max > 8, r.live ? `brightest pixel ${r.live.max}` : '')
 check('it goes black while a never-listed window is on the screen', r.blocked?.max <= 2, r.blocked ? `brightest pixel ${r.blocked.max}` : '')
 check('and comes back when it is gone', r.unblocked?.max > 8, r.unblocked ? `brightest pixel ${r.unblocked.max}` : '')
+const one = r.oneWindow
+check('with one window allowed, that is all that is sent', one?.max > 8 && Math.abs(one.w / one.h - 360 / 240) < 0.05, one ? `${one.w}x${one.h}, brightest pixel ${one.max}` : 'no result')
+check('and black when that window is gone', r.noWindow?.max <= 2, r.noWindow ? `${r.noWindow.w}x${r.noWindow.h}, brightest pixel ${r.noWindow.max}` : 'no result')
 check('it stops', r.stopped === true)
 if (failed) console.error('\n' + out)
 process.exit(failed ? 1 : 0)
