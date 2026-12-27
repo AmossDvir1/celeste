@@ -46,6 +46,7 @@ import { WorkflowService } from './workflows/service'
 import { CombinedTools, WorkflowTools } from './workflows/tools'
 import { DesktopControl } from './desktop/control'
 import { MainDesktopHost } from './desktop/main-host'
+import { VOICE_TEXT } from '@shared/voice'
 import { VoiceService } from './voice/service'
 import { MainBrowserHost } from './browser/main-host'
 import { BrowserTools } from './browser/tools'
@@ -495,6 +496,16 @@ async function start(): Promise<void> {
     },
     speak: (phone, piece) => phoneRef?.speak(phone, piece),
     helper: () => remoteHelper(api as CoreApi),
+    // A phone can be controlled too (section 7.2). It asks the person there, with a card of its own.
+    phones: {
+      list: () => (phoneRef?.reachable() ?? []).map(({ id, name }) => ({ id, name })),
+      ask: async (phone, go) => {
+        const r = await (phoneRef as PhoneBridge).ask(phone, 'control_voice', { go, computer: hostname() }, 'voice', 180_000, go)
+        // That is all an older app says about something that it does not know.
+        return r.ok ? null : /^This phone cannot do that\.?$/.test(r.text) ? VOICE_TEXT.phoneOld : r.text
+      },
+      withdraw: (go, why) => phoneRef?.withdraw(go, why)
+    },
     // A big task runs in a chat like any other: it can be read there, gone on with, and stopped.
     chats: {
       create: (input, ready) => (ready && (service as SessionService).show(ready, input.title) ? ready : (service as SessionService).api['sessions.create'](input).id),

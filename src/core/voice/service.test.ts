@@ -1,12 +1,13 @@
 import { afterEach, describe, expect, it } from 'vitest'
 import type { DesktopBarState, NamedThing, WindowInfo } from '@shared/desktop'
 import type { AttachmentInfo } from '@shared/agent'
-import { fromB64, toB64, type PhoneTalk, type PhoneVoicePush } from '@shared/phone'
+import { fromB64, toB64, type PhoneRemoteAsk, type PhoneTalk, type PhoneVoicePush } from '@shared/phone'
 import { VOICE_LIMITS, VOICE_TEXT, type EarHow, type VoiceAsk, type VoiceAnswer, type VoiceHelper, type VoiceNow, type VoiceQuestion, type VoiceTalk } from '@shared/voice'
 import type { CreateSessionInput } from '@shared/api'
 import { DesktopControl, type DesktopHost } from '../desktop/control'
 import { startGemini, type StandInGemini, type StandInOptions, type Step } from '../testing/gemini-live'
-import { VoiceService, type VoiceChats, type VoiceServiceDeps } from './service'
+import { StandInPhone } from '../testing/phone-screen'
+import { VoiceService, type VoiceChats, type VoicePhones, type VoiceServiceDeps } from './service'
 
 // Everything in Core together: the start, the real connection to a stand-in for Google, the rules, and the desktop control the presses go through.
 // Only the computer itself is stood in for.
@@ -137,6 +138,8 @@ let spoken: ({ phone: string } & PhoneVoicePush)[]
 let allowed: boolean
 let locked: boolean
 let who: { helper: VoiceHelper; vendor: string } | null
+/** The phones that can be controlled themselves. */
+let phones: VoicePhones | undefined
 const asks = (q: VoiceQuestion | null) => {
   question = q
   desktop.questions('chat-1')
@@ -174,10 +177,11 @@ async function setUp(steps: Step[] | Partial<StandInOptions> = [], never: string
     now.push(n)
     if (changes.at(-1) !== n.on) changes.push(n.on)
   }
-  return new VoiceService({ desktop, host: { ...computer.host, locked: async () => locked }, helper: async () => who, chats, never: () => never, key: async () => key, talk: () => talk, setTalk: (patch) => void Object.assign(talk, patch), limits, changed, speak: (phone, piece) => void spoken.push({ phone, ...piece }), clock: () => 'noon', url: google.url })
+  return new VoiceService({ desktop, host: { ...computer.host, locked: async () => locked }, helper: async () => who, chats, ...(phones ? { phones } : {}), never: () => never, key: async () => key, talk: () => talk, setTalk: (patch) => void Object.assign(talk, patch), limits, changed, speak: (phone, piece) => void spoken.push({ phone, ...piece }), clock: () => 'noon', url: google.url })
 }
 afterEach(async () => {
   for (let i = 0; i < 2; i++) desktop.stop('The test is over.')
+  phones = undefined
   await google?.stop()
 })
 const window = { kind: 'window', windowId: 7 } as const
@@ -792,7 +796,7 @@ describe('a question of the assistant', () => {
 describe('a phone as the remote', () => {
   const s24 = { id: 'p1', name: 'Galaxy S24' }
   const other = { id: 'p2', name: 'Old phone' }
-  const from = async (steps: Step[] | Partial<StandInOptions> = [], where: VoiceAsk['where'] = window, limits: VoiceServiceDeps['limits'] = {}, more: { aloud?: boolean; how?: VoiceTalk } = {}) => {
+  const from = async (steps: Step[] | Partial<StandInOptions> = [], where: PhoneRemoteAsk['where'] = window, limits: VoiceServiceDeps['limits'] = {}, more: { aloud?: boolean; how?: VoiceTalk } = {}) => {
     const voice = await setUp(steps, [], more.how ?? { how: 'free' }, limits)
     await voice.remote.begin(s24, { where, minutes: 20, ...(more.aloud === undefined ? {} : { aloud: more.aloud }) })
     return voice
@@ -1203,6 +1207,215 @@ describe('a phone as the remote', () => {
     await voice.remote.begin(s24, { where: screen, minutes: 20 })
     await until(() => !desktop.active())
     expect(seen(voice).ended).toBe(VOICE_TEXT.idle)
+  })
+})
+
+describe('a phone that is controlled', () => {
+  const s24 = { id: 'p1', name: 'Galaxy S24' }
+  let phone: StandInPhone | undefined
+  let withdrawn: string[]
+  const there = (change: (p: StandInPhone) => void) => (p: StandInPhone) => {
+    p.apps = { Home: [{ name: 'Phone' }], Music: [{ name: 'Library' }, { name: 'Send' }] }
+    p.taps = { Library: () => p.show('Music', [{ name: 'Jazz' }]), Jazz: () => p.show('Music', [{ name: 'Shuffle play' }]) }
+    change(p)
+  }
+  /** The person says yes on the phone, unless `answer` says something else. */
+  const paired = (voice: () => VoiceService, change: (p: StandInPhone) => void = () => undefined, answer: () => Promise<string | null> = async () => null): VoicePhones => ({
+    list: () => [s24],
+    ask: async (_phone, go) => {
+      const no = await answer()
+      if (no) return no
+      phone = new StandInPhone(go, (ask) => voice().remote.hands('p1', ask))
+      there(change)(phone)
+      void phone.run()
+      return null
+    },
+    withdraw: (go) => void withdrawn.push(go)
+  })
+  const onPhone = { text: '', where: { kind: 'phone', phoneId: 'p1' }, minutes: 60 } as const
+  const quickly = { graceMs: 0, meetMs: 300 }
+  const three: Step[] = [{ calls: [{ name: 'open', args: { program: 'Music' } }, { name: 'click', args: { buttons: ['Library', 'Jazz', 'Shuffle play'] } }] }, { talk: 0 }]
+  const start = async (steps: Step[], change?: (p: StandInPhone) => void, answer?: () => Promise<string | null>) => {
+    let voice: VoiceService | undefined
+    withdrawn = []
+    phones = paired(() => voice as VoiceService, change, answer)
+    voice = await setUp(steps, [], { how: 'write' }, quickly)
+    return voice
+  }
+  afterEach(() => {
+    phone?.vanish()
+    phone = undefined
+  })
+
+  it('one sentence opens an app and taps three things in it, one after the other, and nothing is touched here', async () => {
+    const voice = await start(three)
+    expect(voice.api['voice.phones']()).toEqual([s24])
+    await voice.api['voice.begin'](onPhone)
+    expect(computer.bars.at(-1)?.scope).toEqual({ kind: 'phone', name: 'Galaxy S24' })
+    expect(voice.api['voice.now']()).toMatchObject({ on: true })
+    voice.api['voice.say']('shuffle my jazz')
+    await until(() => computer.voice()?.kind === 'done')
+    expect(phone?.did).toEqual(['open Music', 'tap Library', 'tap Jazz', 'tap Shuffle play'])
+    expect(computer.voice()).toMatchObject({ done: ['opened Music', 'Library', 'Jazz', 'Shuffle play'] })
+    expect([computer.pressed, computer.opened, chats.begun, chats.prepared]).toEqual([[], [], [], []])
+    const [question] = google?.conversations[0]?.questions ?? []
+    expect(question?.text).toContain('In front: Home')
+    expect(google?.conversations[0]?.results[0]?.text).toContain('Opened Music.')
+  }, 15_000)
+
+  it('what is further down in a list is looked for there, and nobody asks Gemini again for that', async () => {
+    const voice = await start([{ click: ['Display'] }, { talk: 0 }], (p) => {
+      p.show('Settings', [{ name: 'Network' }, { name: 'Battery' }])
+      p.below = [[{ name: 'Battery' }, { name: 'Sound' }], [{ name: 'Display', more: 'Dark theme' }]]
+    })
+    await voice.api['voice.begin'](onPhone)
+    voice.api['voice.say']('open the display settings')
+    await until(() => computer.voice()?.kind === 'done')
+    expect(phone?.did).toEqual(['tap Display'])
+    expect(google?.conversations[0]?.results.map((r) => r.text)).toHaveLength(1)
+  }, 15_000)
+
+  it('a name that is nowhere in the list: Gemini is told what else is in it, and that is found further up again', async () => {
+    const voice = await start([{ click: ['Night mode'] }, { click: ['Network'] }, { talk: 0 }], (p) => {
+      p.show('Settings', [{ name: 'Network' }, { name: 'Battery' }])
+      p.below = [[{ name: 'Battery' }, { name: 'Sound' }], [{ name: 'About' }]]
+    })
+    await voice.api['voice.begin'](onPhone)
+    voice.api['voice.say']('night mode')
+    await until(() => phone?.did.length === 1)
+    expect(google?.conversations[0]?.results[0]?.text).toContain('There is no button “Night mode” on this screen. The same list also has: Network · Battery · Sound.')
+    expect(phone?.did).toEqual(['tap Network'])
+  }, 15_000)
+
+  it('Send is asked about at the computer, and a no leaves it alone', async () => {
+    const voice = await start([{ click: ['Send'] }, { talk: 0 }], (p) => (p.front = 'Music'))
+    await voice.api['voice.begin'](onPhone)
+    voice.api['voice.say']('send it')
+    await until(() => computer.voice()?.kind === 'asking')
+    expect(computer.voice()).toMatchObject({ label: 'Send' })
+    voice.hear({ what: 'no' })
+    await until(() => computer.voice()?.kind !== 'asking')
+    expect(phone?.did).toEqual([])
+    voice.api['voice.say']('send it')
+    await until(() => computer.voice()?.kind === 'asking')
+    await sleep(600) // an answer right after another one does not count
+    voice.hear({ what: 'yes' })
+    await until(() => computer.voice()?.kind === 'done')
+    expect(phone?.did).toEqual(['tap Send'])
+  }, 15_000)
+
+  it('a key of the phone', async () => {
+    const voice = await start([{ call: 'press_keys', args: { keys: 'back', times: 2 } }, { talk: 0 }])
+    await voice.api['voice.begin'](onPhone)
+    voice.api['voice.say']('go back twice')
+    await until(() => computer.voice()?.kind === 'done')
+    expect(phone?.did).toEqual(['back x2'])
+  }, 15_000)
+
+  it('without a yes on the phone nothing begins, and it says why', async () => {
+    const voice = await start([], undefined, async () => 'The person said no on the phone.')
+    await expect(voice.api['voice.begin'](onPhone)).rejects.toThrow('The person said no on the phone.')
+    expect(voice.api['voice.now']().on).toBe(false)
+    expect(computer.bars.filter(Boolean)).toEqual([])
+    phones = undefined
+  })
+
+  it('Stop while the phone still asks takes the question back there', async () => {
+    let answer: (why: string | null) => void = () => undefined
+    const voice = await start([], undefined, () => new Promise((resolve) => (answer = resolve)))
+    const begins = voice.api['voice.begin'](onPhone)
+    await until(() => (voice.api['voice.stop'](), withdrawn.length > 0))
+    answer(VOICE_TEXT.stoppedAsking)
+    await expect(begins).rejects.toThrow(VOICE_TEXT.stoppedAsking)
+  })
+
+  it('needs a key, a phone that is there, and the switch for this computer', async () => {
+    const voice = await start([])
+    await expect(voice.api['voice.begin']({ ...onPhone, where: { kind: 'phone', phoneId: 'p9' } })).rejects.toThrow(VOICE_TEXT.phoneAway)
+    key = null
+    await expect(voice.api['voice.begin'](onPhone)).rejects.toThrow(VOICE_TEXT.noKey)
+    key = KEY
+    allowed = false
+    await expect(voice.api['voice.begin'](onPhone)).rejects.toThrow()
+  })
+
+  it('Stop on the phone ends it here, and Stop here ends it on the phone', async () => {
+    const voice = await start(three)
+    await voice.api['voice.begin'](onPhone)
+    phone?.stop()
+    await until(() => !voice.api['voice.now']().on)
+    expect(computer.last).toContain('You stopped it on the phone.')
+    await voice.api['voice.begin'](onPhone)
+    voice.api['voice.stop']()
+    await until(() => phone?.ended !== null)
+    expect(phone?.ended).toBe('You stopped it.')
+    expect(voice.api['voice.now']().on).toBe(false)
+  }, 15_000)
+
+  it('a phone that is taken off the list is let go of', async () => {
+    const voice = await start(three)
+    await voice.api['voice.begin'](onPhone)
+    voice.remote.gone('p2')
+    expect(voice.api['voice.now']().on).toBe(true)
+    voice.remote.gone('p1')
+    expect(voice.api['voice.now']().on).toBe(false)
+  })
+
+  it('an assistant gets neither the computer nor a view of the phone meanwhile', async () => {
+    const voice = await start(three)
+    await voice.api['voice.begin'](onPhone)
+    expect(desktop.watchable()).toBe(false)
+    expect(await desktop.namesFor('chat-1', false)).toMatchObject({ ok: false })
+  })
+
+  describe('from itself', () => {
+    const begins = async (steps: Step[], change?: (p: StandInPhone) => void) => {
+      const voice = await start(steps, change)
+      phone = new StandInPhone('here-1', (ask) => voice.remote.hands('p1', ask))
+      there(change ?? (() => undefined))(phone)
+      // It asks for work from the moment of Start on, before the computer knows of it.
+      void phone.run()
+      return { voice, now: await voice.remote.begin(s24, { where: { kind: 'phone', go: 'here-1' }, minutes: 15, aloud: false }) }
+    }
+
+    it('is done on that phone and shown there, and nothing is seen of it at the computer, even with its switch off', async () => {
+      const voice = await start([])
+      allowed = false
+      expect(await voice.remote.look(s24)).toMatchObject({ phone: { why: null } })
+      const { voice: v, now: at } = await begins(three)
+      allowed = false
+      expect(at).toMatchObject({ on: true, mine: true, phone: true })
+      v.remote.say('p1', 'shuffle my jazz', undefined)
+      await until(() => phone?.did.length === 4)
+      expect(phone?.did.at(-1)).toBe('tap Shuffle play')
+      await until(() => v.remote.now('p1').state?.kind === 'done')
+      expect(computer.bars.filter(Boolean)).toEqual([])
+      expect(computer.ears).toEqual([])
+      v.remote.stop(s24)
+      await until(() => phone?.ended !== null)
+      expect(v.remote.now('p1').on).toBe(false)
+    }, 15_000)
+
+    it('asks there before Send', async () => {
+      const { voice } = await begins([{ click: ['Send'] }, { talk: 0 }], (p) => (p.front = 'Music'))
+      voice.remote.say('p1', 'send it', undefined)
+      await until(() => !!voice.remote.now('p1').question)
+      const { question: q } = voice.remote.now('p1')
+      expect(phone?.did).toEqual([])
+      voice.remote.answer('p1', q?.id, { yes: true })
+      await until(() => phone?.did.length === 1)
+      expect(phone?.did).toEqual(['tap Send'])
+    }, 15_000)
+
+    it('another phone cannot do anything with it, and one that does not ask for work does not begin', async () => {
+      const { voice } = await begins(three)
+      expect(await voice.remote.hands('p2', { go: 'here-1', last: 0, over: 'Stop' })).toEqual({ over: true })
+      expect(voice.remote.now('p1').on).toBe(true)
+      expect(() => voice.remote.say('p2', 'hello', undefined)).toThrow()
+      voice.remote.stop(s24)
+      await expect(voice.remote.begin(s24, { where: { kind: 'phone', go: 'here-2' }, minutes: 15 })).rejects.toThrow(VOICE_TEXT.phoneAway)
+      for (const bad of [undefined, {}, { go: 3, last: 0 }, { go: 'x' }]) await expect(voice.remote.hands('p1', bad)).rejects.toThrow('not valid')
+    }, 15_000)
   })
 })
 

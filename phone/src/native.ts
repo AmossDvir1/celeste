@@ -6,6 +6,7 @@ import { Capacitor, registerPlugin } from '@capacitor/core'
 import { App } from '@capacitor/app'
 import { LocalNotifications } from '@capacitor/local-notifications'
 import { sessionKeyBytes, toB64 } from '@shared/phone'
+import type { HereBar } from '@shared/phone-here'
 import type { PhonePairing } from '@shared/phone-client'
 
 export interface FoundComputer {
@@ -46,6 +47,11 @@ interface CelesteNativePlugin {
   openNotificationAccess(): Promise<void>
   openAppInfo(): Promise<void>
   openAccessibility(): Promise<void>
+  hereBegin(opts: { go: string }): Promise<{ talk: boolean }>
+  hereShow(opts: HereBar): Promise<void>
+  hereBack(opts: { words: string }): Promise<void>
+  hereMic(opts: { on: boolean }): Promise<void>
+  hereEnd(opts: { why: string }): Promise<void>
 }
 
 /** Which phone abilities the person switched on, and whether Android's Notification access is on for Celeste. */
@@ -166,18 +172,31 @@ export const abilities = {
   openAccessibility: (): Promise<void> => Native.openAccessibility().catch(() => undefined)
 }
 
-/**
- * Pictures and files pasted into the message box (from the keyboard's clipboard, or the Paste in the text's menu): Android's
- * web view does not give them to the page's own paste, so the app's WebView sends them here. Returns how to stop listening.
- */
-export function onPasted(handler: (files: File[], error?: string) => void): () => void {
+/** What happened on Celeste's bar over the other apps. `text`: what they wrote, the question they answered, or why it is over. */
+export interface HereEvent {
+  what: 'hold' | 'letGo' | 'drop' | 'sound' | 'yes' | 'no' | 'say' | 'over'
+  text?: string
+  /** Base64: 16 kHz, one channel, 16 bits. */
+  sound?: string
+}
+
+/** This phone controlled from itself (here.ts): its bar, and the microphone behind another app. */
+export const here = {
+  /** Fails with a sentence for the person when phone control cannot begin. */
+  begin: (go: string): Promise<{ talk: boolean }> => Native.hereBegin({ go }),
+  show: (bar: HereBar): Promise<void> => Native.hereShow(bar),
+  back: (words: string): Promise<void> => Native.hereBack({ words }),
+  /** Fails with "refused" (Android says no) or "taken". */
+  mic: (on: boolean): Promise<void> => Native.hereMic({ on }),
+  end: (why: string): Promise<void> => Native.hereEnd({ why }),
+  on: (handler: (e: HereEvent) => void): (() => void) => listens('here', handler)
+}
+
+function listens<T>(event: string, handler: (d: T) => void): () => void {
   let off: (() => void) | null = null
   let stopped = false
-  void (Native as unknown as { addListener(e: string, f: (d: { files?: { name: string; mime: string; data: string }[]; error?: string }) => void): Promise<{ remove(): void }> })
-    .addListener('pasted', (d) => {
-      const files = (d.files ?? []).map((f) => new File([Uint8Array.from(atob(f.data), (c) => c.charCodeAt(0))], f.name, { type: f.mime }))
-      handler(files, d.error)
-    })
+  void (Native as unknown as { addListener(e: string, f: (d: T) => void): Promise<{ remove(): void }> })
+    .addListener(event, handler)
     .then((h) => {
       if (stopped) h.remove()
       else off = () => h.remove()
@@ -187,6 +206,14 @@ export function onPasted(handler: (files: File[], error?: string) => void): () =
     stopped = true
     off?.()
   }
+}
+
+/**
+ * Pictures and files pasted into the message box (from the keyboard's clipboard, or the Paste in the text's menu): Android's
+ * web view does not give them to the page's own paste, so the app's WebView sends them here. Returns how to stop listening.
+ */
+export function onPasted(handler: (files: File[], error?: string) => void): () => void {
+  return listens<{ files?: { name: string; mime: string; data: string }[]; error?: string }>('pasted', (d) => handler((d.files ?? []).map((f) => new File([Uint8Array.from(atob(f.data), (c) => c.charCodeAt(0))], f.name, { type: f.mime })), d.error))
 }
 
 /** A card that asks the person something: a phone ability, phone control, or a second yes. */
@@ -299,6 +326,11 @@ export function onResume(handler: () => void): void {
   if (!isNative) return
   void App.addListener('resume', handler)
 }
+
+let front = true
+if (isNative) void App.addListener('appStateChange', ({ isActive }) => void (front = isActive))
+/** Nobody sees the app. While the phone is controlled from itself, the page is not told that it is hidden (CelesteWebView.java). */
+export const away = (): boolean => document.hidden || !front
 
 /** Secrets of the app (the pairing), kept by Android encrypted with a key in the Android Keystore. */
 export const secure = {

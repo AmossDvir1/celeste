@@ -361,3 +361,18 @@ describe('what a button belongs to', () => {
     expect(sameScreen(list, list.map((t) => (t.tab === undefined ? t : { ...t, tab: !t.tab })))).toBe(false)
   })
 })
+
+describe('a row of a phone, which says more than its name', () => {
+  const rows: VoiceThing[] = [
+    { id: 1, name: 'Display', more: 'Dark theme, font size' },
+    { id: 2, name: 'Bluetooth', more: 'Not connected', on: false },
+    { id: 3, name: 'Dana', more: 'See you at eight' },
+    { id: 4, name: 'Dana', more: 'Can you send me the list?' }
+  ]
+  it('comes with the rest in brackets', () => {
+    expect(namesForModel(rows)).toEqual(['Display (Dark theme, font size)', 'Bluetooth (switch, off; Not connected)', 'Dana #1 (See you at eight)', 'Dana #2 (Can you send me the list?)'])
+  })
+  it('is found by its name, with or without that, and never by the rest alone', () => {
+    expect(['Display', 'Display (Dark theme, font size)', 'display (dark theme)', 'turn on Bluetooth', 'Dana #2', 'Dana #2 (Can you send me the list?)', 'Dark theme', 'Dana'].map((w) => meant(w, rows))).toEqual([1, 1, 1, 2, 4, 4, 'missing', 'several'])
+  })
+})

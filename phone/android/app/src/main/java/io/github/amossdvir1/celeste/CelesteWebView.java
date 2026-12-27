@@ -27,8 +27,28 @@ import com.getcapacitor.CapacitorWebView;
  * Both hand the files to the page (Pasted) as a "pasted" event. Text pastes as text, as always.
  */
 public class CelesteWebView extends CapacitorWebView {
+    private static volatile boolean stays;
+    @Nullable
+    private static volatile CelesteWebView live;
+
+    /**
+     * While the person controls this phone from its own bar (Here.java), the page goes on behind other apps: it has the line to the computer. A page that
+     * knows that nobody sees it is slowed down and then frozen, so until then it is not told.
+     */
+    static void stays(boolean on) {
+        stays = on;
+        CelesteWebView v = live;
+        if (v != null && !on) v.post(() -> v.onWindowVisibilityChanged(v.getWindowVisibility()));
+    }
+
+    @Override
+    protected void onWindowVisibilityChanged(int visibility) {
+        super.onWindowVisibilityChanged(stays ? View.VISIBLE : visibility);
+    }
+
     public CelesteWebView(Context context, AttributeSet attrs) {
         super(context, attrs);
+        live = this;
         ViewCompat.setOnReceiveContentListener(this, Pasted.TYPES, new OnReceiveContentListener() {
             @Nullable
             @Override

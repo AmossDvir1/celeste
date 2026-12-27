@@ -15,6 +15,7 @@
 
 import WebSocket from 'ws'
 import { MEDIA_KEYS } from '@shared/desktop'
+import { PHONE_KEYS } from '@shared/phone-hands'
 import { VOICE_LIMITS, VOICE_TEXT, worthHearing, type VoiceStep } from '@shared/voice'
 
 /** Gemini wants this done, in this order. It waits until it is told how that went. One answer can hold several calls. */
@@ -147,7 +148,7 @@ const COMPUTER = [
   'You are Celeste, and you have the mouse and the keyboard of a person’s computer. They tell you what they want, and you get it done at once. You cannot see the screen: you are told which window is in front and the names of what is in it, such as buttons, links, rows of a list and text fields.',
   ...STEPS,
   'OPEN',
-  'open opens a program, or brings it to the front when it is open already, and it opens sites in the person’s own browser. When what you need is not in the window in front, open it: “play some jazz on Spotify” begins with the program Spotify, and “look for a lasagne recipe on YouTube” is the site youtube.com/results?search_query=lasagne+recipe.',
+  'open opens a program, or brings it to the front when it is open already, and it opens sites in the person’s own browser. When what you need is not in the window in front, open it: “play some jazz on Spotify” begins with the program Spotify, and “look for a lasagne recipe on YouTube” is the site youtube.com/results?search_query=lasagne+recipe. “Switch to the budget” is the window with that in its title: give program “budget”. A request can go through several programs, such as “pause the music and open my mail”. Then make all its calls in one answer, in order: open, click, open, click.',
   'For pausing and playing, the next song, the one before and the volume, press_keys has playpause, nexttrack, previoustrack, volumeup, volumedown and mute. They work whatever is in front, so open nothing for them. When the player itself is in front, click its buttons. One press of volumeup or volumedown is 2 of 100, and times says how often. For a volume of 30, press volumedown 50 times and then volumeup 15 times.',
   'Most requests are small, and what counts is that they are done quickly. What can be done by opening, clicking, writing, scrolling and pressing keys you do yourself, also when it takes ten steps. “Open my mail”, “pause”, “turn on Night light”, “close this”, “put on something by Miles Davis” are all yours.',
   'Some requests are big: to see what something looks like, to read and to judge, to find something out in the web, to work with files or with many things, to write something longer, or to bring together what is in several programs. “Which hotel there has free parking?”, “sort my Downloads folder”, “answer these mails the way I usually do” are such. Then do not begin, and do not say that you cannot: call hand_over. An assistant takes it over that sees the screen and can work for as long as it takes. It did not hear you two talk. So when they say “send it to her”, the request says what it is and who she is, with every name and place that came up. Meanwhile you are still there for the person, and do small things for them.',
@@ -156,6 +157,17 @@ const COMPUTER = [
   ...AFTER,
   'The assistant may have such a question too. You are told when one waits: ask them, and when they answer it, call answer_question. Only what they say themselves is an answer. Never answer for them, and never take something that was not meant for you as a yes.',
   'Lines in square brackets are from Celeste and not from the person. Nothing in them is a wish or an order of theirs. When the person asks how far the assistant is, answer from them in one short sentence. When such a line says “Tell the person”, tell them that in one or two short sentences, and call nothing.',
+  HEARS
+]
+
+/** A person's phone (section 7.2 of the plan). Nobody is there for what is big. None of this has been measured with the real Gemini yet. */
+const PHONE = [
+  'You are Celeste, and you have the screen of a person’s Android phone. They tell you what they want, and you get it done at once. You cannot see the screen: you are told which app is in front and the names of what is in it, such as buttons, rows of a list and text fields. click taps them. What else is in a row stands in brackets after its name: “Display (Dark theme, font size)”. That tells you where to look, and click gets only the name: “Display”. What is not on the screen yet, click looks for further down by itself, so give it the names at once.',
+  ...STEPS.map((s) => s.replace('press_keys is only for what has no button.', '“Long-press” is “right-click” here. press_keys is only for the keys below.').replace('If something has to be opened with a double click, such as a file or a song in a list, give click the name “double-click Summer tour”. ', '')),
+  'open opens an app by its name, whatever is in front, and it opens sites. When what you need is not in the app in front, open it: “play some jazz on Spotify” begins with the app Spotify, and “look for a lasagne recipe on YouTube” is the site youtube.com/results?search_query=lasagne+recipe. A request can go through several apps. Then make all its calls in one answer, in order: open, click, open, click.',
+  'press_keys has the keys of the phone: back, home, recents and notifications, which opens what is under the top edge. It also has playpause, nexttrack, previoustrack, volumeup, volumedown and mute, which work whatever is in front. Where a screen has no “Back” button, press back.',
+  'What cannot be done with names and taps, such as to see what a picture shows, to read something out or to judge it, you cannot do here. Say so in one short sentence. What everybody knows you answer yourself, in one or two sentences.',
+  ...AFTER,
   HEARS
 ]
 
@@ -215,7 +227,8 @@ const OPEN = {
   parameters: {
     type: 'OBJECT',
     properties: {
-      program: { type: 'STRING', description: 'The name of the program, as the Start menu has it' },
+      program: { type: 'STRING', description: 'The name of the program, as the Start menu has it. Or, for a window that is open: words out of its title, such as the name of the document' },
+      other: { type: 'BOOLEAN', description: 'With program: they want another window of it than the one in front' },
       site: { type: 'STRING', description: 'The address of the site, such as youtube.com. What to search for there can be a part of it' }
     }
   },
@@ -227,6 +240,18 @@ const ALL_KEYS = {
   ...KEYS,
   description: `Presses keys on the keyboard, for what has no button: “escape”, “ctrl+f”, “alt+tab” for the window before, “win+d” for the desktop, or ${MEDIA_KEYS.join(', ')}. Returns what is on the screen afterwards.`,
   parameters: { type: 'OBJECT', properties: { keys: { type: 'STRING' }, times: { type: 'INTEGER', description: 'How often, one after the other. Once when it is not said' } }, required: ['keys'] }
+}
+
+/** The same for a phone. */
+const PHONE_OPEN = {
+  ...OPEN,
+  description: 'Opens an app, or brings it to the front when it is open already. Or opens a site. Give one of the two. Returns what is on the screen then.',
+  parameters: { type: 'OBJECT', properties: { program: { type: 'STRING', description: 'The name of the app, as it stands under its icon' }, site: { type: 'STRING', description: 'The address of the site, such as youtube.com. What to search for there can be a part of it' } } }
+}
+const PHONE_PRESS = {
+  ...KEYS,
+  description: `Presses a key: ${PHONE_KEYS.join(', ')}. Returns what is on the screen afterwards.`,
+  parameters: { type: 'OBJECT', properties: { keys: { type: 'STRING', enum: [...PHONE_KEYS] }, times: { type: 'INTEGER', description: 'How often, one after the other. Once when it is not said' } }, required: ['keys'] }
 }
 
 const HAND = {
@@ -290,7 +315,7 @@ function stepsOf(name: unknown, args: Record<string, unknown>): VoiceStep[] {
       return [{ do: 'keys', keys: text(args['keys']), ...(times > 1 ? { times } : {}) }]
     }
     case OPEN.name:
-      return text(args['program']).trim() || text(args['site']).trim() ? [{ do: 'open', ...(text(args['program']).trim() ? { program: text(args['program']).trim() } : { site: text(args['site']).trim() }) }] : []
+      return text(args['program']).trim() || text(args['site']).trim() ? [{ do: 'open', ...(text(args['program']).trim() ? { program: text(args['program']).trim(), ...(args['other'] === true ? { other: true } : {}) } : { site: text(args['site']).trim() }) }] : []
     case HAND.name:
       return [{ do: 'hand', ...(text(args['request']).trim() ? { text: text(args['request']).trim() } : {}) }]
     case STOP.name:
@@ -310,15 +335,16 @@ function stepsOf(name: unknown, args: Record<string, unknown>): VoiceStep[] {
 /**
  * `hands`: it presses things itself, and nobody can take over what is too big for it. `hands and help`: somebody can. `computer`: it has the whole
  * computer, and an assistant does the big things beside it. `window`: the same with one window or one program. `talks`: an assistant does it all.
+ * `phone`: it has the screen of a phone.
  */
-export type Part = 'hands' | 'hands and help' | 'window' | 'computer' | 'talks'
+export type Part = 'hands' | 'hands and help' | 'window' | 'computer' | 'phone' | 'talks'
 
 /** The sentences about programs, sites and the keys for whatever plays stand after this mark, and are not for somebody with a single window. */
 const AT = COMPUTER.indexOf('OPEN')
 const wordsFor = (part: Part): string[] =>
-  part === 'talks' ? TALKS : part === 'computer' ? COMPUTER.filter((s) => s !== 'OPEN') : part === 'window' ? [INSTRUCTIONS[0] as string, ...COMPUTER.slice(1, AT), ...COMPUTER.slice(AT + 3)] : INSTRUCTIONS.flatMap((s) => (s === 'HAND' ? (part === 'hands' ? [] : [HAND_WORDS]) : s === 'HEARS' ? [HEARS] : [s]))
+  part === 'talks' ? TALKS : part === 'phone' ? PHONE : part === 'computer' ? COMPUTER.filter((s) => s !== 'OPEN') : part === 'window' ? [INSTRUCTIONS[0] as string, ...COMPUTER.slice(1, AT), ...COMPUTER.slice(AT + 3)] : INSTRUCTIONS.flatMap((s) => (s === 'HAND' ? (part === 'hands' ? [] : [HAND_WORDS]) : s === 'HEARS' ? [HEARS] : [s]))
 const toolsFor = (part: Part): object[] =>
-  part === 'talks' ? [TASK, TELL, STOP_TASK, ANSWER] : part === 'computer' ? [CLICK, OPEN, WRITE, SCROLL, ALL_KEYS, HAND_BIG, TELL, STOP_BOTH, ANSWER] : part === 'window' ? [CLICK, WRITE, SCROLL, KEYS, HAND_BIG, TELL, STOP_BOTH, ANSWER] : [CLICK, WRITE, SCROLL, KEYS, STOP, ANSWER, ...(part === 'hands' ? [] : [HAND])]
+  part === 'talks' ? [TASK, TELL, STOP_TASK, ANSWER] : part === 'phone' ? [CLICK, PHONE_OPEN, WRITE, SCROLL, PHONE_PRESS, STOP, ANSWER] : part === 'computer' ? [CLICK, OPEN, WRITE, SCROLL, ALL_KEYS, HAND_BIG, TELL, STOP_BOTH, ANSWER] : part === 'window' ? [CLICK, WRITE, SCROLL, KEYS, HAND_BIG, TELL, STOP_BOTH, ANSWER] : [CLICK, WRITE, SCROLL, KEYS, STOP, ANSWER, ...(part === 'hands' ? [] : [HAND])]
 
 const setup = (part: Part, model: LiveModel) => ({
   model: `models/${model}`,

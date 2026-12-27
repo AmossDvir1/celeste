@@ -1,6 +1,6 @@
 import { useCallback, useEffect, useRef, useState, type ReactNode } from 'react'
 import { createPortal } from 'react-dom'
-import { AppWindow, ArrowUp, Check, ChevronDown, ChevronRight, Keyboard, LoaderCircle, MessageSquare, Monitor, MonitorSmartphone, Play, RefreshCw, Square, Volume2, VolumeX, Wifi } from 'lucide-react'
+import { AppWindow, ArrowUp, Check, ChevronDown, ChevronRight, Keyboard, LoaderCircle, MessageSquare, Monitor, MonitorSmartphone, Play, RefreshCw, Smartphone, Square, Volume2, VolumeX, Wifi } from 'lucide-react'
 import { StarView } from '@/features/voice/StarView'
 import { DESKTOP_SLIDER, describeDuration } from '@shared/desktop'
 import type { PhoneMethod, PhoneRemote, PhoneRemoteAnswer, PhoneRemoteAsk, PhoneRemoteInfo } from '@shared/phone'
@@ -8,7 +8,8 @@ import { moodOf, type Star } from '@shared/star'
 import { VOICE_LIMITS, VOICE_TEXT, describeVoice, windowChoices, type VoiceQuestion } from '@shared/voice'
 import { AddButton } from '../AddMenu'
 import { Chips, pastedFiles, useAttachments } from '../Attach'
-import { abilities } from '../native'
+import { controlHere, stopHere } from '../here'
+import { abilities, isNative } from '../native'
 import { mouth } from '../mouth'
 import { computerNow, useApp } from '../store'
 import { TalkButton, useTalking } from '../talk'
@@ -29,7 +30,7 @@ export function RemoteRow() {
   const now = useApp((s) => s.remote)
   const go = useApp((s) => s.go)
   const computer = useComputer()
-  const about = !now?.on ? 'Say what to do there, and watch it' : now.mine ? (now.question ? 'It asks you something' : 'On now. Tap to go on') : now.by ? `${now.by} is controlling it` : 'Somebody is controlling it there'
+  const about = !now?.on ? 'Say what to do there, and watch it' : now.mine ? (now.question ? 'It asks you something' : now.phone ? 'On this phone now' : 'On now. Tap to go on') : now.by ? `${now.by} is controlling it` : 'Somebody is controlling it there'
   return (
     <button className="card row tap" style={{ width: 'calc(100% - 32px)', textAlign: 'left', margin: '4px 16px 6px', position: 'relative', zIndex: 1 }} onClick={() => go({ name: 'remote' })}>
       <span className={`ibox${now?.mine ? ' accent' : ''}`}>
@@ -106,18 +107,20 @@ export function Remote() {
 
   const stop = () => {
     buzz(12)
+    if (mine && now?.phone) stopHere()
     link?.call('phone.remoteStop').catch(() => useApp.getState().say('Stop did not reach the computer. Press Stop there, or Ctrl+Alt+Esc.'))
   }
 
   return (
     <>
       <Head
-        title={`Control ${computer}`}
-        sub={!online ? 'No connection' : mine ? 'You are controlling it' : on ? 'In use' : 'From this phone'}
+        title={mine && now?.phone ? 'Control this phone' : `Control ${computer}`}
+        sub={!online ? 'No connection' : mine ? (now?.phone ? 'Say it, or write it, over any app' : 'You are controlling it') : on ? 'In use' : 'From this phone'}
         onBack={() => go({ name: 'home', tab: 'chats' }, 'back')}
         live={online}
         extra={
-          on && now?.by ? (
+          // On this phone its bar lies over the place where this would be.
+          on && now?.by && !(mine && now.phone) ? (
             <>
               <VoiceSwitch />
               <button className="btn sm danger" style={{ marginRight: 8 }} onClick={stop}>
@@ -144,6 +147,8 @@ export function Remote() {
         </div>
       ) : !now ? (
         <div className="rm-other">Celeste on {computer} cannot be controlled from a phone yet. Restart or update it there.</div>
+      ) : mine && now.phone ? (
+        <OnThisPhone now={now} onStop={stop} />
       ) : mine ? (
         <Running now={now} watch={!!info?.watch} asked={!!info} online={online} onStop={stop} />
       ) : on ? (
@@ -170,14 +175,18 @@ function Start({ now, info, why, online, onAgain }: { now: PhoneRemote; info: Ph
   const [untilStopped, setUntilStopped] = useState(false)
   const [starting, setStarting] = useState(false)
   const [error, setError] = useState('')
+  /** What has to be switched on before this phone can be controlled. */
+  const [missing, setMissing] = useState<'switch' | 'access' | null>(null)
 
   const helper = info?.helper ?? null
-  const choices = info ? [...(helper ? [{ kind: 'screen' as const }] : []), ...windowChoices(info.windows)] : []
-  const keyOf = (c: (typeof choices)[number]) => (c.kind === 'screen' ? 'screen' : c.kind === 'window' ? `window:${c.windowId}` : `app:${c.app}`)
-  const nameOf = (c: (typeof choices)[number]) => (c.kind === 'screen' ? 'Whole computer' : c.kind === 'window' ? c.title || c.app : `All windows of ${c.app}`)
+  const choices = info ? [...(helper ? [{ kind: 'screen' as const }] : []), ...(info.phone && isNative ? [{ kind: 'phone' as const }] : []), ...windowChoices(info.windows)] : []
+  const keyOf = (c: (typeof choices)[number]) => (c.kind === 'screen' || c.kind === 'phone' ? c.kind : c.kind === 'window' ? `window:${c.windowId}` : `app:${c.app}`)
+  const nameOf = (c: (typeof choices)[number]) => (c.kind === 'screen' ? 'Whole computer' : c.kind === 'phone' ? 'This phone' : c.kind === 'window' ? c.title || c.app : `All windows of ${c.app}`)
   // One window is never chosen for them: which one is first in the list says nothing.
   const chosen = choices.find((c) => keyOf(c) === picked) ?? choices.find((c) => c.kind === 'screen')
   const whole = chosen?.kind === 'screen'
+  const here = chosen?.kind === 'phone'
+  const cannot = here ? (info?.phone?.why ?? '') : why
   // With a Gemini key quick things are done by name and at once, and an assistant does the big ones beside them.
   const quick = !!info?.quick
   const time = minutes ?? (quick && !whole ? DESKTOP_SLIDER.value : VOICE_LIMITS.jobMinutes)
@@ -188,7 +197,13 @@ function Start({ now, info, why, online, onAgain }: { now: PhoneRemote; info: Ph
     buzz(12)
     setStarting(true)
     setError('')
+    setMissing(null)
     try {
+      if (chosen.kind === 'phone') {
+        const { control, controlAccess } = await abilities.get()
+        if (!control || !controlAccess) return setMissing(control ? 'access' : 'switch')
+        return await controlHere(useApp.getState().prefs.hear !== false)
+      }
       const where = chosen.kind === 'screen' ? { kind: 'screen' as const } : { kind: chosen.kind, windowId: chosen.windowId }
       const got = await link.call<PhoneRemote>('phone.remoteBegin', { where, minutes: untilStopped ? DESKTOP_SLIDER.until : time, aloud: useApp.getState().prefs.hear !== false, ...(quick && whole ? { quick } : {}) } satisfies PhoneRemoteAsk)
       // It was told on the stream too, and that can be newer.
@@ -218,12 +233,17 @@ function Start({ now, info, why, online, onAgain }: { now: PhoneRemote; info: Ph
             )}
           </div>
         )}
-        {why ? (
+        {cannot ? (
           <div className="rm-other" role="status">
-            {why}
+            {cannot}
             <button className="btn tonal sm" disabled={!online} onClick={onAgain}>
               Try again
             </button>
+            {!!info?.phone && isNative && (
+              <button className="btn text sm" onClick={() => setPicked(here ? '' : 'phone')}>
+                {here ? 'Control the computer instead' : 'Control this phone instead'}
+              </button>
+            )}
           </div>
         ) : !info ? (
           <div className="empty">
@@ -242,35 +262,45 @@ function Start({ now, info, why, online, onAgain }: { now: PhoneRemote; info: Ph
                   onAgain()
                 }}
               >
-                <span className={`ibox${chosen ? ' accent' : ''}`}>{whole ? <Monitor size={18} /> : <AppWindow size={18} />}</span>
+                <span className={`ibox${chosen ? ' accent' : ''}`}>{whole ? <Monitor size={18} /> : here ? <Smartphone size={18} /> : <AppWindow size={18} />}</span>
                 <div className="grow">
                   <div className="s">What it may use</div>
                   <div className="t">{chosen ? nameOf(chosen) : 'Choose a window'}</div>
                 </div>
                 <ChevronDown size={18} className="faint" />
               </button>
-              <div className="duration">
-                <label htmlFor="rm-minutes" className="how">
-                  {howLong}
-                </label>
-                <input id="rm-minutes" type="range" aria-label={`How long: ${howLong.toLowerCase()}`} min={DESKTOP_SLIDER.min} max={DESKTOP_SLIDER.max} step={DESKTOP_SLIDER.step} value={time} disabled={untilStopped} onChange={(e) => setMinutes(Number(e.target.value))} />
-                <button type="button" role="checkbox" aria-checked={untilStopped} className="until" onClick={() => setUntilStopped(!untilStopped)}>
-                  <span className={`box${untilStopped ? ' on' : ''}`}>{untilStopped && <Check size={14} />}</span>
-                  <span>
-                    Until I stop it <span className="faint">(it ends after five minutes with nothing asked)</span>
-                  </span>
-                </button>
-              </div>
+              {!here && (
+                <div className="duration">
+                  <label htmlFor="rm-minutes" className="how">
+                    {howLong}
+                  </label>
+                  <input id="rm-minutes" type="range" aria-label={`How long: ${howLong.toLowerCase()}`} min={DESKTOP_SLIDER.min} max={DESKTOP_SLIDER.max} step={DESKTOP_SLIDER.step} value={time} disabled={untilStopped} onChange={(e) => setMinutes(Number(e.target.value))} />
+                  <button type="button" role="checkbox" aria-checked={untilStopped} className="until" onClick={() => setUntilStopped(!untilStopped)}>
+                    <span className={`box${untilStopped ? ' on' : ''}`}>{untilStopped && <Check size={14} />}</span>
+                    <span>
+                      Until I stop it <span className="faint">(it ends after five minutes with nothing asked)</span>
+                    </span>
+                  </button>
+                </div>
+              )}
             </div>
-            {chosen && (
+            {here && <p className="rm-small">{VOICE_TEXT.hereConsent}</p>}
+            {here && (
+              <p className="rm-small" style={{ marginBottom: 16 }}>
+                Celeste’s bar comes along over every app, with Talk, Write and Stop on it.
+              </p>
+            )}
+            {chosen && !here && (
               <p className="rm-small">
                 {VOICE_TEXT.remoteConsent({ quick, whole, model: helper?.label ?? null, vendor: helper?.vendor ?? '', talk: info.talk === true })} It asks you here before it sends, buys or deletes something.
               </p>
             )}
-            <p className="rm-small" style={{ marginBottom: 16 }}>
-              It cannot wake the computer or unlock it.{helper && !whole ? ' To have it open a program, choose the whole computer.' : ''}
-              {info.talk === false ? ' To talk to it, save a Gemini key in Celeste on the computer: Settings, AI vendors.' : ''}
-            </p>
+            {!here && (
+              <p className="rm-small" style={{ marginBottom: 16 }}>
+                It cannot wake the computer or unlock it.{helper && !whole ? ' To have it open a program, choose the whole computer.' : ''}
+                {info.talk === false ? ' To talk to it, save a Gemini key in Celeste on the computer: Settings, AI vendors.' : ''}
+              </p>
+            )}
           </>
         )}
       </div>
@@ -279,7 +309,15 @@ function Start({ now, info, why, online, onAgain }: { now: PhoneRemote; info: Ph
           {error}
         </p>
       )}
-      {info && !why && (
+      {missing && (
+        <p className="rm-error" role="alert">
+          {missing === 'switch' ? 'Phone control is switched off on this phone.' : 'Android has to allow it first: Accessibility, Celeste phone control.'}
+          <button className="btn text sm" onClick={() => (missing === 'switch' ? useApp.getState().go({ name: 'home', tab: 'phone' }) : void abilities.openAccessibility())}>
+            {missing === 'switch' ? 'Switch it on' : 'Open Android’s settings'}
+          </button>
+        </p>
+      )}
+      {info && !cannot && (
         <div className="rm-start">
           <button className="btn primary big block" disabled={!online || !chosen || starting} onClick={() => void start()}>
             {starting ? <LoaderCircle size={18} className="spin" /> : <Play size={18} />} Start
@@ -301,13 +339,15 @@ function Start({ now, info, why, online, onAgain }: { now: PhoneRemote; info: Ph
                     onClick={() => {
                       buzz(5)
                       setPicked(keyOf(c))
+                      setError('')
+                      setMissing(null)
                       close()
                     }}
                   >
                     <span className="box">{picks && <Check size={14} />}</span>
                     <span>
                       <span className="nm">{nameOf(c)}</span>
-                      <div className="ds">{c.kind === 'screen' ? 'It sees the main screen and opens programs' : c.kind === 'window' ? c.app : 'Also windows that it opens later'}</div>
+                      <div className="ds">{c.kind === 'screen' ? 'It sees the main screen and opens programs' : c.kind === 'phone' ? 'It taps, writes and opens apps here' : c.kind === 'window' ? c.app : 'Also windows that it opens later'}</div>
                     </span>
                   </button>
                 )
@@ -415,6 +455,35 @@ function Task({ task, said }: { task: NonNullable<PhoneRemote['task']>; said: st
       <span className="time">
         {Math.floor(s / 60)}:{String(s % 60).padStart(2, '0')}
       </span>
+    </div>
+  )
+}
+
+/** This phone is controlled from itself: all of it is on the bar over the apps, and here is only how it goes. */
+function OnThisPhone({ now, onStop }: { now: PhoneRemote; onStop: () => void }) {
+  const says = useApp((s) => s.says)
+  const said = now.state ? describeVoice(now.state) : null
+  const working = now.state?.kind === 'working'
+  return (
+    <div className="rm">
+      <div className="voice-sky" />
+      <div className="rm-says" aria-live="polite" style={{ flex: 1, justifyContent: 'center' }}>
+        <StarView size={148} mood={says ? 'talking' : moodOf(now.state)} />
+        {said?.heard && (
+          <div className="rm-heard" dir="auto">
+            {said.heard}
+          </div>
+        )}
+        <div className="rm-line" dir="auto">
+          {working ? <Shimmer>{said?.line ?? ''}</Shimmer> : said?.line || 'Go to any app. The bar with Talk, Write and Stop comes along.'}
+        </div>
+        <div className="rm-acts">
+          <VoiceSwitch />
+          <button className="btn sm danger" onClick={onStop}>
+            <Square size={13} fill="currentColor" /> Stop
+          </button>
+        </div>
+      </div>
     </div>
   )
 }

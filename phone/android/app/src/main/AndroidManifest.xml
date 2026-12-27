@@ -40,6 +40,13 @@
             android:exported="false"
             android:foregroundServiceType="remoteMessaging" />
 
+        <!-- This phone controlled from itself: its bar has Talk, also over other apps. Android allows the microphone there only to a service that
+             began while Celeste was on the screen, and shows its own sign for as long as somebody holds the button. -->
+        <service
+            android:name=".Here"
+            android:exported="false"
+            android:foregroundServiceType="microphone|remoteMessaging" />
+
         <!-- Firebase wakes the app here when it is closed: one sealed message that only this phone can open. -->
         <service
             android:name=".FcmService"
@@ -116,6 +123,7 @@
     <uses-permission android:name="android.permission.POST_NOTIFICATIONS" />
     <uses-permission android:name="android.permission.FOREGROUND_SERVICE" />
     <uses-permission android:name="android.permission.FOREGROUND_SERVICE_REMOTE_MESSAGING" />
+    <uses-permission android:name="android.permission.FOREGROUND_SERVICE_MICROPHONE" />
     <uses-permission android:name="android.permission.VIBRATE" />
     <!-- Phone abilities: set an alarm or timer in the clock app; find an app to open by its name. -->
     <uses-permission android:name="com.android.alarm.permission.SET_ALARM" />
@@ -133,6 +141,11 @@
         <intent>
             <action android:name="android.intent.action.MAIN" />
             <category android:name="android.intent.category.LAUNCHER" />
+        </intent>
+        <!-- Which app is the home screen, so voice control can call it that. -->
+        <intent>
+            <action android:name="android.intent.action.MAIN" />
+            <category android:name="android.intent.category.HOME" />
         </intent>
     </queries>
 </manifest>

@@ -66,7 +66,8 @@ export interface DesktopHost {
   /** The same for something by its name, read now. The numbers of the last list stay good. */
   find(name: string): Promise<FindResult>
   /** An installed program by its name. Refused for the never list. */
-  program(name: string): Promise<ProgramResult>
+  /** `other`: another window of it than the one in front. Only for a person. */
+  program(name: string, other?: boolean): Promise<ProgramResult>
   /** Starts a program that `program` found, and waits for its window. */
   open(id: string): Promise<OpenResult>
   /** Opens an address in the person's own browser, and waits for its window. */
@@ -356,7 +357,7 @@ const TOOLS: (ExtraTool & { shape: z.ZodRawShape })[] = [
 const POINTER_TOOLS = new Set(['desktop_move', 'desktop_click', 'desktop_double_click', 'desktop_scroll'])
 
 /** A web page's address as people write it: "youtube.com" is one too. Null when it is none, or when it has a name and a password in it. */
-function siteOf(text: string): URL | null {
+export function siteOf(text: string): URL | null {
   const t = text.trim()
   const url = parseUrl(/^https?:\/\//i.test(t) ? t : `https://${t}`)
   return url && url.hostname.includes('.') && !url.username && !url.password ? url : null
@@ -423,7 +424,7 @@ export class DesktopControl implements ExtraTools {
 
   /** Whether an assistant has control, or the person has it from a phone: a phone may watch only then, and not when they control a window at the computer. */
   watchable(): boolean {
-    return !!this.grant && (!!this.parked || !this.grant.person || !!this.grant.person.by)
+    return !!this.grant && this.grant.scope.kind !== 'phone' && (!!this.parked || !this.grant.person || !!this.grant.person.by)
   }
 
   /** The master switch in Settings. */
@@ -499,7 +500,8 @@ export class DesktopControl implements ExtraTools {
   /** Adds another stretch of time. From the control bar. */
   extend(): void {
     const g = this.grant
-    if (!g) return
+    // The phone keeps its own time.
+    if (!g || g.scope.kind === 'phone') return
     // At least another stretch from now; a grant that has more left than that keeps it.
     g.until = Math.max(g.until, this.now() + DESKTOP_LIMITS.extendMs)
     if (this.parked) this.parked.until = g.until
@@ -538,6 +540,8 @@ export class DesktopControl implements ExtraTools {
   }
 
   private showBar(g: Grant): Promise<void> {
+    // A phone that is controlled from itself shows that on its own screen, and nothing happens here.
+    if (g.scope.kind === 'phone' && g.person?.by) return Promise.resolve()
     const task = this.task()
     if (task?.job && this.grant && this.parked) return this.showBoth(task, task.job, task === this.grant ? this.parked : this.grant)
     const job = g.job ? this.jobState(g, g.job) : undefined
@@ -604,10 +608,10 @@ export class DesktopControl implements ExtraTools {
 
   // --- a big task from the voice screen ---------------------------------------------------------------
 
-  /** Why control cannot begin for the person now, or null. */
-  async cannotStart(): Promise<string | null> {
-    if (!this.deps.enabled()) return 'Desktop control is switched off. Switch it on in Settings, Desktop control.'
-    const unsupported = await this.deps.host.unsupported()
+  /** Why control cannot begin for the person now, or null. `here`: false when it is about a phone, and nothing of this computer. */
+  async cannotStart(here = true): Promise<string | null> {
+    if (here && !this.deps.enabled()) return 'Desktop control is switched off. Switch it on in Settings, Desktop control.'
+    const unsupported = here ? await this.deps.host.unsupported() : null
     if (unsupported) return unsupported
     if (this.grant?.person) return 'You are controlling a window already. Stop that first.'
     if (this.grant) return 'An assistant is using the computer now. Stop it first, on the bar or in its chat.'
@@ -781,11 +785,19 @@ export class DesktopControl implements ExtraTools {
    * it: the person says what they want, and an assistant gets the computer for that.
    */
   async startByPerson(id: string, scope: DesktopScope, minutes: number, person: Person): Promise<string | null> {
-    const why = await this.cannotStart()
+    const why = await this.cannotStart(scope.kind !== 'phone')
     if (why) return why
     const from = DESKTOP_SLIDER
     const started = await this.begin(id, reasonOf(person), scope, Math.min(Math.max(minutes, from.min), from.until), { person })
     return typeof started === 'string' ? started : null
+  }
+
+  /** One more thing was done for them somewhere else: on their phone. */
+  worked(id: string): void {
+    const g = this.of(id)
+    if (!g) return
+    g.lastAt = this.now()
+    g.actions++
   }
 
   /** Shows the person something else on the bar. */
@@ -965,7 +977,7 @@ export class DesktopControl implements ExtraTools {
           name = url.hostname.replace(/^www\./, '')
           open = () => host.openAddress(url.toString())
         } else {
-          const program = await host.program(deed.program).catch((err: unknown): ProgramResult => wrong(err))
+          const program = await host.program(deed.program, deed.other).catch((err: unknown): ProgramResult => wrong(err))
           if (gone()) return ended
           if (!program.ok) return { ok: false, why: 'missing', text: VOICE_TEXT.notOpened(deed.program), told: program.reason }
           name = program.name
@@ -1319,7 +1331,7 @@ export class DesktopControl implements ExtraTools {
     try {
       minutes = await this.deps.askDuration(sessionId, {
         slider: DESKTOP_SLIDER,
-        title: scope.kind === 'screen' ? 'Let the assistant control this computer' : `Let the assistant use ${scope.kind === 'window' ? `“${scope.title.slice(0, 60)}”` : scope.app}`,
+        title: scope.kind === 'screen' ? 'Let the assistant control this computer' : `Let the assistant use ${scope.kind === 'window' ? `“${scope.title.slice(0, 60)}”` : scope.kind === 'app' ? scope.app : scope.name}`,
         detail: [
           `Why: ${p.data.reason}`,
           '',

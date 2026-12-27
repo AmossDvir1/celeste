@@ -98,9 +98,11 @@ const asked = []
 /** Something long, so there is time to stop it. */
 const STORY = 'There are three switches, and all of them are on.'
 const steps = (q) => {
-  if ((q.text ?? q.heard)?.includes('what is there')) return [{ talk: 0, say: STORY, sound: 6000 }]
+  // Only what they ask now: a new conversation begins with what was said before.
+  const now = q.text ? q.text.slice(Math.max(0, q.text.lastIndexOf('The person ask'))) : q.heard
+  if (now?.includes('what is there')) return [{ talk: 0, say: STORY, sound: 6000 }]
   if (q.text === null && CALLS[q.heard]) return [{ call: CALLS[q.heard][0], args: CALLS[q.heard][1] }, { talk: 0, say: 'Okay.' }]
-  const said = Object.keys(ANSWERS).find((s) => (q.text ?? q.heard)?.includes(s))
+  const said = Object.keys(ANSWERS).find((s) => now?.includes(s))
   if (!said || (q.text !== null && asked.at(-1) === said)) return []
   asked.push(said)
   return [{ click: ANSWERS[said] }]

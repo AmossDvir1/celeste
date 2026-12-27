@@ -42,6 +42,8 @@ export const VOICE_TALK_KEYS = ['Control+Alt+Space', 'Control+Shift+Space'] as c
 export type VoiceTalkKeys = (typeof VOICE_TALK_KEYS)[number]
 
 export const VOICE_LIMITS = {
+  /** A phone keeps its own time, and this is all it gives. */
+  phoneMinutes: 15,
   /** Let go sooner than this, the talk key opens the field instead of listening. */
   tapMs: 300,
   /** The longest sentence that can be written. */
@@ -101,9 +103,6 @@ export interface VoiceFrom {
   id: string
   name: string
 }
-/** What is controlled: another thing than who asks for it. */
-export type VoiceTarget = { kind: 'window' | 'app'; windowId: number } | { kind: 'phone'; phoneId: string }
-
 /** What the bar (or the phone, when it is the remote) shows. */
 export type VoiceState =
   | { kind: 'ready' }
@@ -146,6 +145,8 @@ export interface VoiceNow {
   state: VoiceState | null
   sessionId: string | null
   by?: string
+  /** It is about this phone, and nothing is done here. */
+  phone?: string
   /** Files that they attached, and that go with the next thing they ask for. */
   files?: AttachmentInfo[]
   /** What goes on beside all this. */
@@ -178,7 +179,8 @@ export interface VoiceAsk {
   text: string
   /** Files for the first thing they ask for. */
   files?: AttachmentInfo[]
-  where: { kind: 'screen' } | { kind: 'window' | 'app'; windowId: number }
+  /** `go`: that phone began it itself. */
+  where: { kind: 'screen' } | { kind: 'window' | 'app'; windowId: number } | { kind: 'phone'; phoneId: string; go?: string }
   minutes: number
   sessionId?: string
   helper?: VoiceHelper
@@ -220,7 +222,7 @@ export type VoiceStep =
   | { do: 'scroll'; down: boolean; over?: string }
   | { do: 'keys'; keys: string; times?: number }
   /** A program by its name, or a site by its address. */
-  | { do: 'open'; program?: string; site?: string }
+  | { do: 'open'; program?: string; other?: boolean; site?: string }
   /** It is too big for names and clicks: an assistant that sees the window takes over. `text`: the whole wish. */
   | { do: 'hand'; text?: string }
   /** Nothing more is to be done of what they asked for. */
@@ -253,6 +255,8 @@ export type VoiceThing = Pick<ElementInfo, 'id' | 'name'> & {
   of?: string
   /** Only for a tab: whether it is the one that is open. */
   tab?: boolean
+  /** What else is in it, on a phone: "Dark theme, font size" in the row "Display". Gemini is told, and it is no part of the name. */
+  more?: string
 }
 
 /** Marks that turn the direction of a text around, or join its letters: a person cannot see them, and programs in Hebrew or Arabic put them in names. */
@@ -402,7 +406,10 @@ export function inCountingOrder<T extends { name: string; x: number; y: number }
   return out
 }
 
-const asSent = (t: Labelled) => (t.on !== undefined ? `${t.label} (switch, ${t.on ? 'on' : 'off'})` : t.field ? `${t.label} (text field)` : t.tab !== undefined ? `${t.label} (tab${t.tab ? ', open now' : ''})` : t.label)
+const asSent = (t: Labelled) => {
+  const marks = [t.on !== undefined ? `switch, ${t.on ? 'on' : 'off'}` : t.field ? 'text field' : t.tab !== undefined ? `tab${t.tab ? ', open now' : ''}` : '', t.more?.replace(/\s+/g, ' ').trim() ?? ''].filter(Boolean)
+  return marks.length ? `${t.label} (${marks.join('; ')})` : t.label
+}
 
 /** The names as Gemini is told them, one for each thing. A switch comes with its state, so Gemini knows whether it has to be changed. */
 export function namesForModel(things: VoiceThing[]): string[] {
@@ -420,6 +427,9 @@ export function withoutThinking(name: string): string {
 const STATE = /\s*\((?:switch\b[^)]*|text field|tab(?:, open now)?)\)\s*$/i
 const HOW = /^(?<how>double|right)[- ]?click (?:on )?(?<name>.+)$/i
 const TURN = [/^(?:turn|switch) (?<turn>on|off) (?<name>.+)$/i, /^(?:turn|switch) (?<name>.+) (?<turn>on|off)$/i]
+
+/** Whether it is "turn on …" or "turn off …". */
+export const turns = (wanted: string) => TURN.some((r) => r.test(wanted.trim()))
 
 export type VoiceMatch =
   /** `press` is false for a switch that is already as the person wants it. `name` is the thing's own name, which is what `asksFirst` must be given. */
@@ -439,7 +449,8 @@ export function matchName(wanted: string, things: VoiceThing[]): VoiceMatch {
     const p = plain(name)
     if (p === '') return undefined
     const named = list.find((t) => plain(t.label) === p || plain(asSent(t)) === p) ?? list.find((t) => t.also.some((also) => plain(also) === p))
-    return named ?? list.find((t) => t.of !== undefined && bareOf(t.label) === bareOf(name))
+    // With the name comes a part of what stands in brackets after it.
+    return named ?? list.find((t) => (t.of !== undefined && bareOf(t.label) === bareOf(name)) || (t.more && [t.label, ...t.also].some((n) => p.startsWith(`${plain(n)} (`))))
   }
   // The whole text first: a button can really be called "Turn on notifications".
   const whole = find(text) ?? find(bare)
@@ -648,6 +659,7 @@ export const VOICE_TEXT = {
   askOpen: (name: string) => `Open “${short(name)}”?`,
   opened: (name: string) => `opened ${short(name)}`,
   notOpened: (name: string) => `“${short(name)}” could not be opened.`,
+  notWorked: (name: string) => `“${short(name)}” did not work.`,
   times: (name: string, times: number) => (times > 1 ? `${name} (${times} times)` : name),
   wrote: (text: string) => `wrote “${short(text)}”`,
   scrolled: (down: boolean) => (down ? 'scrolled down' : 'scrolled up'),
@@ -704,6 +716,30 @@ export const VOICE_TEXT = {
   /** Added to the last words. */
   moved: 'Gemini Live 1 could not go on, so Gemini 4 Live took over.',
   noKey: 'This needs a Gemini key. Save one in Settings, AI vendors.',
+
+  // A phone that is controlled, from the computer or from itself.
+  /** What the person agrees to with Start, for a phone. */
+  phoneConsent: (how: VoiceHow) =>
+    `${how === 'write' ? 'What you write goes to Google' : `${spoken(how)}, and so does what you write`}, with the names of everything that can be tapped on the phone’s screen (in a chat app also people’s names and the start of messages). No picture is sent. ${FREE_KEY} It taps, writes and opens apps, for 15 minutes at most, and touching the phone stops what it is doing. ${ASKS}`,
+  /** The same on the phone itself. */
+  hereConsent:
+    `What you say while you hold Talk, and what you write, goes to Google, with the names of everything that can be tapped on this screen (in a chat app also people’s names and the start of messages). No picture is sent. ${FREE_KEY} It taps, writes and opens apps, for 15 minutes at most. It asks before it sends, buys or deletes something.`,
+  /** On its bar, before they asked for anything. */
+  hereReady: 'Hold Talk and say what to do, or write it. Touch the app to stop what it is doing.',
+  phoneAsks: (name: string) => `Look at ${name}: it asks you there.`,
+  stoppedAsking: 'Then I leave your phone alone.',
+  phoneOn: (name: string) => `On ${name}`,
+  /** They control it from itself. */
+  phoneItself: (name: string) => `${name} is being controlled from there`,
+  phoneFiles: 'Files cannot go to a phone yet. Leave them out.',
+  phoneAway: 'That phone cannot be reached now. Open Celeste on it, and try again.',
+  phoneOld: 'Celeste on that phone is too old for this. Update it there first.',
+  phoneLost: 'The line to the phone was lost, so voice control ended.',
+  phoneTouched: 'You touched the phone, so I stopped.',
+  phoneNever: 'Celeste never touches this app.',
+  phoneCeleste: 'Celeste itself is in front there. Tell me which app to open.',
+  phoneLocked: 'The phone is locked. Unlock it, and say it again.',
+  phoneNoKey: 'This needs a Gemini key. Save one in Celeste on the computer: Settings, AI vendors.',
   windowClosed: 'The window was closed, so voice control ended.',
   idle: 'Nothing was asked for five minutes, so voice control ended.',
   tokensUsed: 'That was a lot for one go, so voice control ended. You can start it again.',

@@ -88,9 +88,9 @@ export function VoiceScreen({ compact = false }: { compact?: boolean }) {
               <StarView size={size} mood={now.on || ended ? moodOf(now.state) : typing && text ? 'listening' : 'ready'} onStar={(s) => (star.current = s)} />
             </div>
             <div aria-live="polite" className="flex w-full flex-col items-center text-center">
-              {now.on && now.by && (
+              {now.on && (now.by || now.phone) && (
                 <p className="mb-2 flex items-center gap-2 text-[14px] font-medium text-accent-text">
-                  <Smartphone className="h-4 w-4" /> {VOICE_TEXT.remote(now.by)}
+                  <Smartphone className="h-4 w-4" /> {now.phone ? (now.by ? VOICE_TEXT.phoneItself(now.phone) : VOICE_TEXT.phoneOn(now.phone)) : VOICE_TEXT.remote(now.by ?? '')}
                 </p>
               )}
               {now.on && said?.heard && (

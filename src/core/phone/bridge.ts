@@ -757,6 +757,18 @@ export class PhoneBridge {
     }
   }
 
+  /** A question to a phone is not wanted any more: its card goes there, and whoever waits for the answer hears `why`. */
+  withdraw(sessionId: string, why: string): void {
+    for (const [id, a] of [...this.asked]) {
+      if (a.sessionId !== sessionId) continue
+      a.done({ ok: false, text: why })
+      const push: PhoneCancelPush = { type: 'phoneCancel', ids: [id], endControl: false }
+      this.sendTo(a.phoneId, push)
+      const phone = this.phones().find((p) => p.id === a.phoneId)
+      if (phone) this.wake(phone, push, 120)
+    }
+  }
+
   /**
    * Part of a file for a request waiting on this phone. Files come one after another and each in order, within the limits;
    * anything else is refused, and the reply then carries only the files that arrived whole.

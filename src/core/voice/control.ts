@@ -15,7 +15,7 @@
  */
 
 import { MEDIA_KEYS, type Deed, type NamedThing, type NamesResult } from '@shared/desktop'
-import { asksByName, CLOSES_OPEN, decided, fullNames, looksForSomething, matchName, meansStop, namesForModel, onTabs, sameName, sameScreen, saysYes, shownName, VOICE_LIMITS, VOICE_TEXT, voiceKeys, withoutThinking, wordsToShow, type VoiceMatch, type VoiceQuestion, type VoiceState } from '@shared/voice'
+import { asksByName, CLOSES_OPEN, decided, fullNames, looksForSomething, matchName, meansStop, namesForModel, onTabs, sameName, sameScreen, saysYes, shownName, turns, VOICE_LIMITS, VOICE_TEXT, voiceKeys, withoutThinking, wordsToShow, type VoiceKeys, type VoiceMatch, type VoiceQuestion, type VoiceState } from '@shared/voice'
 import type { Pressed } from '../desktop/control'
 import type { LiveCall, LiveEvents, LiveLink, Scene, Words } from './live'
 import { NewsQueue } from './news'
@@ -43,7 +43,7 @@ export interface Beside {
   lost(why: string): void
 }
 
-/** What voice control works with: this computer's mouse and keyboard today. */
+/** What voice control works with: this computer's mouse and keyboard, or a phone's screen (phone-hands.ts). */
 export interface Hands {
   /** It has the whole computer, and not one window: whatever is in front is what can be pressed. */
   whole?: boolean
@@ -51,8 +51,12 @@ export interface Hands {
   /** What can be pressed now. `begins`: a new command, so the window comes to the front first. */
   /** `light`: with the whole computer only the beginning, and nothing is read. */
   names(begins: boolean, light?: boolean): Promise<NamesResult>
+  /** Its keys, when they are not those of a keyboard. */
+  keys?(keys: string): VoiceKeys
   /** Does one thing with something out of the list it was found in, after asking the person when that is needed. Nothing is done once `over` is aborted. */
   act(deed: Deed, seen: Seen, over: AbortSignal): Promise<Pressed>
+  /** On a phone most of a list lies below what is shown: goes on in it, to look for a name there. False: that was the end of it. */
+  further?(seen: Seen, down: boolean, over: AbortSignal): Promise<boolean>
   show(state: VoiceState): void
   /** Puts the cursor in the field. `back`: after a command, and only if the person is still at their window. */
   field(back: boolean): void
@@ -86,6 +90,10 @@ const MOST_MISSES = 6
 const QUIET_MS = 600
 /** With the whole computer: how long a window in front may take to show anything, before Gemini is asked without its names. */
 const SOON_MS = 500
+/** How long a name may take to come by itself, before it is looked for further down, and how many times it goes on. */
+const FURTHER = { afterMs: 250, times: 6 }
+/** How long the switch of a row may come after the row. */
+const SWITCH_MS = 300
 /** Between two looks at the screen. */
 const LOOK_MS = 60
 /** How old the list may be that Gemini was asked with, for the first press. Whether the thing is still in its place is asked before the click. */
@@ -103,7 +111,7 @@ const clean = (s: string) => withoutThinking(s).replace(/\s+/g, ' ').trim()
 /** The question as the bar shows it. */
 const asks = (q: Question) => q.text ?? VOICE_TEXT.ask(q.name)
 /** Why nothing can be found in the window. */
-const blind = (seen: NamesResult) => (!seen.ok && seen.admin ? VOICE_TEXT.admin : VOICE_TEXT.unreadable)
+const blind = (seen: NamesResult) => (seen.ok ? VOICE_TEXT.unreadable : (seen.why ?? (seen.admin ? VOICE_TEXT.admin : VOICE_TEXT.unreadable)))
 
 interface Command {
   /** What the person wrote or said. */
@@ -187,6 +195,8 @@ export class VoiceControl {
   private quiet: ReturnType<typeof setTimeout> | undefined
   /** When something was last pressed for a command that is over. */
   private last = 0
+  /** How many times it went on in the list that is on the screen. On another screen that is too many, and then the first step back up already finds the end. */
+  private deep = 0
   private requests = 0
   private idle: ReturnType<typeof setTimeout> | undefined
   private grown: Promise<void> = Promise.resolve()
@@ -743,15 +753,48 @@ export class VoiceControl {
           if (!thing || thing.on !== undefined || things.filter((t) => sameName(t.name, thing.name)).length > 1) await again()
         }
         // A program needs time to open a screen. Before anything was done there is nothing to wait for.
-        while (!over.aborted && seen.ok && !this.find(step.do, name, seen.things).ok && Date.now() < c.pressedAt + this.limits.appearMs) {
-          await this.sleep(LOOK_MS, over)
-          seen = await this.hands.names(false)
+        const waits = async (ms: number) => {
+          while (!over.aborted && seen.ok && !this.find(step.do, name, seen.things).ok && Date.now() < c.pressedAt + ms) {
+            await this.sleep(LOOK_MS, over)
+            seen = await this.hands.names(false)
+          }
+        }
+        // What was passed on the way: Gemini may have meant one of these.
+        const past = new Set<string>()
+        if (this.hands.further) {
+          await waits(FURTHER.afterMs)
+          // Back up to where the list begins when it went down there before, and then down.
+          const { deep } = this
+          let end = false
+          for (const down of [...Array<boolean>(deep).fill(false), ...Array<boolean>(deep + FURTHER.times).fill(true)]) {
+            if (over.aborted || !seen.ok) break
+            const is = this.find(step.do, name, seen.things)
+            if (is.ok || is.reason !== 'missing') break
+            if (down ? end : this.deep <= 0) continue
+            const names = namesForModel(seen.things)
+            const went = await this.hands.further(seen, down, over)
+            if (over.aborted) break
+            if (went) names.forEach((n) => past.add(n))
+            else end = true
+            this.deep = went ? this.deep + (down ? 1 : -1) : down ? this.deep : 0
+            seen = await this.hands.names(false)
+          }
+          if (seen.ok) namesForModel(seen.things).forEach((n) => past.delete(n))
+        }
+        if (!past.size) await waits(this.limits.appearMs)
+        // The row is there, and its switch comes a moment later.
+        if (this.hands.further && !over.aborted && seen.ok && turns(name)) {
+          const is = this.find(step.do, name, seen.things)
+          if (is.ok && seen.things.find((t) => t.id === is.id)?.on === undefined) {
+            await this.sleep(SWITCH_MS, over)
+            seen = await this.hands.names(false)
+          }
         }
         if (over.aborted) return
         if (!seen.ok) return whole ? missed(blind(seen), 'Nothing in the window in front can be clicked by name.') : stop(blind(seen))
         const found = this.find(step.do, name, seen.things)
         if (!found.ok) {
-          if (found.reason === 'missing') return missed(VOICE_TEXT.missing(name), step.do === 'write' ? `There is no text field “${name}” on this screen.` : `There is no button “${name}” on this screen.`)
+          if (found.reason === 'missing') return missed(VOICE_TEXT.missing(name), step.do === 'write' ? `There is no text field “${name}” on this screen.` : `There is no button “${name}” on this screen.${past.size ? ` The same list also has: ${[...past].slice(0, 60).join(' · ')}.` : ''}`)
           // The person said this very name, so only they know which one they mean. Gemini would pick one, and that is a guess.
           if (asksByName(c.text, name, seen.things.some((t) => t.of && sameName(t.name, name)))) return stop(VOICE_TEXT.several(name, found.count))
           return missed(VOICE_TEXT.several(name, found.count), `${found.count} things are called “${name}”. Give the whole name of the one that is meant: ${fullNames(name, seen.things)}.`)
@@ -775,7 +818,7 @@ export class VoiceControl {
       } else if (step.do === 'open') {
         const [program, site] = [clean(step.program ?? ''), clean(step.site ?? '')]
         if (!whole || (!program && !site)) return missed(VOICE_TEXT.notOpened(program || site), 'Nothing can be opened here.')
-        deed = site ? { do: 'open', site } : { do: 'open', program }
+        deed = site ? { do: 'open', site } : { do: 'open', program, ...(step.other ? { other: true as const } : {}) }
       } else if (!seen.ok && (!whole || step.do !== 'keys')) return stop(blind(seen))
       else if (step.do === 'scroll') {
         if (known) await again()
@@ -786,7 +829,7 @@ export class VoiceControl {
         if (!at) return stop(VOICE_TEXT.unreadable)
         deed = { do: 'scroll', at: { x: at.x, y: at.y }, down: step.down }
       } else {
-        const keys = voiceKeys(step.keys, whole)
+        const keys = this.hands.keys?.(clean(step.keys)) ?? voiceKeys(step.keys, whole)
         if (!keys.ok) return missed(VOICE_TEXT.missing(clean(step.keys)), `“${clean(step.keys)}” cannot be pressed here.`)
         // They close whichever tab is open, and that is seldom the one that was named. Its own button closes the right one.
         const onEach = CLOSES_OPEN.has(keys.keys) && seen.ok && !/\b(?:ctrl|control)\b/i.test(c.text) ? onTabs(seen.things) : []
@@ -815,6 +858,7 @@ export class VoiceControl {
       if (!r.ok && r.why === 'missing') return missed(r.text, r.told)
       if (!r.ok) return r.why === 'ended' ? undefined : stop(r.text)
       c.presses++
+      if (deed.do === 'scroll') this.deep = Math.max(0, this.deep + (deed.down ? 1 : -1))
       c.pressedAt = Date.now()
       // Shown at once: whatever happens next, this one was done.
       c.done.push(deed.do === 'press' ? shownName(deed.thing) : deed.do === 'write' ? VOICE_TEXT.wrote(deed.text) : deed.do === 'scroll' ? VOICE_TEXT.scrolled(deed.down) : deed.do === 'open' ? VOICE_TEXT.opened(r.what ?? '') : deed.name)

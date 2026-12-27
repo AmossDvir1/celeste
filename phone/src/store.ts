@@ -17,7 +17,7 @@ import { foldEvents, resolveApproval, resolveAsk } from '@/stores/reduce'
 import type { Session } from '@/stores/types'
 import { mouth } from './mouth'
 import { buzz } from './ui'
-import { cards, clearNotification, discover, handlePhoneRequest, isNative, keepRunning, notificationsAllowed, notify, secure, shareLine } from './native'
+import { away, cards, clearNotification, discover, handlePhoneRequest, isNative, keepRunning, notificationsAllowed, notify, secure, shareLine } from './native'
 
 export type Tab = 'chats' | 'workflows' | 'phone'
 export type Screen = { name: 'setup' } | { name: 'home'; tab: Tab } | { name: 'chat'; id: string } | { name: 'new' } | { name: 'remote' }
@@ -585,6 +585,8 @@ export const useApp = create<AppState>((set, get) => ({
         const { question } = push.now
         if (!question || question.id === asked) return
         buzz(20)
+        // Its bar is over everything, this app too.
+        if (push.now.phone) return
         if (get().screen.name !== 'remote') get().say(question.text, { label: 'Show', run: () => get().go({ name: 'remote' }) })
         return
       }
@@ -649,22 +651,22 @@ function tellPerson(sessionId: string, stored: StoredEvent): void {
   const st = useApp.getState()
   if (!st.prefs.notify) return
   // With Stay connected on, the background service shows them while the app is not on screen.
-  if (st.prefs.stay && document.hidden) return
+  if (st.prefs.stay && away()) return
   const e = stored.event
   const s = st.sessions[sessionId]
   // The second moon's questions belong to its chat: they are shown there (in the sky), under that chat's name.
   const parent = s?.parentId ? st.sessions[s.parentId] : undefined
   const home = parent?.moons?.childId === sessionId ? parent : undefined
   const title = home ? `${home.title} · ${secondName(home.moons!.pattern)}` : (s?.title ?? 'Celeste')
-  const looking = !document.hidden && st.screen.name === 'chat' && (st.screen.id === sessionId || st.screen.id === home?.id)
+  const looking = !away() && st.screen.name === 'chat' && (st.screen.id === sessionId || st.screen.id === home?.id)
   // The remote shows the questions of its big task itself.
-  const remote = !document.hidden && st.screen.name === 'remote' && st.remote?.sessionId === sessionId
+  const remote = !away() && st.screen.name === 'remote' && st.remote?.sessionId === sessionId
   if (looking || remote) return
   if (e.type === 'approval.requested') void notify(e.requestId, title, e.detail ? `${e.title}: ${e.detail}` : e.title, { sessionId, requestId: e.requestId, kind: 'approval' })
   else if (e.type === 'ask_user.requested') void notify(e.requestId, title, e.questions[0]?.question ?? 'Celeste has a question for you.', { sessionId, requestId: e.requestId, kind: 'ask' })
   // Two Moons finish once, at the end of the run, not at each one's turn.
-  else if (e.type === 'moons.ended' && document.hidden) void notify(sessionId, title, e.why === 'agreed' ? 'Both agree it is done.' : endedText(e) || 'Celeste finished.', { sessionId, kind: 'done' })
-  else if (e.type === 'turn.completed' && document.hidden && !s?.moons && !home) void notify(sessionId, title, 'Celeste finished.', { sessionId, kind: 'done' })
+  else if (e.type === 'moons.ended' && away()) void notify(sessionId, title, e.why === 'agreed' ? 'Both agree it is done.' : endedText(e) || 'Celeste finished.', { sessionId, kind: 'done' })
+  else if (e.type === 'turn.completed' && away() && !s?.moons && !home) void notify(sessionId, title, 'Celeste finished.', { sessionId, kind: 'done' })
 }
 
 /** Looks for the paired computer on the Wi-Fi again, in case it moved to another address. */

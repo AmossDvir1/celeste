@@ -62,6 +62,8 @@ export const PHONE_METHODS = [
   'phone.remoteAnswer',
   'phone.remoteResume',
   'phone.remoteStop',
+  /** The phone asks what to do on its own screen, while the person controls it with their voice: `[PhoneHandsAsk]` → `PhoneHandsNext`. */
+  'phone.hands',
   'phone.workflows',
   'phone.runWorkflow',
   'sessions.get',
@@ -155,6 +157,8 @@ export interface PhoneRemote {
   /** What it may use, in words, and whether that is the whole computer. */
   where?: string
   whole?: boolean
+  /** It is about this phone itself, and nothing is done at the computer. */
+  phone?: true
   until?: number | null
   /** The longest sentence that can be written now. */
   most?: number
@@ -217,9 +221,12 @@ export interface PhoneRemoteInfo {
   helper: { label: string; vendor: string } | null
   /** The switch "Show my screen on it" is on for this phone. */
   watch: boolean
+  /** Whether this phone can be controlled itself, and why that cannot begin now, or null. Not there when Celeste is older than that. */
+  phone?: { why: string | null }
 }
 export interface PhoneRemoteAsk {
-  where: { kind: 'screen' } | { kind: 'window' | 'app'; windowId: number }
+  /** `phone`: this one, which has said yes to `go` and asks for work already. */
+  where: { kind: 'screen' } | { kind: 'window' | 'app'; windowId: number } | { kind: 'phone'; go: string }
   minutes: number
   /** Its voice should be heard on the phone. An older app does not say so, and could not play it. */
   aloud?: boolean
@@ -293,6 +300,8 @@ export type PhoneAbility =
   | 'control_swipe'
   | 'control_key'
   | 'control_release'
+  /** The person at the computer wants to control this phone with their voice: a card asks, and with a yes the phone asks for work (`phone.hands`). */
+  | 'control_voice'
 export interface PhoneRequest {
   id: string
   ability: PhoneAbility

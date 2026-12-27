@@ -59,7 +59,8 @@ const action = z.discriminatedUnion('type', [
 const scopeShape = z.discriminatedUnion('kind', [
   z.object({ kind: z.literal('screen') }),
   z.object({ kind: z.literal('app'), app: z.string().min(1).max(100) }),
-  z.object({ kind: z.literal('window'), id: z.number().int(), title: z.string().max(500), app: z.string().max(100) })
+  z.object({ kind: z.literal('window'), id: z.number().int(), title: z.string().max(500), app: z.string().max(100) }),
+  z.object({ kind: z.literal('phone'), name: z.string().max(100) })
 ])
 const words = z.string().max(600)
 const steps = z.array(words).max(100)
@@ -102,7 +103,7 @@ const focusArg = z.object({ id: z.number().int() })
 const elementsArg = z.object({ window: z.number().int().optional() })
 const resolveArg = z.object({ id: z.number().int() })
 const findArg = z.object({ name: z.string().min(1).max(200) })
-const programArg = z.object({ name: z.string().min(1).max(100) })
+const programArg = z.object({ name: z.string().min(1).max(100), other: z.literal(true).optional() })
 const openArg = z.object({ id: z.string().min(1).max(1000) })
 const addressArg = z.object({ url: z.string().min(1).max(2100).regex(/^https?:\/\//i) })
 
@@ -312,7 +313,7 @@ export class DesktopService {
       case 'program': {
         const parsed = programArg.safeParse(arg)
         if (!parsed.success) throw new Error('The request was not valid.')
-        return this.program(parsed.data.name)
+        return this.program(parsed.data.name, parsed.data.other)
       }
       case 'open': {
         const parsed = openArg.safeParse(arg)
@@ -491,7 +492,8 @@ export class DesktopService {
     try {
       if (this.ownBar) {
         await this.voiceBar.show(state, this.displayOfTheirs())
-        if (starts && this.active) this.stepAside(true)
+        // With a phone nothing is done on this screen.
+        if (starts && this.active && state.scope.kind !== 'phone') this.stepAside(true)
       } else await this.bar.show(state)
     } catch (err) {
       this.end()
@@ -558,7 +560,7 @@ export class DesktopService {
     if (!this.on || !this.ownBar || this.writing || this.remote) return
     this.writing = true
     // A big task can be in any window: the one in front now gets the keyboard back.
-    if (!this.byPerson || this.scope.kind === 'screen') this.theirs = this.windowsApi().foreground()?.id ?? 0
+    if (!this.byPerson || this.scope.kind === 'screen' || this.scope.kind === 'phone') this.theirs = this.windowsApi().foreground()?.id ?? 0
     this.core.voice('opened')
     await this.acting
     if (!this.writing) return
@@ -569,6 +571,7 @@ export class DesktopService {
   /** Whether the person is still at the window they control: it is in front, and the mouse is where the last press left it. */
   private stillThere(): boolean {
     const front = this.windowsApi().foreground()
+    if (this.scope.kind === 'phone') return !!front && front.id === this.theirs
     if (!front || !this.theirWindows().some((w) => w.id === front.id)) return false
     return !this.mouseMoved()
   }
@@ -915,11 +918,19 @@ export class DesktopService {
 
   // --- opening programs ------------------------------------------------------------------------------
 
-  private async program(name: string): Promise<ProgramResult> {
+  private async program(name: string, other = false): Promise<ProgramResult> {
     if (!this.active || this.scope.kind !== 'screen') return { ok: false, reason: 'Programs can only be opened while you may use the whole screen.' }
     // One that is open is there at once, without a look at what is installed. What takes commands is asked about by its real name.
-    if (this.byPerson && this.windowOf(name) && !takesCommands(name) && !takesCommands(this.windowOf(name)?.app ?? '')) return { ok: true, id: `open:${name}`, name }
+    const there = this.byPerson && !takesCommands(name) ? this.windowOf(name) : undefined
+    if (there && !takesCommands(there.app)) {
+      if (!other) return { ok: true, id: `open:${name}`, name }
+      const next = this.anotherOf(there)
+      return next ? { ok: true, id: `window:${next.id}`, name } : { ok: false, reason: `Only one window of “${name}” is open.` }
+    }
     const found = await this.programs.find(name)
+    // “Switch to the budget”: a document in a window that is open, unless a program is called just that.
+    const titled = this.byPerson && !(found.ok && squeezed(found.name) === squeezed(name)) ? this.windowTitled(name) : undefined
+    if (titled) return { ok: true, id: `window:${titled.id}`, name }
     if (found.ok && neverMatches(this.never, { app: found.name.toLowerCase(), title: found.name })) return { ok: false, reason: 'That program is on the list of programs that are never controlled (Settings, Desktop control).' }
     return found
   }
@@ -927,10 +938,14 @@ export class DesktopService {
   /** Starts it and waits for its window, or for the window it had already. */
   private async open(id: string): Promise<OpenResult> {
     if (!this.on || this.scope.kind !== 'screen') return { ok: false, reason: 'Programs can only be opened while you may use the whole screen.' }
-    const name = id.startsWith('open:') ? id.slice(5) : this.programs.name(id)
-    if (!name) return { ok: false, reason: 'Find the program first.' }
     const api = this.windowsApi()
     const quick = this.byPerson
+    if (quick && id.startsWith('window:')) {
+      const w = api.list().find((x) => x.id === Number(id.slice(7)) && this.allowed(x))
+      return w ? this.bringUp(w, '') : { ok: false, reason: 'That window is not open any more.' }
+    }
+    const name = id.startsWith('open:') ? id.slice(5) : this.programs.name(id)
+    if (!name) return { ok: false, reason: 'Find the program first.' }
     if (quick) {
       const there = this.windowOf(name)
       if (there) return this.bringUp(there, name)
@@ -981,7 +996,29 @@ export class DesktopService {
       })
   }
 
-  /** Brings a window to the front, with a click in the taskbar when that has a button for this one alone. A click on the one in front would hide it. */
+  /** Another window of the same program: of several, the one that was in front last. */
+  private anotherOf(w: WinRecord): WinRecord | undefined {
+    const api = this.windowsApi()
+    const front = api.foreground()
+    const now = front?.app === w.app ? front.ownerId : w.ownerId
+    return api.list().find((x) => x.app === w.app && !!x.title && x.id === x.ownerId && x.id !== now && this.allowed(x))
+  }
+
+  /** The window with all these words in its title: of several, the one that was in front last. Not one in which anything can be done. */
+  private windowTitled(name: string): WinRecord | undefined {
+    const words = name.toLowerCase().split(/[^\p{L}\p{N}]+/u).filter((x) => x && !/^(the|a|an|my)$/.test(x))
+    if (words.join('').length < 3) return undefined
+    const has = (title: string) => {
+      const its = new Set(title.toLowerCase().split(/[^\p{L}\p{N}]+/u))
+      return words.every((x) => its.has(x))
+    }
+    return this.windowsApi().list().find((w) => !!w.title && w.id === w.ownerId && has(w.title) && this.allowed(w) && !takesCommands(w.app) && !takesCommands(w.title))
+  }
+
+  /**
+   * Brings a window to the front, with a click in the taskbar when that has a button for this one alone. A click on the one in front would hide it.
+   * `name`: the program's, or '' when it is this very window that is meant.
+   */
   private async bringUp(w: WinRecord, name: string): Promise<OpenResult> {
     const api = this.windowsApi()
     const is = { ok: true as const, window: w.id, title: w.title, app: w.app, there: true as const }
@@ -990,7 +1027,7 @@ export class DesktopService {
       return !!now && (now.id === w.id || now.ownerId === w.id)
     }
     if (inFront() && !w.minimized) return { ...is, same: true }
-    const alone = api.list().filter((x) => x.app === w.app).length === 1
+    const alone = !!name && api.list().filter((x) => x.app === w.app).length === 1
     const clicked = alone ? await this.clickInTaskbar(name) : null
     if (clicked && (clicked.moved || clicked.writing)) return clicked
     if (clicked) for (const until = Date.now() + FRONT_MS; Date.now() < until; await sleep(30)) if (inFront()) return is

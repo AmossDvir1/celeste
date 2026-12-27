@@ -78,8 +78,8 @@ export class MainDesktopHost implements DesktopHost, VoiceEar {
   }
 
   /** The first time, Windows is asked for all that is installed, which can take a slow computer a while. */
-  program(name: string): Promise<ProgramResult> {
-    return this.call<ProgramResult>('program', { name }, 50_000)
+  program(name: string, other = false): Promise<ProgramResult> {
+    return this.call<ProgramResult>('program', { name, ...(other ? { other } : {}) }, 50_000)
   }
 
   open(id: string): Promise<OpenResult> {

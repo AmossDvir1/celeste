@@ -156,7 +156,8 @@ public class ConnectionService extends Service {
     static void cancelled(Context ctx, JSONObject push) {
         JSONArray ids = push.optJSONArray("ids");
         if (ids != null) for (int i = 0; i < ids.length(); i++) Cards.forget(ctx, ids.optString(i));
-        if (push.optBoolean("endControl")) PhoneControl.end(ctx, push.optString("why", "The user pressed Stop in the chat on the computer."));
+        // Some chat was stopped there. A person who controls the phone with their voice is none, and has a Stop of their own.
+        if (push.optBoolean("endControl") && !PhoneControl.voice()) PhoneControl.end(ctx, push.optString("why", "The user pressed Stop in the chat on the computer."));
     }
 
     static void notifyApproval(Context ctx, String sessionId, String requestId, String chat, String text) {

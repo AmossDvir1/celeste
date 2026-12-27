@@ -25,6 +25,7 @@ import {
   type PhoneWorkflow
 } from '@shared/phone'
 import { isMoonPattern } from '@shared/moons'
+import type { PhoneHandsNext } from '@shared/phone-hands'
 import type { VoiceHelper } from '@shared/voice'
 import { checkInputs, type InputDef, type WorkflowFull } from '@shared/workflow'
 import { readFilePart } from './file'
@@ -148,6 +149,7 @@ export interface RemoteControl {
   answer(phone: string, id: unknown, answer: unknown): void
   resume(phone: string): void
   stop(phone: { id: string; name: string }): void
+  hands(phone: string, ask: unknown): Promise<PhoneHandsNext>
 }
 
 /** The vendors' names, for a sentence. */
@@ -300,6 +302,8 @@ export function phoneCalls(
         return control().resume(phoneId)
       case 'phone.remoteStop':
         return control().stop(me)
+      case 'phone.hands':
+        return control().hands(phoneId, params[0])
       case 'phone.upload':
         return receive(a, phoneId, params[0] as Partial<PhoneUploadPart> | undefined)
       case 'phone.file': {

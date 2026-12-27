@@ -29,12 +29,16 @@ import java.util.regex.Pattern;
  * asked for on this phone; 15 minutes at most, 5 idle, 500 actions; a border, a Stop button and an ongoing notification
  * while it lasts; never password fields, never the apps on the never list, nothing while locked; and, if the person
  * switched it on, a second yes for buttons that send, pay, buy, delete, install or allow.
+ *
+ * The person can also control the phone themselves, with their voice (VoiceHands). That is the same grant with the same rails, and three things
+ * differ: the second yes is always asked for, at the place where they talk; a touch does not pause it but stops what is being done, until they ask
+ * for something new; and no assistant has the phone meanwhile.
  */
 final class PhoneControl {
     static final long GRANT_MS = 15 * 60_000L, IDLE_MS = 5 * 60_000L;
     static final int MAX_ACTIONS = 500;
-    private static final int NOTE_ID = 7702;
-    private static final Pattern RISKY = Pattern.compile("\\b(send|pay|buy|purchase|order|checkout|delete|remove|erase|install|uninstall|allow|confirm|transfer|submit|post|publish|subscribe|call|reset|factory)\\b", Pattern.CASE_INSENSITIVE);
+    static final int NOTE_ID = 7702;
+    static final Pattern RISKY = Pattern.compile("\\b(send|pay|buy|purchase|order|checkout|delete|remove|erase|install|uninstall|allow|confirm|transfer|submit|post|publish|subscribe|call|reset|factory)\\b", Pattern.CASE_INSENSITIVE);
     /** Apps it never sees or touches: itself, Android's installer and permission screens, password managers and authenticators. */
     static final Set<String> NEVER = new HashSet<>(Arrays.asList(
             "io.github.amossdvir1.celeste",
@@ -47,7 +51,7 @@ final class PhoneControl {
     private static final Handler MAIN = new Handler(Looper.getMainLooper());
     private static volatile long until, lastAction, askedUntil;
     private static volatile int actions;
-    private static volatile boolean paused;
+    private static volatile boolean paused, voice;
     private static volatile String chat = "", endedWhy = "";
 
     private PhoneControl() {}
@@ -59,6 +63,36 @@ final class PhoneControl {
 
     static boolean paused() {
         return paused;
+    }
+
+    /** The person controls the phone with their voice. */
+    static boolean voice() {
+        return voice;
+    }
+
+    /** One more thing is about to be done for them. False: the time or the number of things is used up. */
+    static boolean acts() {
+        if (!voice || !active()) return false;
+        lastAction = System.currentTimeMillis();
+        actions++;
+        return true;
+    }
+
+    /** Why voice control cannot begin here now, in words for the person, or null. */
+    static String cannotVoice(Context ctx) {
+        if (!Abilities.enabled(ctx, "control")) return "Phone control is off. Switch it on in Celeste on the phone: This phone.";
+        if (CelesteAccessibilityService.live == null) return "Phone control is not finished on the phone. Open Celeste there, This phone, and allow it in Android's Accessibility settings.";
+        if (active()) return voice ? "The phone is being controlled already. Stop that first." : "An assistant is using the phone now. Stop that first.";
+        return null;
+    }
+
+    /** The person has said yes: from here on the phone asks the computer what to do. */
+    static void startVoice(Context ctx, PhoneLine line, String go) {
+        voice = true;
+        start(ctx, "");
+        CelesteAccessibilityService s = CelesteAccessibilityService.live;
+        if (s != null) s.listens(true);
+        VoiceHands.start(ctx, line, go);
     }
 
     /** A card is waiting, or one was just answered: the person's touches then answer it and do not pause control. */
@@ -79,6 +113,10 @@ final class PhoneControl {
     /** The person touched the screen: control waits until they press Continue. */
     static void pause(Context ctx) {
         if (!active() || paused) return;
+        if (voice) {
+            VoiceHands.touched();
+            return;
+        }
         paused = true;
         CelesteAccessibilityService fg = CelesteAccessibilityService.live;
         android.util.Log.i("CelesteControl", "paused by a touch; app on screen: " + (fg != null ? fg.foregroundPackage() : "?") + "; " + (System.currentTimeMillis() - lastAction) + " ms since Celeste's last action");
@@ -151,6 +189,25 @@ final class PhoneControl {
         JSONObject a = request.optJSONObject("args");
         if (a == null) a = new JSONObject();
         CelesteAccessibilityService s = CelesteAccessibilityService.live;
+        if ("control_voice".equals(ability)) {
+            String why = a.optString("go").isEmpty() ? "The request was not valid." : cannotVoice(ctx);
+            if (why != null) {
+                Abilities.reply(line, id, false, why);
+                return;
+            }
+            ask(ctx, line, id, "Control this phone with your voice?", "From Celeste on " + a.optString("computer", "your computer") + ", for up to 15 minutes. It taps, writes and opens apps, and asks you at the computer before it sends or pays. The names of what can be tapped go to Google, in a chat app also people's names and the start of messages. Never passwords, and no picture.",
+                    () -> {
+                        String now = cannotVoice(ctx);
+                        if (now == null) startVoice(ctx, line, a0(request).optString("go"));
+                        Abilities.reply(line, id, now == null, now == null ? "The user allowed it." : now);
+                    },
+                    () -> Abilities.reply(line, id, false, "You said no on the phone."));
+            return;
+        }
+        if (voice && active()) {
+            Abilities.reply(line, id, "control_release".equals(ability), "The user is controlling the phone themselves now, with their voice, so you cannot use it. Do not wait for it: say so in your answer.");
+            return;
+        }
         if (!Abilities.enabled(ctx, "control")) {
             Abilities.reply(line, id, false, "The user has not switched on Phone control in the Celeste app on their phone (This phone tab).");
             return;
@@ -205,6 +262,11 @@ final class PhoneControl {
         } catch (Exception e) {
             Abilities.reply(line, id, false, "It did not work on the phone: " + e.getMessage());
         }
+    }
+
+    private static JSONObject a0(JSONObject request) {
+        JSONObject a = request.optJSONObject("args");
+        return a != null ? a : new JSONObject();
     }
 
     /**
@@ -339,13 +401,17 @@ final class PhoneControl {
     /** The ongoing notification while control lasts: Stop, and Continue while it is paused. */
     private static void notifyRunning(Context ctx) {
         if (until == 0) return;
+        try { ctx.getSystemService(NotificationManager.class).notify(NOTE_ID, note(ctx)); } catch (SecurityException ignored) {}
+    }
+
+    static Notification note(Context ctx) {
         ConnectionService.channels(ctx);
         Intent stop = new Intent(ctx, ControlReceiver.class).setAction("stop");
         NotificationCompat.Builder b = new NotificationCompat.Builder(ctx, ConnectionService.CHANNEL_ASK)
                 .setSmallIcon(R.drawable.ic_stat_celeste)
                 .setColor(0xFFF5487F)
                 .setContentTitle(paused ? "Celeste is paused" : "Celeste is using this phone")
-                .setContentText(paused ? "You touched the screen. Continue when you are ready, or Stop." : "For “" + chat + "”. Touch the screen to pause. Stop, or volume down three times, ends it.")
+                .setContentText(Here.on() ? "Hold Talk on its bar, or write. Stop, or volume down three times, ends it." : voice ? "It does what you say. Stop, or volume down three times, ends it." : paused ? "You touched the screen. Continue when you are ready, or Stop." : "For “" + chat + "”. Touch the screen to pause. Stop, or volume down three times, ends it.")
                 .setOngoing(true)
                 .setSilent(true)
                 .addAction(0, "Stop", PendingIntent.getBroadcast(ctx, NOTE_ID, stop, PendingIntent.FLAG_IMMUTABLE | PendingIntent.FLAG_UPDATE_CURRENT));
@@ -353,19 +419,28 @@ final class PhoneControl {
             Intent go = new Intent(ctx, ControlReceiver.class).setAction("continue");
             b.addAction(0, "Continue", PendingIntent.getBroadcast(ctx, NOTE_ID + 1, go, PendingIntent.FLAG_IMMUTABLE | PendingIntent.FLAG_UPDATE_CURRENT));
         }
-        Notification n = b.build();
-        try { ctx.getSystemService(NotificationManager.class).notify(NOTE_ID, n); } catch (SecurityException ignored) {}
+        return b.build();
     }
 
     static void end(Context ctx, String why) {
         if (until == 0) return;
         until = 0;
         paused = false;
-        endedWhy = why;
+        boolean byVoice = voice;
+        voice = false;
+        endedWhy = byVoice ? "" : why;
         failHeld(why);
         CelesteAccessibilityService s = CelesteAccessibilityService.live;
         if (s != null) s.hideOverlay();
         ctx.getSystemService(NotificationManager.class).cancel(NOTE_ID);
+        if (byVoice) {
+            if (s != null) s.listens(false);
+            // The person reads it, and not an assistant.
+            String said = why.replace("The user pressed Stop on the phone", "You stopped it on the phone").replace("The user stopped it", "You stopped it");
+            VoiceHands.end(said);
+            Here.end(ctx, said);
+            return;
+        }
         report(ctx, "ended", why);
     }
 

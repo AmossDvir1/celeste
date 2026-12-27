@@ -40,6 +40,9 @@ final class PhoneLine {
     final String relay;
     final String room;
     private final SecretKeySpec key;
+    /** Until then the relay is asked first: a while ago the computer was not on this network. Each try there costs two and a half seconds. */
+    private static volatile long awayUntil;
+    private static final long AWAY_MS = 5 * 60_000L;
 
     PhoneLine(String base, String phoneId, String computer, byte[] key, String relay, String room) {
         this.base = base;
@@ -129,10 +132,20 @@ final class PhoneLine {
         String text;
         if (relay == null) {
             text = post(base + "/rpc", body, 8000);
+        } else if (System.currentTimeMillis() < awayUntil) {
+            try {
+                text = post(relay + "/v1/" + room + "/rpc", body, 8000);
+            } catch (IOException e) {
+                awayUntil = 0;
+                text = post(base + "/rpc", body, 2500);
+            }
         } else {
             try {
                 // At home the computer answers at once; away, it does not, and the request goes through the relay.
                 text = post(base + "/rpc", body, 2500);
+            } catch (java.net.ConnectException | java.net.SocketTimeoutException | java.net.NoRouteToHostException e) {
+                text = post(relay + "/v1/" + room + "/rpc", body, 8000);
+                awayUntil = System.currentTimeMillis() + AWAY_MS;
             } catch (IOException e) {
                 text = post(relay + "/v1/" + room + "/rpc", body, 8000);
             }

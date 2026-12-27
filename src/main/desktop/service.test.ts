@@ -1497,6 +1497,42 @@ describe('quick things on the whole computer', () => {
     expect(s.calls.join(' ')).not.toContain('1060')
   })
 
+  it('switches to the other window of a program, and says when there is none', async () => {
+    const word = (id: number, title: string) => rec(id, title, 'winword', { x: 0, y: 0, width: 900, height: 700 })
+    await ready(undefined, [word(70, 'Letter - Word'), chrome(), word(71, 'Report - Word')])
+    const other = await call('program', { name: 'Word', other: true })
+    expect(other).toEqual({ ok: true, id: 'window:71', name: 'Word' })
+    expect(await call('open', other as object)).toMatchObject({ ok: true, window: 71, there: true })
+    expect(s.win.focused).toBe(71)
+    // And back again, from the one that is in front now.
+    s.win.list = [word(71, 'Report - Word'), word(70, 'Letter - Word'), chrome()]
+    s.win.fg = s.win.list[0] ?? null
+    expect(await call('program', { name: 'Word', other: true })).toMatchObject({ id: 'window:70' })
+    expect(await call('program', { name: 'Google Chrome', other: true })).toMatchObject({ ok: false, reason: expect.stringContaining('Only one window') })
+    // It was closed in between.
+    s.win.list = [chrome()]
+    expect(await call('open', { id: 'window:70' })).toMatchObject({ ok: false })
+  })
+
+  it('switches to a window by what is in its title, but a program of that name comes first', async () => {
+    const excel = rec(72, 'Budget 2027.xlsx - Excel', 'excel', { x: 0, y: 0, width: 900, height: 700 })
+    const shell = rec(73, 'npm run budget', 'windowsterminal', { x: 0, y: 0, width: 900, height: 700 })
+    await ready(undefined, [chrome(), shell, excel])
+    // Every word counts, so that nothing is taken for something else.
+    expect(await call('program', { name: 'the old budget' })).toMatchObject({ ok: false })
+    expect(await call('program', { name: 'the budget' })).toMatchObject({ ok: true, id: 'window:72' })
+    expect(await call('program', { name: 'budget' })).toEqual({ ok: true, id: 'window:72', name: 'budget' })
+    expect(await call('open', { id: 'window:72' })).toMatchObject({ ok: true, window: 72 })
+    expect(s.win.focused).toBe(72)
+    expect(await call('program', { name: 'bud' })).toMatchObject({ ok: false })
+    s.programs.list = [{ id: 'b', name: 'Budget' }]
+    expect(await call('program', { name: 'Budget' })).toEqual({ ok: true, id: 'b', name: 'Budget' })
+    // One that is never controlled is not found by its title either.
+    s.programs.list = []
+    await call('bar', mine({ never: ['excel'] }))
+    expect(await call('program', { name: 'budget' })).toMatchObject({ ok: false })
+  })
+
   it('starts one that is not open, with its button when it has one', async () => {
     s.programs.list = [{ id: 'calc', name: 'Calculator' }, { id: 'paint', name: 'Paint' }]
     await ready('Calculator pinned')

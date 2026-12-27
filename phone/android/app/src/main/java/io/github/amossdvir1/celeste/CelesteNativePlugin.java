@@ -1,5 +1,6 @@
 package io.github.amossdvir1.celeste;
 
+import android.Manifest;
 import android.content.ClipData;
 import android.content.ClipDescription;
 import android.content.ClipboardManager;
@@ -20,12 +21,15 @@ import android.util.Base64;
 import androidx.core.content.ContextCompat;
 import androidx.core.content.FileProvider;
 
+import com.getcapacitor.PermissionState;
 import com.getcapacitor.JSArray;
 import com.getcapacitor.JSObject;
 import com.getcapacitor.Plugin;
 import com.getcapacitor.PluginCall;
 import com.getcapacitor.PluginMethod;
 import com.getcapacitor.annotation.CapacitorPlugin;
+import com.getcapacitor.annotation.Permission;
+import com.getcapacitor.annotation.PermissionCallback;
 
 import java.io.File;
 import java.io.FileOutputStream;
@@ -41,7 +45,7 @@ import java.util.Map;
  * What the web part of the app cannot do itself: find Celeste on the Wi-Fi (mDNS, `_celeste._tcp`), read the name the
  * person gave the phone, and keep the app running while it is connected (a foreground service with a quiet notification).
  */
-@CapacitorPlugin(name = "CelesteNative")
+@CapacitorPlugin(name = "CelesteNative", permissions = {@Permission(alias = "microphone", strings = {Manifest.permission.RECORD_AUDIO})})
 public class CelesteNativePlugin extends Plugin {
     private static final String SERVICE_TYPE = "_celeste._tcp";
     static volatile CelesteNativePlugin live;
@@ -49,6 +53,79 @@ public class CelesteNativePlugin extends Plugin {
     @Override
     public void load() {
         live = this;
+    }
+
+    // ---- This phone controlled from itself (Here.java, phone/src/here.ts) ----
+
+    /** Something happened on the bar over the other apps. */
+    void here(JSObject o) {
+        notifyListeners("here", o);
+    }
+
+    /** They pressed Start. Android asks for the microphone the first time; without it they can still write. */
+    @PluginMethod
+    public void hereBegin(PluginCall call) {
+        String why = PhoneControl.cannotVoice(getContext());
+        if (why != null) call.reject(why);
+        else if (getPermissionState("microphone") == PermissionState.GRANTED) hereAllowed(call);
+        else requestPermissionForAlias("microphone", call, "hereAllowed");
+    }
+
+    @PermissionCallback
+    private void hereAllowed(PluginCall call) {
+        String why = PhoneControl.cannotVoice(getContext()), go = call.getString("go", "");
+        PhoneLine line = PhoneLine.load(getContext());
+        if (why != null || line == null || go.isEmpty()) {
+            call.reject(why != null ? why : "This phone is not connected to a computer.");
+            return;
+        }
+        Here.begin(getContext(), line, go);
+        JSObject o = new JSObject();
+        o.put("talk", Here.mayHear(getContext()));
+        call.resolve(o);
+    }
+
+    /** What stands on the bar now. */
+    @PluginMethod
+    public void hereShow(PluginCall call) {
+        CelesteAccessibilityService s = CelesteAccessibilityService.live;
+        if (s != null) s.show(call.getData());
+        call.resolve();
+    }
+
+    /** What they wrote did not arrive, so it stands in the field again. */
+    @PluginMethod
+    public void hereBack(PluginCall call) {
+        CelesteAccessibilityService s = CelesteAccessibilityService.live;
+        if (s != null) s.back(call.getString("words", ""));
+        call.resolve();
+    }
+
+    /** Opens the microphone, and answers when it hears; or closes it. */
+    @PluginMethod
+    public void hereMic(PluginCall call) {
+        if (!Boolean.TRUE.equals(call.getBoolean("on", false))) {
+            Here.close();
+            call.resolve();
+            return;
+        }
+        Here.open(getContext(), open -> {
+            if (open) call.resolve();
+            else call.reject(Here.mayHear(getContext()) ? "taken" : "refused");
+        });
+    }
+
+    @PluginMethod
+    public void hereEnd(PluginCall call) {
+        if (Here.on()) PhoneControl.end(getContext(), call.getString("why", "It was ended at the computer."));
+        call.resolve();
+    }
+
+    /** The page is gone, and nobody could talk or write any more. */
+    @Override
+    protected void handleOnDestroy() {
+        if (Here.on()) PhoneControl.end(getContext(), "You closed Celeste on the phone.");
+        super.handleOnDestroy();
     }
 
     /** Pictures or files pasted into the message box (see Pasted and CelesteWebView), for the page to attach. */

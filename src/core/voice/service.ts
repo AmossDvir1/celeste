@@ -16,6 +16,10 @@
  *
  * When they only write, Google gets nothing but what the quick hands need, and what is written goes straight to the assistant.
  *
+ * It can also be about a phone and not about this computer (section 7.2): then the hands are on that phone (phone-hands.ts), and nobody is there for what
+ * is big. The person begins that at the computer, and the phone asks them there. Or they begin it on the phone itself, which says so with `go`; then it
+ * is also the remote, and nothing is seen of it at the computer.
+ *
  * A paired phone can be the remote (`remote`, section 7.1): then it is there that they write, talk, answer and press Continue, and only from the phone that
  * began. The bar at the computer says which one it is. It can stop it and answer its questions, but it has no field and no microphone. On the phone they
  * hold a button while they talk, and its voice is heard there and not at the computer, unless they switched it off on that phone.
@@ -26,6 +30,7 @@ import type { SendMode } from '@shared/queue'
 import type { AttachmentInfo } from '@shared/agent'
 import { describeScope, type DesktopScope } from '@shared/desktop'
 import type { PhoneRemote, PhoneRemoteAsk, PhoneRemoteInfo, PhoneTalk, PhoneVoicePush } from '@shared/phone'
+import type { PhoneHandsAsk, PhoneHandsNext } from '@shared/phone-hands'
 import { packVoice } from '@shared/phone-hear'
 import { decided, meansStop, saysYes, VOICE_LIMITS, VOICE_TEXT, type EarHow, type VoiceAnswer, type VoiceAsk, type VoiceFrom, type VoiceHelper, type VoiceHow, type VoiceNow, type VoiceQuestion, type VoiceState, type VoiceTalk, type VoiceTask } from '@shared/voice'
 import type { DesktopControl, DesktopHost, EndedBy, Job as DesktopJob, Person } from '../desktop/control'
@@ -33,6 +38,7 @@ import { VoiceControl, type Beside } from './control'
 import { beforeLine, jobLine, lastWords } from './job'
 import { Past } from './past'
 import { GeminiLive, type Part, type Resting } from './live'
+import { PHONE_PACE, PhoneHands, phoneKeys } from './phone-hands'
 import { PhoneVoice } from './phone-voice'
 import { Talker } from './talker'
 
@@ -62,6 +68,16 @@ export interface VoiceChats {
   model?(id: string): string | null
 }
 
+/** The paired phones, to be controlled themselves. */
+export interface VoicePhones {
+  /** Those that can be reached now. */
+  list(): { id: string; name: string }[]
+  /** The person is asked on that phone. Gives null when they said yes, and otherwise why it cannot be. */
+  ask(phone: string, go: string): Promise<string | null>
+  /** Nobody waits for that any more. */
+  withdraw(go: string, why: string): void
+}
+
 /** The microphone and the loudspeaker (src/main/voice/ear.ts). */
 export interface VoiceEar {
   /** Gives why it cannot hear, or null. */
@@ -76,6 +92,8 @@ export interface VoiceServiceDeps {
   desktop: DesktopControl
   host: Pick<DesktopHost, 'unsupported' | 'windows' | 'field'> & VoiceEar & { /** Whether the computer is locked. */ locked?(): Promise<boolean> }
   chats: VoiceChats
+  /** Not there: no phone can be controlled. */
+  phones?: VoicePhones
   /** Who does the big tasks that are asked for from a phone, where no model is chosen, with the vendor's name. Null: nobody can. */
   helper?(): Promise<{ helper: VoiceHelper; vendor: string } | null>
   /** Programs that are never touched: Settings, Desktop control. */
@@ -92,7 +110,7 @@ export interface VoiceServiceDeps {
   clock?: (ms: number) => string
   /** App checks use a stand-in for Google. */
   url?: string
-  limits?: Partial<Record<'idleMs' | 'replyMs' | 'finishMs' | 'talkLostMs' | 'taskOverMs' | 'graceMs', number>>
+  limits?: Partial<Record<'idleMs' | 'replyMs' | 'finishMs' | 'talkLostMs' | 'taskOverMs' | 'graceMs' | 'meetMs', number>>
 }
 
 type Target = { kind: 'window' | 'app'; windowId: number }
@@ -124,6 +142,8 @@ interface Go {
   /** Which of the things that it says comes now (`PhoneVoicePush.at`). */
   says: number
   scope: DesktopScope
+  /** The hands are on this phone, and not at the computer. */
+  phone: PhoneHands | null
   helper: VoiceHelper | undefined
   /** The quick hands do what they can. */
   quick: boolean
@@ -173,6 +193,8 @@ const FINISH_MS = 6_000
 /** How long Gemini waits to hear whether a big task could begin. After that it says that it did, and what went wrong is told later. */
 const BEGIN_MS = 700
 const STOP_MS = 5_000
+/** How long a phone that has begun by itself may ask before it is known here. */
+const MEET_MS = 12_000
 const MOST_SOUND = 64_000
 const NEXT: Record<VoiceHow, VoiceHow> = { free: 'press', press: 'write', write: 'free' }
 
@@ -198,6 +220,10 @@ export class VoiceService {
   private answeredAt = 0
   /** The last words of what a phone had, for that phone. */
   private last: { phone: string; words: string } | null = null
+  /** The phone that is controlled, or is being asked whether it may be. */
+  private phone: PhoneHands | null = null
+  /** How the last one ended, for a phone that was busy just then. */
+  private left: { go: string; why: string } | null = null
   /** The models whose limit is used up. Kept here, so that starting again does not ask them again. */
   private readonly resting: Resting = new Map()
 
@@ -209,6 +235,7 @@ export class VoiceService {
       if (unsupported) throw new Error(unsupported)
       return this.windows()
     },
+    'voice.phones': () => this.deps.phones?.list().map(({ id, name }) => ({ id, name })) ?? [],
     'voice.begin': (ask) => this.begin(ask, null),
     'voice.say': (text) => {
       if (typeof text !== 'string' || !text.trim() || text.length > VOICE_LIMITS.maxTask) throw new Error('The request was not valid.')
@@ -226,13 +253,15 @@ export class VoiceService {
     'voice.talk': (patch) => this.setTalk(patch),
     'voice.stop': () => {
       if (this.go) this.deps.desktop.stop('You stopped it.')
+      // The phone still asks whether it may be controlled.
+      else if (this.phone) this.deps.phones?.withdraw(this.phone.go, VOICE_TEXT.stoppedAsking)
     },
     'voice.now': () => this.now()
   }
 
   private now(): VoiceNow {
     const { go } = this
-    return { on: !!go, state: go?.held ?? this.state, sessionId: go ? go.chat : this.chat, ...(go?.from ? { by: go.from.name } : {}), ...(go?.files.length ? { files: go.files } : {}), ...(go?.task ? { task: { ...go.task } } : {}) }
+    return { on: !!go, state: go?.held ?? this.state, sessionId: go ? go.chat : this.chat, ...(go?.from ? { by: go.from.name } : {}), ...(go?.scope.kind === 'phone' ? { phone: go.scope.name } : {}), ...(go?.files.length ? { files: go.files } : {}), ...(go?.task ? { task: { ...go.task } } : {}) }
   }
 
   private tell(state: VoiceState | null = this.state): void {
@@ -258,11 +287,12 @@ export class VoiceService {
         question: this.waits(go),
         where: describeScope(go.scope),
         whole: go.scope.kind === 'screen',
+        ...(go.phone ? { phone: true as const } : {}),
         until: this.deps.desktop.until(this.working(go) && go.chat ? go.chat : go.id),
         most: go.control && !go.beside ? VOICE_LIMITS.maxWritten : VOICE_LIMITS.maxTask,
         talk: this.hears(go),
         ...(go.can ? { aloud: go.aloud } : {}),
-        files: go.files.map(({ id, name, mime, size }) => ({ id, name, mime, size })),
+        ...(go.phone ? {} : { files: go.files.map(({ id, name, mime, size }) => ({ id, name, mime, size })) }),
         // The phone's clock can be a different one.
         ...(go.task ? { task: { by: go.task.by, wish: cut(go.task.wish, 200), doing: go.task.doing, ms: Math.max(0, Date.now() - go.task.since), ...(go.task.over ? { over: go.task.over } : {}) } } : {}),
         sessionId: go.chat
@@ -275,7 +305,8 @@ export class VoiceService {
       const [key, who] = await Promise.all([this.deps.key(), this.deps.helper?.().catch(() => null) ?? null])
       const why = now.on ? null : ((await this.cannotFrom()) ?? (key || who ? null : VOICE_TEXT.remoteNobody))
       const windows = now.on || why ? [] : await this.windows()
-      return { now, why, windows, quick: !!key, talk: !!key, helper: who && { label: who.helper.label, vendor: who.vendor }, watch: phone.watch === true }
+      const here = now.on ? null : key ? await this.deps.desktop.cannotStart(false) : VOICE_TEXT.phoneNoKey
+      return { now, why, windows, quick: !!key, talk: !!key, helper: who && { label: who.helper.label, vendor: who.vendor }, watch: phone.watch === true, ...(this.deps.phones ? { phone: { why: here } } : {}) }
     },
 
     begin: async (phone: VoiceFrom, ask: Partial<PhoneRemoteAsk> | undefined): Promise<PhoneRemote> => {
@@ -283,6 +314,10 @@ export class VoiceService {
       if (!where || typeof minutes !== 'number') throw new Error('The request was not valid.')
       const { go } = this
       if (go && go.from?.id !== phone.id) throw new Error(go.from ? VOICE_TEXT.remoteBusy(go.from.name) : VOICE_TEXT.remoteHere)
+      if (where.kind === 'phone') {
+        await this.begin({ text: '', where: { kind: 'phone', phoneId: phone.id, go: where.go }, minutes }, { id: phone.id, name: cut(oneLine(phone.name), 40) || 'A phone' }, aloud === true)
+        return this.remote.now(phone.id)
+      }
       // The last one of this phone, which only waited for something to do, makes room by itself.
       const why = await this.cannotFrom(!!go)
       if (why) throw new Error(why)
@@ -364,15 +399,33 @@ export class VoiceService {
       if (this.go?.from) this.deps.desktop.stop(VOICE_TEXT.remoteStopped(cut(oneLine(phone.name), 40)))
     },
 
+    /** The phone that is controlled asks what to do. It can ask before this has begun here: the person pressed Start there just now. */
+    hands: async (phone: string, ask: unknown): Promise<PhoneHandsNext> => {
+      const { go, last, done, over } = (ask && typeof ask === 'object' ? ask : {}) as Partial<PhoneHandsAsk>
+      if (typeof go !== 'string' || !go || go.length > 80 || typeof last !== 'number') throw new Error('The request was not valid.')
+      const until = Date.now() + (this.deps.limits?.meetMs ?? MEET_MS)
+      for (;;) {
+        if (this.left?.go === go) return { over: true, why: this.left.why }
+        const { phone: hands } = this
+        if (hands?.go === go && hands.phone === phone) return hands.next({ go, last, ...(done && typeof done === 'object' ? { done } : {}), ...(typeof over === 'string' ? { over } : {}) })
+        if (over !== undefined || Date.now() >= until) return { over: true }
+        await new Promise((resolve) => setTimeout(resolve, 50))
+      }
+    },
+
     /** That phone is not paired any more, or none is. */
     gone: (phone?: string): void => {
+      if (this.phone && (phone === undefined || this.phone.phone === phone)) {
+        if (this.go?.phone) return this.deps.desktop.stop('That phone is not connected to this computer any more.')
+        this.deps.phones?.withdraw(this.phone.go, VOICE_TEXT.phoneAway)
+      }
       if (this.go?.from && (phone === undefined || this.go.from.id === phone)) this.deps.desktop.stop('That phone is not connected to this computer any more.')
     }
   }
 
   /** What this phone began, for something that only that phone can do. */
   private mine(phone: string): Go {
-    if (!this.deps.desktop.allowed()) throw new Error(VOICE_TEXT.remoteOff)
+    if (!this.go?.phone && !this.deps.desktop.allowed()) throw new Error(VOICE_TEXT.remoteOff)
     const { go } = this
     if (!go) throw new Error(VOICE_TEXT.remoteOver)
     if (go.from?.id !== phone) throw new Error(go.from ? VOICE_TEXT.remoteBusy(go.from.name) : VOICE_TEXT.remoteHere)
@@ -404,7 +457,7 @@ export class VoiceService {
   }
 
   /** The list on the screen can be old: the window has to be there now, and still not be on the never list. */
-  private async scopeOf(where: VoiceAsk['where']): Promise<DesktopScope> {
+  private async scopeOf(where: Exclude<VoiceAsk['where'], { kind: 'phone' }>): Promise<DesktopScope> {
     if (where.kind === 'screen') return { kind: 'screen' }
     const w = (await this.deps.host.windows(this.deps.never())).find((x) => x.id === where.windowId)
     if (!w) throw new Error('That window is not open any more. Choose another one.')
@@ -421,7 +474,95 @@ export class VoiceService {
     }
   }
 
+  /** Begins with a phone. `go` is there when they began it on that phone: then it has said yes already. */
+  private async startsPhone(ask: VoiceAsk, where: Extract<VoiceAsk['where'], { kind: 'phone' }>, from: VoiceFrom | null, aloud: boolean): Promise<void> {
+    const { desktop, phones } = this.deps
+    const text = typeof ask.text === 'string' ? ask.text.trim() : null
+    if (text === null || text.length > VOICE_LIMITS.maxWritten || typeof where.phoneId !== 'string' || (from && (typeof where.go !== 'string' || !where.go || where.go.length > 80))) throw new Error('The request was not valid.')
+    if (!from && this.go?.from) throw new Error(VOICE_TEXT.remoteBusy(this.go.from.name))
+    if (this.go && this.working(this.go)) throw new Error('Something is being done already. Wait until it is finished, or stop it first.')
+    if (!(await this.deps.key())) throw new Error(from ? VOICE_TEXT.phoneNoKey : VOICE_TEXT.noKey)
+    if (ask.files?.length) throw new Error(VOICE_TEXT.phoneFiles)
+    const phone = from ?? phones?.list().find((p) => p.id === where.phoneId)
+    if (!phones || !phone) throw new Error(VOICE_TEXT.phoneAway)
+    // The last one only waited for something to do.
+    if (this.go) desktop.stop('Something new begins.')
+    const cannot = await desktop.cannotStart(!from)
+    if (cannot) throw new Error(cannot)
+
+    const hands: PhoneHands = (this.phone = new PhoneHands(
+      (from && where.go) || `phone-${crypto.randomUUID()}`,
+      phone.id,
+      {
+        did: () => this.go?.phone === hands && desktop.worked(this.go.id),
+        over: (why) => (this.go?.phone === hands ? desktop.stop(why) : this.lets(hands, why))
+      },
+      this.deps.limits?.meetMs === undefined ? {} : { meetMs: this.deps.limits.meetMs }
+    ))
+    const fails = (why: string): never => {
+      this.lets(hands, why)
+      throw new Error(why)
+    }
+    if (!from) {
+      const no = await phones.ask(phone.id, hands.go).catch(message)
+      if (no) fails(no)
+    }
+    if (!(await hands.meets())) fails(this.left?.go === hands.go ? this.left.why : VOICE_TEXT.phoneAway)
+
+    const scope: DesktopScope = { kind: 'phone', name: cut(oneLine(phone.name), 40) }
+    const state: VoiceState = text ? { kind: 'working', heard: text, done: [] } : { kind: 'ready' }
+    const go = (this.go = this.made({ from, aloud, scope, phone: hands, helper: undefined, quick: true, beside: false, can: true, chat: null, files: [] }))
+    this.chat = null
+    this.last = null
+    const not = await desktop.startByPerson(go.id, scope, VOICE_LIMITS.phoneMinutes, this.person(go, state))
+    const why = not ?? (go.over ? 'It was stopped before it could begin.' : null)
+    if (why) {
+      go.over = true
+      if (this.go === go) this.go = null
+      fails(why)
+    }
+    this.tell(state)
+    this.takeHands(go, text)
+    void this.listen(go)
+  }
+
+  /** That phone is let go of, and told so the next time it asks. */
+  private lets(hands: PhoneHands, why: string): void {
+    hands.close(why)
+    this.left = { go: hands.go, why }
+    if (this.phone === hands) this.phone = null
+  }
+
+  private made(about: Pick<Go, 'from' | 'aloud' | 'scope' | 'phone' | 'helper' | 'quick' | 'beside' | 'can' | 'chat' | 'files'>): Go {
+    return {
+      ...about,
+      id: `voice-${crypto.randomUUID()}`,
+      voice: null,
+      says: Date.now(),
+      begins: Promise.resolve(),
+      task: null,
+      fade: undefined,
+      ready: null,
+      past: new Past(),
+      control: null,
+      talker: null,
+      job: null,
+      rest: { kind: 'ready' },
+      muted: false,
+      deaf: false,
+      noises: 0,
+      hears: null,
+      newest: null,
+      timer: undefined,
+      brief: undefined,
+      waiting: [],
+      held: null,
+      over: false
+    }
+  }
+
   private async starts(ask: VoiceAsk, from: VoiceFrom | null, aloud: boolean): Promise<void> {
+    if (ask?.where?.kind === 'phone') return this.startsPhone(ask, ask.where, from, aloud)
     const text = typeof ask?.text === 'string' ? ask.text.trim() : null
     const whole = ask?.where?.kind === 'screen'
     if (text === null || text.length > VOICE_LIMITS.maxTask || !Number.isFinite(ask.minutes) || (!whole && !validTarget(ask.where)) || (ask.files !== undefined && !validFiles(ask.files))) throw new Error('The request was not valid.')
@@ -441,39 +582,7 @@ export class VoiceService {
     if (this.go) desktop.stop('Something new begins.')
 
     const state: VoiceState = text ? { kind: 'working', heard: text, done: quick ? [] : [VOICE_TEXT.jobStarts] } : { kind: 'ready' }
-    const go: Go = (this.go = {
-      id: `voice-${crypto.randomUUID()}`,
-      from,
-      voice: null,
-      aloud,
-      says: Date.now(),
-      scope,
-      helper: ask.helper,
-      quick,
-      beside,
-      begins: Promise.resolve(),
-      task: null,
-      fade: undefined,
-      can,
-      chat: ask.sessionId ?? null,
-      ready: null,
-      files,
-      past: new Past(),
-      control: null,
-      talker: null,
-      job: null,
-      rest: { kind: 'ready' },
-      muted: false,
-      deaf: false,
-      noises: 0,
-      hears: null,
-      newest: null,
-      timer: undefined,
-      brief: undefined,
-      waiting: [],
-      held: null,
-      over: false
-    })
+    const go = (this.go = this.made({ from, aloud, scope, phone: null, helper: ask.helper, quick, beside, can, chat: ask.sessionId ?? null, files }))
     this.chat = null
     this.last = null
     const cannot = await desktop.startByPerson(go.id, scope, ask.minutes, this.person(go, state))
@@ -528,6 +637,7 @@ export class VoiceService {
     clearTimeout(go.brief)
     clearTimeout(go.fade)
     go.voice?.close()
+    if (go.phone) this.lets(go.phone, why)
     if (go.ready) this.deps.chats.release(go.ready)
     go.ready = null
     const talked = Math.round((go.talker?.used ?? 0) / 1000) * 1000
@@ -672,12 +782,15 @@ export class VoiceService {
 
   private takeHands(go: Go, text = ''): void {
     const { desktop, host } = this.deps
-    const { helper } = go
+    const { helper, phone } = go
     const mine = () => go.control === control && !go.over
+    const part: Part = phone ? 'phone' : go.beside ? (go.scope.kind === 'screen' ? 'computer' : 'window') : helper ? 'hands and help' : 'hands'
     const control: VoiceControl = (go.control = new VoiceControl(
       {
-        names: (begins, light) => desktop.namesFor(go.id, begins, light),
-        act: (deed, seen, over) => desktop.doFor(go.id, deed, seen, over),
+        names: (begins, light) => (phone ? phone.names(begins, light) : desktop.namesFor(go.id, begins, light)),
+        ...(phone ? { further: (seen, down, over) => phone.further(seen, down, over) } : {}),
+        act: (deed, seen, over) => (phone ? phone.act(deed, seen, over, (name, text) => control.ask(name, text)) : desktop.doFor(go.id, deed, seen, over)),
+        ...(phone ? { keys: phoneKeys } : {}),
         show: (state) => {
           if (!mine()) return
           if ('heard' in state && state.heard) go.noises = 0
@@ -687,7 +800,7 @@ export class VoiceService {
         field: (back) => this.field(go, back),
         files: () => this.attached(go, 'You cannot use a file. What needs one, you hand over.'),
         past: go.past,
-        whole: go.beside && go.scope.kind === 'screen',
+        whole: !!phone || (go.beside && go.scope.kind === 'screen'),
         leaveField: () => void host.leaveField().catch(() => undefined),
         talks: () => this.talks(go),
         sound: (piece) => this.say(go, piece),
@@ -698,8 +811,8 @@ export class VoiceService {
         },
         ...(go.beside ? { beside: this.beside(go) } : helper ? { hand: (wish: string, now?: string[]) => this.hand(go, control, wish, helper, now) } : {})
       },
-      this.live(go, go.beside ? (go.scope.kind === 'screen' ? 'computer' : 'window') : helper ? 'hands and help' : 'hands'),
-      this.deps.limits?.graceMs === undefined ? {} : { graceMs: this.deps.limits.graceMs }
+      this.live(go, part),
+      { ...(phone ? PHONE_PACE : {}), ...(this.deps.limits?.graceMs === undefined ? {} : { graceMs: this.deps.limits.graceMs }) }
     ))
     control.start()
     if (text) control.write(text)

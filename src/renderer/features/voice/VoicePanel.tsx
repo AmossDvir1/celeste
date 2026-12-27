@@ -1,5 +1,5 @@
 import { useCallback, useEffect, useRef, useState, type ReactNode } from 'react'
-import { AppWindow, ArrowUp, ChevronDown, Clock, Keyboard, Mic, Monitor, Paperclip } from 'lucide-react'
+import { AppWindow, ArrowUp, ChevronDown, Clock, Keyboard, Mic, Monitor, Paperclip, Smartphone } from 'lucide-react'
 import type { AttachmentInfo } from '@shared/agent'
 import { DESKTOP_SLIDER, describeDuration } from '@shared/desktop'
 import { VOICE_LIMITS, VOICE_TEXT, windowChoices, type VoiceHow } from '@shared/voice'
@@ -32,27 +32,30 @@ function Chip({ icon, children, ...rest }: { icon: ReactNode; children: ReactNod
   )
 }
 
-/** What it may use. The windows are read each time the menu opens. */
-function WhereChip() {
+/** What it may use. The windows are read each time the menu opens, and so are the phones, unless an assistant is to do it. */
+function WhereChip({ withPhones }: { withPhones: boolean }) {
   const where = useVoice((s) => s.where)
   const setWhere = useVoice((s) => s.setWhere)
   const [windows, setWindows] = useState<Window[] | null>(null)
+  const [phones, setPhones] = useState<{ id: string; name: string }[]>([])
   const [error, setError] = useState('')
   const read = () => {
     setError('')
+    if (withPhones) core.call('voice.phones').then(setPhones, () => setPhones([]))
     core.call('voice.windows').then(setWindows, (err: unknown) => {
       setWindows([])
       setError(err instanceof Error ? err.message : 'The open windows could not be read.')
     })
   }
-  const keyOf = (w: VoiceWhere) => (w.kind === 'screen' ? 'screen' : w.kind === 'window' ? `window:${w.windowId}` : `app:${w.app}`)
+  const keyOf = (w: VoiceWhere) => (w.kind === 'screen' ? 'screen' : w.kind === 'phone' ? `phone:${w.phoneId}` : w.kind === 'window' ? `window:${w.windowId}` : `app:${w.app}`)
   const options = windowChoices(windows ?? [])
-  const pick = (key: string) => setWhere(options.find((o) => keyOf(o) === key) ?? { kind: 'screen' })
-  const name = where.kind === 'screen' ? 'Whole computer' : where.kind === 'window' ? `Only ${where.title || where.app}` : `Only ${where.app}`
+  const theirs = phones.map((p) => ({ kind: 'phone' as const, phoneId: p.id, name: p.name }))
+  const pick = (key: string) => setWhere([...options, ...theirs].find((o) => keyOf(o) === key) ?? { kind: 'screen' })
+  const name = where.kind === 'screen' ? 'Whole computer' : where.kind === 'phone' ? where.name : where.kind === 'window' ? `Only ${where.title || where.app}` : `Only ${where.app}`
   return (
     <Menu.Root onOpenChange={(open) => open && read()}>
       <Menu.Trigger asChild>
-        <Chip icon={where.kind === 'screen' ? <Monitor className="h-4 w-4 shrink-0" /> : <AppWindow className="h-4 w-4 shrink-0" />} aria-label={`What it may use: ${name}`}>
+        <Chip icon={where.kind === 'screen' ? <Monitor className="h-4 w-4 shrink-0" /> : where.kind === 'phone' ? <Smartphone className="h-4 w-4 shrink-0" /> : <AppWindow className="h-4 w-4 shrink-0" />} aria-label={`What it may use: ${name}`}>
           {name}
         </Chip>
       </Menu.Trigger>
@@ -67,8 +70,14 @@ function WhereChip() {
               <span className="line-clamp-1 break-all">{o.kind === 'window' ? o.title : `All windows of ${o.app}`}</span>
             </Menu.RadioItem>
           ))}
+          {!options.length && <div className="px-2.5 py-1.5 text-[13px] text-ink-faint">{error || (windows ? 'No window is open.' : 'Looking for windows…')}</div>}
+          {theirs.length > 0 && <Menu.Label>Your phone instead</Menu.Label>}
+          {theirs.map((p) => (
+            <Menu.RadioItem key={keyOf(p)} value={keyOf(p)} description="It asks you there first. Then tell it here what to do.">
+              <span className="line-clamp-1 break-all">{p.name}</span>
+            </Menu.RadioItem>
+          ))}
         </Menu.RadioGroup>
-        {!options.length && <div className="px-2.5 py-1.5 text-[13px] text-ink-faint">{error || (windows ? 'No window is open.' : 'Looking for windows…')}</div>}
       </Menu.Content>
     </Menu.Root>
   )
@@ -147,6 +156,8 @@ export function TalkChip() {
 
 /** The files that go with what they ask for. */
 export interface VoiceFiles {
+  /** They cannot go where it works now. */
+  none?: boolean
   items: AttachmentInfo[]
   notice: string | null
   add: (files: FileList | File[]) => Promise<void>
@@ -157,17 +168,18 @@ const NONE: AttachmentInfo[] = []
 
 /** While it is on, Core has them: they go along with the next thing that is said as well as with what is written, and are gone from here then. */
 export function useLiveFiles(): VoiceFiles {
+  const none = useVoice((s) => !!s.now.phone)
   const items = useVoice((s) => s.now.files ?? NONE)
   const [notice, setNotice] = useState<string | null>(null)
   const give = useCallback((files: AttachmentInfo[]) => core.call('voice.files', files).then(() => true, (err: unknown) => (setNotice(err instanceof Error ? err.message : 'That file could not be attached.'), false)), [])
   const add = useCallback(
     async (input: FileList | File[]) => {
-      if (!input.length) return
+      if (!input.length || none) return
       const { saved, notice: left } = await saveFiles(input, useVoice.getState().now.files?.length ?? 0)
       setNotice(left)
       if (saved.length && !(await give([...(useVoice.getState().now.files ?? []), ...saved]))) for (const f of saved) void core.call('attachments.discard', f.id).catch(() => undefined)
     },
-    [give]
+    [give, none]
   )
   const remove = useCallback(
     (id: string) => void give((useVoice.getState().now.files ?? []).filter((f) => f.id !== id)).then((gone) => {
@@ -175,7 +187,7 @@ export function useLiveFiles(): VoiceFiles {
       }),
     [give]
   )
-  return { items, notice, add, remove }
+  return { items, notice, add, remove, none }
 }
 
 /** The field, the files that go along, and its round button. Enter presses that. */
@@ -195,6 +207,7 @@ function Field({ text, onText, label, placeholder, most, ready, button, onGo, fi
       <div className="flex items-end gap-2">
         <button
           type="button"
+          hidden={files.none}
           aria-label="Attach files"
           title="Attach files: they go with the next thing you ask for"
           onClick={() => pick.current?.click()}
@@ -233,7 +246,7 @@ function Field({ text, onText, label, placeholder, most, ready, button, onGo, fi
             e.preventDefault()
             if (ready) onGo()
           }}
-          className="selectable my-[9px] block min-h-[26px] flex-1 resize-none bg-transparent text-[16px] leading-[26px] text-ink outline-none placeholder:text-ink-faint"
+          className={cn('selectable my-[9px] block min-h-[26px] flex-1 resize-none bg-transparent text-[16px] leading-[26px] text-ink outline-none placeholder:text-ink-faint', files.none && 'pl-3.5')}
         />
         <button
           type="button"
@@ -300,7 +313,7 @@ function Needs({ text, button, onPress }: { text: string; button: string; onPres
  * was said there.
  */
 export function VoicePanel({ sessionId, onStarted, onTyping, files: given }: { sessionId?: string; onStarted?: () => void; onTyping?: (on: boolean) => void; files?: AttachmentsApi }) {
-  const { text, setText, where, now } = useVoice()
+  const { text, setText, where: picked, now, stop } = useVoice()
   const chosen = useVoice((s) => s.minutes)
   const allowed = useSettings((s) => s.desktopControl)
   const setSettings = useSettings((s) => s.set)
@@ -313,18 +326,21 @@ export function VoicePanel({ sessionId, onStarted, onTyping, files: given }: { s
   const session = useSessions((s) => (sessionId ? s.sessions[sessionId] : undefined))
   const byId = useModels((s) => s.byId)
   const model = session ? lookupModel(byId, session.model, session.vendor) : lookupModel(byId, draft.model)
+  // The assistant of a chat works at the computer, and so does everybody without a Gemini key.
+  const where: VoiceWhere = picked.kind === 'phone' && (sessionId || !canTalk) ? { kind: 'screen' } : picked
+  const phone = where.kind === 'phone' ? where : null
   const [starting, setStarting] = useState(false)
   const kept = useAttachments('voice')
-  const files = given ?? kept
+  const files: AttachmentsApi & { none?: boolean } = phone ? { ...(given ?? kept), items: NONE, none: true } : (given ?? kept)
   const [error, setError] = useState('')
 
   const noVendor = connectedVendors(vendors).length === 0
   // In one window, and with a Gemini key: the quick way, by names and without pictures. It passes on what is too big for it. A file is for an assistant.
   const quick = !sessionId && where.kind !== 'screen' && canTalk && !files.items.length
   // Everywhere else with that key: quick things the same way, and an assistant does the big ones beside them.
-  const both = canTalk && !quick
-  const blind = !quick && model?.images === false
-  const minutes = chosen ?? (quick ? DESKTOP_SLIDER.value : VOICE_LIMITS.jobMinutes)
+  const both = canTalk && !quick && !phone
+  const blind = !quick && !phone && model?.images === false
+  const minutes = phone ? VOICE_LIMITS.phoneMinutes : chosen ?? (quick ? DESKTOP_SLIDER.value : VOICE_LIMITS.jobMinutes)
   /** A vendor's own choice is called "Default", which says nothing without the vendor. */
   const helperName = model && (/^(default|auto)\b/i.test(model.label) ? VENDORS[model.vendor].name : model.label)
   const written = text.trim().length > 0
@@ -333,22 +349,23 @@ export function VoicePanel({ sessionId, onStarted, onTyping, files: given }: { s
   const busy = now.on && now.state?.kind !== 'done' && now.state?.kind !== 'note' && now.state?.kind !== 'ready'
 
   const start = async () => {
-    if (!ready || busy || !model) return
+    if (!ready || busy || (!model && !phone)) return
     setStarting(true)
     setError('')
     try {
       // An assistant that only plans could not do anything, so it asks before each step instead.
-      const helper = { vendor: model.vendor, model: model.id, effort: draft.effort, approval: draft.approval === 'plan' ? ('ask' as const) : draft.approval, label: helperName ?? model.label }
+      const helper = model && { vendor: model.vendor, model: model.id, effort: draft.effort, approval: draft.approval === 'plan' ? ('ask' as const) : draft.approval, label: helperName ?? model.label }
       await core.call('voice.begin', {
         text: text.trim(),
         ...(files.items.length ? { files: files.items } : {}),
-        where: where.kind === 'screen' ? { kind: 'screen' } : { kind: where.kind, windowId: where.windowId },
+        where: where.kind === 'screen' ? { kind: 'screen' } : where.kind === 'phone' ? { kind: 'phone', phoneId: where.phoneId } : { kind: where.kind, windowId: where.windowId },
         minutes,
         ...(both ? { quick: true } : {}),
-        ...(sessionId ? { sessionId } : model.images === false ? {} : { helper })
+        ...(sessionId ? { sessionId } : phone || !helper || model.images === false ? {} : { helper })
       })
       setText('')
-      files.clear()
+      // Those that could not go to a phone stay for the next time.
+      if (!phone) files.clear()
       onStarted?.()
     } catch (err) {
       setError(err instanceof Error ? err.message : 'That did not work.')
@@ -386,16 +403,24 @@ export function VoicePanel({ sessionId, onStarted, onTyping, files: given }: { s
       />
 
       <div className="mt-3.5 flex flex-wrap items-center justify-center gap-2">
-        <WhereChip />
-        <TimeChip minutes={minutes} />
+        <WhereChip withPhones={!sessionId && canTalk} />
+        {!phone && <TimeChip minutes={minutes} />}
         <TalkChip />
-        {!session && (
+        {!session && !phone && (
           <div className="voice-model">
             <ModelControls prefs={draft} onPrefs={setDraft} />
           </div>
         )}
       </div>
 
+      {phone && starting && (
+        <p role="status" className="mt-3 flex items-center gap-2 text-[13.5px] text-accent-text">
+          <Smartphone className="h-4 w-4 shrink-0" /> {VOICE_TEXT.phoneAsks(phone.name)}
+          <button type="button" onClick={stop} className="rounded-full px-2 py-0.5 text-ink-muted underline-offset-2 hover:underline">
+            Cancel
+          </button>
+        </p>
+      )}
       {busy && <p className="mt-3 text-center text-[13px] text-ink-muted">I am still busy with something else. Stop that first, or tell me on my bar what to change.</p>}
       {blind && <p className="mt-3 text-center text-[13px] text-warning">{model?.label} cannot see pictures, so it could not see your screen. Choose another model.</p>}
       {error && (
@@ -403,7 +428,8 @@ export function VoicePanel({ sessionId, onStarted, onTyping, files: given }: { s
           {error}
         </p>
       )}
-      {model && !blind && (
+      {phone && <p className="mt-3 max-w-[560px] text-center text-[12.5px] leading-relaxed text-balance text-ink-muted">{VOICE_TEXT.phoneConsent(how)}</p>}
+      {model && !blind && !phone && (
         <p className="mt-3 max-w-[560px] text-center text-[12.5px] leading-relaxed text-balance text-ink-muted">
           {quick ? VOICE_TEXT.quickConsent(model.images === false ? null : (helperName ?? null), how) : both ? VOICE_TEXT.bothConsent(VENDORS[model.vendor].name, where.kind === 'screen', how) : VOICE_TEXT.jobConsent(VENDORS[model.vendor].name, where.kind === 'screen', how)}
         </p>

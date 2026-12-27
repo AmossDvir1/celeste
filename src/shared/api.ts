@@ -399,6 +399,8 @@ export interface CoreApi {
   'desktop.grants': () => DesktopGrantRecord[]
   /** The windows the person can control in their own words, the topmost first. Without Celeste's own, and without the programs that are never touched. */
   'voice.windows': () => Promise<Omit<WindowInfo, 'focused'>[]>
+  /** The paired phones that can be reached now, to be controlled instead. */
+  'voice.phones': () => { id: string; name: string }[]
   /** Begins, with the first wish or without one. From then on the person can talk and write until it is stopped. Throws a sentence when it cannot. */
   'voice.begin': (ask: VoiceAsk) => Promise<void>
   /** Something more, while it is on. */

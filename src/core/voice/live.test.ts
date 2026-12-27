@@ -131,10 +131,10 @@ describe('the whole computer, with an assistant beside it', () => {
   const names = () => [...setupOf().matchAll(/"name":"(\w+)"/g)].map((m) => m[1])
 
   it('it can open things, press the keys for whatever plays, and give what is big away', async () => {
-    await start({ steps: () => [{ calls: [{ name: 'open', args: { program: ' Spotify ' } }, { name: 'open', args: { site: 'youtube.com' } }, { name: 'open', args: {} }, { name: 'press_keys', args: { keys: 'volumedown', times: 5 } }, { name: 'press_keys', args: { keys: 'mute', times: 'x' } }, { name: 'press_keys', args: { keys: 'volumeup', times: 5000 } }] }] }, { part: 'computer' })
+    await start({ steps: () => [{ calls: [{ name: 'open', args: { program: ' Spotify ' } }, { name: 'open', args: { program: 'Word', other: true } }, { name: 'open', args: { site: 'youtube.com' } }, { name: 'open', args: {} }, { name: 'press_keys', args: { keys: 'volumedown', times: 5 } }, { name: 'press_keys', args: { keys: 'mute', times: 'x' } }, { name: 'press_keys', args: { keys: 'volumeup', times: 5000 } }] }] }, { part: 'computer' })
     live.write('some jazz', { front: 'chrome', names: ['Search'] }, '[The assistant is working on this: “the hotel”.]')
-    await until(() => calls.length === 6)
-    expect(calls.map((c) => c.steps)).toEqual([[{ do: 'open', program: 'Spotify' }], [{ do: 'open', site: 'youtube.com' }], [], [{ do: 'keys', keys: 'volumedown', times: 5 }], [{ do: 'keys', keys: 'mute' }], [{ do: 'keys', keys: 'volumeup', times: 50 }]])
+    await until(() => calls.length === 7)
+    expect(calls.map((c) => c.steps)).toEqual([[{ do: 'open', program: 'Spotify' }], [{ do: 'open', program: 'Word', other: true }], [{ do: 'open', site: 'youtube.com' }], [], [{ do: 'keys', keys: 'volumedown', times: 5 }], [{ do: 'keys', keys: 'mute' }], [{ do: 'keys', keys: 'volumeup', times: 50 }]])
     expect(names()).toEqual(['click', 'open', 'write', 'scroll', 'press_keys', 'hand_over', 'tell_assistant', 'stop', 'answer_question'])
     expect(setupOf()).toMatch(/also when it takes ten steps/)
     expect(setupOf()).not.toMatch(/"OPEN"|HAND |undefined/)

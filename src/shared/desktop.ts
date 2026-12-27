@@ -46,7 +46,7 @@ export interface DesktopShot {
 export type DesktopResult = { ok: true } | { ok: false; reason: string; moved?: true; writing?: true; outside?: true; away?: true }
 
 /** What the assistant may see and use: the whole main screen, one program's windows, or one window (and the dialogs it opens). */
-export type DesktopScope = { kind: 'screen' } | { kind: 'app'; app: string } | { kind: 'window'; id: number; title: string; app: string }
+export type DesktopScope = { kind: 'screen' } | { kind: 'app'; app: string } | { kind: 'window'; id: number; title: string; app: string } | /** Nothing here: a paired phone, which a person controls with their voice. */ { kind: 'phone'; name: string }
 
 /** A window on the screen, as the assistant is told about it. `id` is what `desktop_focus_window` takes. `app` is the program's name in lower case, without ".exe". */
 export interface WindowInfo {
@@ -84,7 +84,7 @@ export type ElementsResult =
 export type NamedThing = VoiceThing & Point & { dialog?: true }
 
 /** What can be pressed in the window a person controls, and the middle of it. `closed`: there is no such window any more. */
-export type NamesResult = { ok: true; things: NamedThing[]; middle?: Point; /** With the whole computer: which window that is. */ front?: string; /** What that window is called, often the name of what is open in it. Not for Google. */ title?: string } | { ok: false; closed: boolean; /** It runs as an administrator. */ admin?: true; /** Somebody moved the mouse at the computer while a phone has control, so their window was left in front. */ moved?: true }
+export type NamesResult = { ok: true; things: NamedThing[]; middle?: Point; /** With the whole computer: which window that is. */ front?: string; /** What that window is called, often the name of what is open in it. Not for Google. */ title?: string } | { ok: false; closed: boolean; /** It runs as an administrator. */ admin?: true; /** Somebody moved the mouse at the computer while a phone has control, so their window was left in front. */ moved?: true; /** Why, in a sentence for the person. */ why?: string }
 
 /** One thing that is done for a person who controls a window themself. */
 export type Deed =
@@ -95,7 +95,7 @@ export type Deed =
   /** `asks`: these keys can do something, so the person is asked first. */
   | { do: 'keys'; keys: string; name: string; asks: boolean; times?: number }
   /** A program, or a site in their own browser. Only with the whole computer. */
-  | { do: 'open'; program: string }
+  | { do: 'open'; program: string; /** Another window of it than the one in front. */ other?: true }
   | { do: 'open'; site: string }
 
 export type ResolveResult = { ok: true; at: Point } | { ok: false; reason: string }
@@ -330,6 +330,8 @@ export function describeScope(scope: DesktopScope): string {
       return `only the windows of ${scope.app}`
     case 'window':
       return `only the window “${scope.title.length > 60 ? `${scope.title.slice(0, 60)}…` : scope.title}” (${scope.app})`
+    case 'phone':
+      return `the phone “${scope.name}”`
   }
 }
 
@@ -365,6 +367,8 @@ export function inScope(scope: DesktopScope, w: { id: number; app: string; owner
       return w.app === scope.app
     case 'window':
       return w.id === scope.id || w.ownerId === scope.id
+    case 'phone':
+      return false
   }
 }
 
@@ -372,7 +376,7 @@ const CONSEQUENTIAL =
   /\b(send|buy|purchase|pay|checkout|order|delete|remove|erase|discard|uninstall|install|format|reset|empty|confirm|submit|sign|transfer|post|publish|share|accept|agree|allow|grant|authori[sz]e|approve)\b/i
 
 /** Programs that take commands, or that change Windows itself: whoever has one of these open can change anything, past every other question. */
-const COMMANDS = /\b(power\s?shell|pwsh|command prompt|command line|terminal|console|cmd|bash|wsl|ubuntu|debian|registry editor|regedit)\b|^run$/i
+const COMMANDS = /\b(power\s?shell|pwsh|command prompt|command line|terminal|termux|windowsterminal|console|openconsole|conhost|mintty|cmd|bash|wsl|ubuntu|debian|registry editor|regedit)\b|^run$/i
 export function takesCommands(program: string): boolean {
   return COMMANDS.test(program.trim())
 }

@@ -100,7 +100,7 @@ const PAGE = `<!doctype html><html lang="en"><head><meta charset="utf-8">
   const tick = () => {
     const s = Math.max(0, Math.round((until - Date.now()) / 1000))
     $('left').textContent = over ? '' : s > 7200 ? 'until you stop it' : Math.floor(s / 60) + ':' + String(s % 60).padStart(2, '0') + ' left'
-    $('more').hidden = over || s > 300 || now.asks || !!now.go
+    $('more').hidden = over || now.phone || s > 300 || now.asks || !!now.go
   }
   setInterval(tick, 1000)
   // The field is there when it has something to wait for, and while the person writes.
@@ -285,11 +285,13 @@ export class VoiceBar {
     }
     this.chat = state.job ? state.sessionId : 'chat' in v ? (v.chat ?? '') : ''
     if (!this.bar || this.bar.isDestroyed()) await this.open(display)
+    // The border says that this screen is being used. With a phone it is not.
+    if (state.scope.kind === 'phone') this.dropBorder()
     else if (!this.border || this.border.isDestroyed()) this.border = await openBorder(display, SKY)
     const said = describeVoice(v)
     const page = {
       until: state.until,
-      scope: state.by ? VOICE_TEXT.remote(state.by) : state.scope.kind === 'window' ? state.scope.title || state.scope.app : state.scope.kind === 'app' ? `All windows of ${state.scope.app}` : 'Whole computer',
+      scope: state.by ? VOICE_TEXT.remote(state.by) : state.scope.kind === 'window' ? state.scope.title || state.scope.app : state.scope.kind === 'app' ? `All windows of ${state.scope.app}` : state.scope.kind === 'phone' ? `Your phone: ${state.scope.name}` : 'Whole computer',
       heard: said.heard,
       line: said.line || (state.by ? VOICE_TEXT.remoteWaits : ''),
       by: !!state.by,
@@ -300,7 +302,8 @@ export class VoiceBar {
       again: v.kind === 'note' ? (v.again ?? '') : '',
       go: v.kind === 'paused' ? (v.go ?? '') : !state.job && this.chat ? 'show' : '',
       listens: v.kind === 'listening' || (v.kind === 'asking' && v.says === 'now'),
-      whole: state.scope.kind === 'screen',
+      whole: state.scope.kind === 'screen' || state.scope.kind === 'phone',
+      phone: state.scope.kind === 'phone',
       // Between two requests there is nothing to show but the field.
       rest: !state.job && !['working', 'asking', 'paused', 'listening'].includes(v.kind),
       mood: moodOf(v),
@@ -319,8 +322,7 @@ export class VoiceBar {
     clearTimeout(this.leaving)
     this.leaving = undefined
     this.typing = false
-    if (this.border && !this.border.isDestroyed()) this.border.destroy()
-    this.border = null
+    this.dropBorder()
     this.chip.hide()
     const bar = this.bar
     if (!bar || bar.isDestroyed()) return void (this.bar = null)
@@ -331,6 +333,11 @@ export class VoiceBar {
     }
     bar.destroy()
     this.bar = null
+  }
+
+  private dropBorder(): void {
+    if (this.border && !this.border.isDestroyed()) this.border.destroy()
+    this.border = null
   }
 
   /** How it is with the microphone. Null: there is none. */
@@ -454,7 +461,6 @@ export class VoiceBar {
   }
 
   private async open(display: Display): Promise<void> {
-    this.border = await openBorder(display, SKY)
     const area = display.workArea
     const width = Math.min(WIDTH, area.width - 2 * EDGE)
     const bar = new BrowserWindow({

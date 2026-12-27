@@ -16,7 +16,7 @@ const PIECES = `registerProcessor("pieces", class extends AudioWorkletProcessor 
 
 /** Android does not let Celeste have the microphone. The person can change that, and only in Android's settings. */
 const REFUSED = 'Android does not let Celeste use the microphone. Allow it there: Permissions, Microphone.'
-const TAKEN = 'The microphone cannot be used now. Another app may have it.'
+export const TAKEN = 'The microphone cannot be used now. Another app may have it.'
 
 class Microphone {
   private ear: AudioContext | null = null

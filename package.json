@@ -59,6 +59,7 @@
     "verify:voice-job": "electron-vite build && node scripts/voice-job-check.mjs",
     "verify:voice-both": "electron-vite build && node scripts/voice-both-check.mjs",
     "verify:voice-talk": "electron-vite build && node scripts/voice-talk-check.mjs",
+    "measure:voice": "electron-vite build && node scripts/voice-measure.mjs",
     "verify:phone": "electron-vite build && npm --prefix phone run build && node scripts/phone-check.mjs",
     "verify:phone-remote": "electron-vite build && npm --prefix phone run build && node scripts/phone-remote-check.mjs",
     "verify:phone-moons": "electron-vite build && npm --prefix phone run build && node scripts/phone-moons-check.mjs",

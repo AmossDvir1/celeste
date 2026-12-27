@@ -5,8 +5,8 @@ import { core } from '@/api'
 import { useSettings } from './settings'
 import { useVendors } from './vendors'
 
-/** What a request may use: everything on the main screen, one window, or all windows of a program. */
-export type VoiceWhere = { kind: 'screen' } | { kind: 'window' | 'app'; windowId: number; title: string; app: string }
+/** What a request may use: everything on the main screen, one window, all windows of a program, or a paired phone instead of this computer. */
+export type VoiceWhere = { kind: 'screen' } | { kind: 'phone'; phoneId: string; name: string } | { kind: 'window' | 'app'; windowId: number; title: string; app: string }
 
 /**
  * Asking the computer to do something (docs/plans/VOICE_CONTROL_PLAN.md). Core does it, and the star's bar on the screen shows how it goes. This holds what

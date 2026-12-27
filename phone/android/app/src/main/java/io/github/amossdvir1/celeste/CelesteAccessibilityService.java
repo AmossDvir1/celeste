@@ -17,6 +17,7 @@ import android.graphics.drawable.GradientDrawable;
 import android.os.Build;
 import android.os.Handler;
 import android.os.Looper;
+import android.os.SystemClock;
 import android.util.Base64;
 import android.view.Display;
 import android.view.Gravity;
@@ -47,12 +48,19 @@ public class CelesteAccessibilityService extends AccessibilityService {
     private View border;
     /** The pill at the top: Stop, and Continue while paused. It also hears every touch outside it (pausing control). */
     private LinearLayout pill;
+    /** The same pill, when the person controls the phone from here: it has Talk and Write too. */
+    private HerePill here;
     private TextView stop, resume;
     /** Where the pill is on the screen (screen pixels), kept so a tap aimed at it can be told apart. Replaced, never changed. */
     private volatile Rect pillRect = new Rect();
     private boolean pillAtTop = true;
-    /** Touches before this time are Celeste's own gestures, not the person's. */
-    private volatile long ownUntil;
+    /** Touches before this time are not the person taking the phone back: the keyboard of the bar. In SystemClock.uptimeMillis, as every touch says when it was. */
+    private volatile long quietUntil;
+    /** Celeste's own gesture, the last one. */
+    private volatile Own own;
+    /** Where voice control has just tapped, and when. */
+    private volatile int dotX, dotY;
+    private volatile long dotAt;
     private final long[] volumeDowns = new long[3];
     private int volumeIndex;
 
@@ -81,11 +89,22 @@ public class CelesteAccessibilityService extends AccessibilityService {
 
     @Override
     public void onAccessibilityEvent(AccessibilityEvent event) {
-        // Nothing to do between actions: the screen is read only when the assistant asks.
+        // Nothing to do between actions: the screen is read only when somebody asks. Voice control waits for it to stand still.
+        if (PhoneControl.voice() && !getPackageName().contentEquals(event.getPackageName() == null ? "" : event.getPackageName())) VoiceHands.changed(event.getEventType());
     }
 
     @Override
     public void onInterrupt() {}
+
+    /** While the person controls the phone with their voice, Android tells about every change on the screen, and soon. */
+    void listens(boolean on) {
+        android.accessibilityservice.AccessibilityServiceInfo info = getServiceInfo();
+        if (info == null) return;
+        info.notificationTimeout = on ? 20 : 200;
+        int usual = AccessibilityEvent.TYPE_WINDOW_STATE_CHANGED | AccessibilityEvent.TYPE_WINDOW_CONTENT_CHANGED;
+        info.eventTypes = on ? usual | AccessibilityEvent.TYPE_WINDOWS_CHANGED | AccessibilityEvent.TYPE_VIEW_SCROLLED | AccessibilityEvent.TYPE_VIEW_CLICKED : usual;
+        setServiceInfo(info);
+    }
 
     /** Volume down three times within a second and a half stops control, wherever the person is. */
     @Override
@@ -119,16 +138,53 @@ public class CelesteAccessibilityService extends AccessibilityService {
                     p.setShader(new LinearGradient(0, 0, w, h, new int[]{0xFF4D6DF0, 0xFFA04BD8, 0xFFF5487F}, null, Shader.TileMode.CLAMP));
                     float r = 28 * getResources().getDisplayMetrics().density;
                     c.drawRoundRect(new RectF(s / 2, s / 2, w - s / 2, h - s / 2), r, r, p);
+                    // Where it has just tapped: a ring that grows and is gone.
+                    float gone = (android.os.SystemClock.uptimeMillis() - dotAt) / 420f;
+                    if (dotAt == 0 || gone >= 1) return;
+                    float dp = getResources().getDisplayMetrics().density;
+                    int[] here = new int[2];
+                    getLocationOnScreen(here);
+                    p.setShader(null);
+                    p.setColor(0xFFF5487F);
+                    p.setAlpha((int) (230 * (1 - gone)));
+                    p.setStrokeWidth(3 * dp);
+                    c.drawCircle(dotX - here[0], dotY - here[1], (10 + 18 * gone) * dp, p);
+                    p.setStyle(Paint.Style.FILL);
+                    p.setAlpha((int) (110 * (1 - gone)));
+                    c.drawCircle(dotX - here[0], dotY - here[1], 9 * dp, p);
+                    postInvalidateOnAnimation();
                 }
             };
             WindowManager.LayoutParams full = new WindowManager.LayoutParams(
                     WindowManager.LayoutParams.MATCH_PARENT, WindowManager.LayoutParams.MATCH_PARENT,
                     WindowManager.LayoutParams.TYPE_ACCESSIBILITY_OVERLAY,
-                    WindowManager.LayoutParams.FLAG_NOT_FOCUSABLE | WindowManager.LayoutParams.FLAG_NOT_TOUCHABLE | WindowManager.LayoutParams.FLAG_LAYOUT_IN_SCREEN,
+                    WindowManager.LayoutParams.FLAG_NOT_FOCUSABLE | WindowManager.LayoutParams.FLAG_NOT_TOUCHABLE | WindowManager.LayoutParams.FLAG_LAYOUT_IN_SCREEN
+                            // Nobody touches it while they talk, and nothing is done on a phone that has gone dark and locked itself.
+                            | (PhoneControl.voice() ? WindowManager.LayoutParams.FLAG_KEEP_SCREEN_ON : 0),
                     PixelFormat.TRANSLUCENT);
             wm.addView(border, full);
 
             float dp = getResources().getDisplayMetrics().density;
+            if (Here.on()) {
+                pill = here = new HerePill(this, wm);
+                here.setOnTouchListener((v, ev) -> {
+                    if (ev.getActionMasked() != MotionEvent.ACTION_OUTSIDE) return here != null && here.pull(ev, this::measurePill);
+                    // The keyboard belongs to the bar while something is written there.
+                    if (here != null && !here.writing()) personTouched(ev);
+                    return false;
+                });
+                here.addOnLayoutChangeListener((v, l, t, r, b, ol, ot, or, ob) -> measurePill());
+                WindowManager.LayoutParams at = new WindowManager.LayoutParams(
+                        here.width(), WindowManager.LayoutParams.WRAP_CONTENT,
+                        WindowManager.LayoutParams.TYPE_ACCESSIBILITY_OVERLAY,
+                        WindowManager.LayoutParams.FLAG_NOT_FOCUSABLE | WindowManager.LayoutParams.FLAG_LAYOUT_IN_SCREEN | WindowManager.LayoutParams.FLAG_WATCH_OUTSIDE_TOUCH,
+                        PixelFormat.TRANSLUCENT);
+                at.gravity = Gravity.TOP | Gravity.CENTER_HORIZONTAL;
+                at.y = (int) (40 * dp);
+                at.setTitle("Celeste");
+                wm.addView(here, at);
+                return;
+            }
             int pad = (int) (14 * dp);
             pill = new LinearLayout(this);
             pill.setOrientation(LinearLayout.HORIZONTAL);
@@ -157,9 +213,9 @@ public class CelesteAccessibilityService extends AccessibilityService {
             pill.addView(stop);
 
             // The person's own touch wins: Android tells this window about every touch outside it (where, it does not say
-            // for other apps' windows). Celeste's own gestures are told apart by time.
+            // for other apps' windows). Celeste's own gestures are told apart in personTouched.
             pill.setOnTouchListener((v, ev) -> {
-                if (ev.getActionMasked() == MotionEvent.ACTION_OUTSIDE) personTouched();
+                if (ev.getActionMasked() == MotionEvent.ACTION_OUTSIDE) personTouched(ev);
                 return false;
             });
             WindowManager.LayoutParams top = new WindowManager.LayoutParams(
@@ -173,6 +229,78 @@ public class CelesteAccessibilityService extends AccessibilityService {
             wm.addView(pill, top);
             measurePill();
         });
+    }
+
+    /** What stands on the bar, when the person controls the phone from here. */
+    void show(org.json.JSONObject o) {
+        main.post(() -> {
+            if (here != null) here.show(o);
+        });
+    }
+
+    /** What they wrote could not be sent. */
+    void back(String words) {
+        main.post(() -> {
+            if (here != null) here.back(words);
+        });
+    }
+
+    /** How loud they talk, from 0 to 1. */
+    void loud(float level) {
+        main.post(() -> {
+            if (here != null) here.loud(level);
+        });
+    }
+
+    /** For so long a touch is not the person's own: the keyboard comes or goes. */
+    void quiet(long ms) {
+        quietUntil = Math.max(quietUntil, SystemClock.uptimeMillis() + ms);
+    }
+
+    /** True while their finger is on the bar. A gesture would take it off the button, and the finger would break off the gesture. */
+    boolean held() {
+        HerePill h = here;
+        return h != null && h.held;
+    }
+
+    /** True when the last gesture hit the bar, which had grown in that moment, and not the app. */
+    private volatile boolean struck;
+
+    boolean struck() {
+        return struck;
+    }
+
+    /** True for a touch of Celeste's own that came to the bar. It presses nothing there, least of all a Yes. */
+    boolean strikes(MotionEvent ev) {
+        Own o = own;
+        long at = ev.getEventTime();
+        if (ev.getDeviceId() > 0 || o == null || at < o.from || at > o.to) return false;
+        struck = true;
+        return true;
+    }
+
+    /** One gesture of Celeste's. A finger on the screen breaks it off, so a touch that came before it was done is the person's only then. */
+    private static final class Own {
+        final long from = SystemClock.uptimeMillis();
+        /** So long before the end its last touch was at the latest. */
+        final long last;
+        long to = Long.MAX_VALUE, finger;
+        boolean broken;
+
+        Own(long last) {
+            this.last = last;
+        }
+
+        boolean theirs(long at) {
+            return broken || at > to - last;
+        }
+    }
+
+    /** It is over. (On the main thread, as every touch.) */
+    private void over(Own o, boolean broken) {
+        o.to = SystemClock.uptimeMillis();
+        o.broken = broken;
+        if (o.finger != 0 && o.theirs(o.finger)) tookBack();
     }
 
     /** Works out where the pill is on the screen. (Not getGlobalVisibleRect: for a window of its own that is relative to the window.) */
@@ -215,9 +343,21 @@ public class CelesteAccessibilityService extends AccessibilityService {
         });
     }
 
-    private void personTouched() {
-        if (!PhoneControl.active() || PhoneControl.paused()) return;
-        if (System.currentTimeMillis() < ownUntil || PhoneControl.asking()) return;
+    /**
+     * Only a finger has a device of its own. Celeste's own touches have none, and neither has what Android tells every window
+     * when a button is pressed for it; that can come late when the phone is busy, so the time alone does not tell them apart.
+     */
+    private void personTouched(MotionEvent ev) {
+        long at = ev.getEventTime();
+        if (ev.getDeviceId() <= 0 || at < quietUntil) return;
+        Own o = own;
+        if (o == null || at < o.from) tookBack();
+        else if (o.to == Long.MAX_VALUE) o.finger = at;
+        else if (o.theirs(at)) tookBack();
+    }
+
+    private void tookBack() {
+        if (!PhoneControl.active() || PhoneControl.paused() || PhoneControl.asking()) return;
         // In Celeste itself the person is watching or answering, not taking the phone back.
         if (getPackageName().equals(foregroundPackage())) return;
         PhoneControl.pause(this);
@@ -244,6 +384,7 @@ public class CelesteAccessibilityService extends AccessibilityService {
             if (pill != null) try { wm.removeView(pill); } catch (Exception ignored) {}
             border = null;
             pill = null;
+            here = null;
             stop = null;
             resume = null;
             pillRect = new Rect();
@@ -260,8 +401,23 @@ public class CelesteAccessibilityService extends AccessibilityService {
 
     // ---- Reading the screen ----
 
-    String foregroundPackage() {
+    /**
+     * What a person sees as the app in front. Android calls the window active that is touched or has the keyboard, and that can be Celeste's own pill:
+     * then it is the app behind it.
+     */
+    AccessibilityNodeInfo front() {
         AccessibilityNodeInfo root = getRootInActiveWindow();
+        if (root != null && !getPackageName().contentEquals(root.getPackageName() == null ? "" : root.getPackageName())) return root;
+        for (android.view.accessibility.AccessibilityWindowInfo w : getWindows()) {
+            if (w.getType() != android.view.accessibility.AccessibilityWindowInfo.TYPE_APPLICATION || (Build.VERSION.SDK_INT >= 26 && w.isInPictureInPictureMode())) continue;
+            AccessibilityNodeInfo r = w.getRoot();
+            if (r != null) return r;
+        }
+        return root;
+    }
+
+    String foregroundPackage() {
+        AccessibilityNodeInfo root = front();
         return root != null && root.getPackageName() != null ? root.getPackageName().toString() : "";
     }
 
@@ -306,7 +462,7 @@ public class CelesteAccessibilityService extends AccessibilityService {
 
     /** What the person would read as the label of the button at (x, y), read fresh from the screen: "" when there is none. */
     String labelAt(int x, int y) {
-        AccessibilityNodeInfo root = getRootInActiveWindow();
+        AccessibilityNodeInfo root = front();
         if (root == null) return "";
         AccessibilityNodeInfo hit = null, deepest = null, n = root;
         Rect r = new Rect();
@@ -407,6 +563,56 @@ public class CelesteAccessibilityService extends AccessibilityService {
         gesture(g, done);
     }
 
+    /** Shows where voice control taps. */
+    void dot(int x, int y) {
+        dotX = x;
+        dotY = y;
+        dotAt = android.os.SystemClock.uptimeMillis();
+        View b = border;
+        if (b != null) b.postInvalidate();
+    }
+
+    /** Presses the thing itself, wherever it is. Android tells every window of a touch then too, as if a finger had done it. */
+    boolean press(AccessibilityNodeInfo n, int action) {
+        return n.performAction(action);
+    }
+
+    /** One tap for voice control, a long one or two. Comes back when Android has done it, so not for the main thread. False: a finger broke it off. */
+    boolean touch(int x, int y, String how) {
+        Path p = new Path();
+        p.moveTo(x, y);
+        GestureDescription.Builder b = new GestureDescription.Builder().addStroke(new GestureDescription.StrokeDescription(p, 0, "long".equals(how) ? 700 : 40));
+        if ("double".equals(how)) b.addStroke(new GestureDescription.StrokeDescription(p, 130, 40));
+        return waits(b.build(), 800);
+    }
+
+    /** Pulls what is at that place up or down, for something that cannot be scrolled in another way. */
+    boolean drag(int x, int y, boolean down) {
+        int h = getResources().getDisplayMetrics().heightPixels;
+        float from = down ? h * 0.7f : h * 0.35f, to = down ? h * 0.35f : h * 0.7f;
+        Path p = new Path();
+        p.moveTo(x, from);
+        p.lineTo(x, to);
+        return waits(new GestureDescription.Builder().addStroke(new GestureDescription.StrokeDescription(p, 0, 320)).build(), 400);
+    }
+
+    private boolean waits(GestureDescription g, long ms) {
+        java.util.concurrent.CountDownLatch over = new java.util.concurrent.CountDownLatch(1);
+        boolean[] did = {false};
+        struck = false;
+        Own o = own = new Own(lasts(g));
+        boolean sent = dispatchGesture(g, new GestureResultCallback() {
+            @Override public void onCompleted(GestureDescription d) { did[0] = true; over(o, false); over.countDown(); }
+            @Override public void onCancelled(GestureDescription d) { over(o, true); over.countDown(); }
+        }, main);
+        if (!sent) main.post(() -> over(o, true));
+        try {
+            return sent && over.await(ms + 2_000, java.util.concurrent.TimeUnit.MILLISECONDS) && did[0];
+        } catch (InterruptedException e) {
+            return false;
+        }
+    }
+
     void swipe(String direction, Runnable done) {
         int w = getResources().getDisplayMetrics().widthPixels, h = getResources().getDisplayMetrics().heightPixels;
         int cx = w / 2, cy = h / 2, dx = 0, dy = 0;
@@ -423,11 +629,16 @@ public class CelesteAccessibilityService extends AccessibilityService {
     }
 
     private void gesture(GestureDescription g, Runnable done) {
-        // Its own touches must not look like the person's: quiet for the gesture and a moment after.
-        ownUntil = System.currentTimeMillis() + g.getStroke(0).getDuration() + 1_500;
-        dispatchGesture(g, new GestureResultCallback() {
-            @Override public void onCompleted(GestureDescription d) { ownUntil = System.currentTimeMillis() + 300; main.postDelayed(done, 600); }
-            @Override public void onCancelled(GestureDescription d) { ownUntil = System.currentTimeMillis() + 300; main.postDelayed(done, 300); }
+        Own o = own = new Own(lasts(g));
+        boolean sent = dispatchGesture(g, new GestureResultCallback() {
+            @Override public void onCompleted(GestureDescription d) { over(o, false); main.postDelayed(done, 600); }
+            @Override public void onCancelled(GestureDescription d) { over(o, true); main.postDelayed(done, 300); }
         }, main);
+        if (!sent) main.post(() -> over(o, true));
+    }
+
+    /** How long the finger of its last part is down. */
+    private static long lasts(GestureDescription g) {
+        return g.getStroke(g.getStrokeCount() - 1).getDuration();
     }
 }
