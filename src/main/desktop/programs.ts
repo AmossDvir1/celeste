@@ -2,6 +2,7 @@ import { execFile, spawn } from 'node:child_process'
 import { readdir } from 'node:fs/promises'
 import { join } from 'node:path'
 import type { ProgramResult } from '@shared/desktop'
+import { isOfSite, nearest } from '@shared/names'
 
 /*
  * The programs that are installed, for an assistant that has to open one. They are those of the Start menu: what a person would find there by typing
@@ -20,8 +21,8 @@ export interface Program {
 const plain = (s: string) => s.normalize('NFC').replace(/[®™©]/g, '').replace(/\s+/g, ' ').trim().toLowerCase()
 
 /**
- * The program that a name means: the one called so, or else the shortest name that begins with it, or else the shortest with all its words. When none
- * fits, the answer names a few that come near, so the next try is not a guess.
+ * The program that a name means: the one called so, or else the shortest name that begins with it, or else the shortest with all its words, or else the
+ * only one that sounds like it. When none fits, the answer names a few that come near, so the next try is not a guess.
  */
 export function findProgram(name: string, all: Program[]): ProgramResult {
   const want = plain(name).replace(/\.(exe|lnk)$/, '')
@@ -34,8 +35,11 @@ export function findProgram(name: string, all: Program[]): ProgramResult {
     shortest(all.filter((p) => plain(p.name).startsWith(want))) ??
     shortest(all.filter((p) => words.every((w) => plain(p.name).includes(w))))
   if (found) return { ok: true, id: found.id, name: found.name }
-  const near = [...new Set(all.filter((p) => words.some((w) => w.length > 2 && plain(p.name).includes(w))).map((p) => p.name))].slice(0, 6)
-  return { ok: false, reason: `No program called “${name}” is in the Start menu.${near.length ? ` Near it: ${near.join(', ')}.` : ' It may not be installed, or have another name.'}` }
+  const heard = nearest(name, all.map((p) => p.name))
+  const sounds = heard.sure ? all.find((p) => p.name === heard.near[0]) : undefined
+  if (sounds) return { ok: true, id: sounds.id, name: sounds.name }
+  const near = [...new Set([...heard.near, ...all.filter((p) => words.some((w) => w.length > 2 && plain(p.name).includes(w))).map((p) => p.name)])].slice(0, 6)
+  return { ok: false, ...(near.length ? { near: true as const } : {}), reason: `No program called “${name}” is in the Start menu.${near.length ? ` Near it: ${near.join(', ')}.` : ' It may not be installed, or have another name.'}` }
 }
 
 /** Every shortcut under a folder, without help files and links to web pages. */
@@ -63,6 +67,7 @@ function storeApps(): Promise<Program[]> {
 }
 
 const FRESH_MS = 10 * 60_000
+const STORE_MS = 300
 
 export class Programs {
   private store: { at: number; list: Promise<Program[]> } | null = null
@@ -100,6 +105,15 @@ export class Programs {
     }
     if (found.ok) this.known.set(found.id, found)
     return found
+  }
+
+  /** The one that an address stands for. The Store is not waited for: they wait, and the site is there too. */
+  async ofSite(parts: string[]): Promise<ProgramResult> {
+    const store = await Promise.race([this.prepare(), new Promise<Program[]>((r) => setTimeout(r, STORE_MS, []))])
+    const [found] = [...(await this.files()), ...store].filter((p) => isOfSite(p.name, parts)).sort((a, b) => a.name.length - b.name.length)
+    if (!found) return { ok: false, reason: 'No program of that name is installed.' }
+    this.known.set(found.id, found)
+    return { ok: true, ...found }
   }
 
   /** What a program that was found is called. Undefined for any other: it may not be started. */

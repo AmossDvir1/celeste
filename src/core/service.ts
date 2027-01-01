@@ -1,5 +1,6 @@
 import { mkdirSync, rmSync } from 'node:fs'
 import { join, resolve, sep } from 'node:path'
+import { knownList } from './voice/known'
 import type { AgentSession, ApprovalAnswer, ApprovalChoices, ApprovalProposal, ApprovalSlider, ApprovalMode, AskAnswers, AttachmentInfo, ContextRef, FileDiff, SessionMode, ToolKind, UserInput, VendorId } from '@shared/agent'
 import {
   UNDO_WINDOW_MS,
@@ -171,7 +172,7 @@ const APPROVALS: ApprovalMode[] = ['auto', 'edits', 'ask', 'plan']
 const EFFORTS = ['low', 'medium', 'high', 'xhigh', 'max']
 const THEMES = ['dark', 'light', 'system']
 const VENDOR_IDS: VendorId[] = ['copilot', 'claude', 'openai', 'gemini']
-const SETTINGS_KEYS = ['theme', 'userName', 'wizardDone', 'sidebarCollapsed', 'sidebarWidth', 'closeToTray', 'desktopControl', 'desktopNeverApps', 'browserTools', 'browserAllowedSites', 'pinnedModels', 'voiceHow', 'voiceAloud', 'defaults'] as const
+const SETTINGS_KEYS = ['theme', 'userName', 'wizardDone', 'sidebarCollapsed', 'sidebarWidth', 'closeToTray', 'desktopControl', 'desktopNeverApps', 'browserTools', 'browserAllowedSites', 'pinnedModels', 'voiceHow', 'voiceAloud', 'voiceKnows', 'defaults'] as const
 const MAX_PINNED = 100
 /** How long after a vendor's reset time a queue held for its limit goes on. */
 const LIMIT_GRACE_MS = 3000
@@ -392,6 +393,7 @@ export class SessionService {
       pinnedModels: (stored.pinnedModels as string[] | undefined) ?? d.pinnedModels,
       voiceHow: isHow(stored.voiceHow) ? stored.voiceHow : d.voiceHow,
       voiceAloud: (stored.voiceAloud as boolean | undefined) ?? d.voiceAloud,
+      voiceKnows: knownList(stored.voiceKnows),
       defaults: { ...d.defaults, ...(stored.defaults as Partial<AppSettings['defaults']> | undefined) }
     }
   }
@@ -445,6 +447,7 @@ export class SessionService {
       next.voiceHow = patch.voiceHow
     }
     if (patch.voiceAloud !== undefined) next.voiceAloud = patch.voiceAloud === true
+    if (patch.voiceKnows !== undefined) next.voiceKnows = knownList(patch.voiceKnows)
     if (patch.defaults !== undefined) {
       const d = patch.defaults
       const merged = { ...this.currentSettings().defaults }
@@ -636,6 +639,14 @@ export class SessionService {
       if (live) live.extra = ''
       throw err
     }
+  }
+
+  /** What the person has answered to the assistant's questions in a chat, the last ones. */
+  answersIn(id: string): string[] {
+    return this.store
+      .events(id)
+      .flatMap(({ event }) => (event.type === 'ask.answered' ? Object.values(event.answers).flat() : []))
+      .slice(-20)
   }
 
   /** Whether the assistant takes a message into the turn that is running now. */

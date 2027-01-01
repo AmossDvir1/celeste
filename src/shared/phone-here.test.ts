@@ -32,6 +32,8 @@ describe('the bar over other apps', () => {
     expect(hereBar(on({ state: { kind: 'listening', heard: 'open the' } }), { kind: 'on', slow: false }, true)).toMatchObject({ mood: 'listens', text: 'open the' })
     expect(hereBar(on({ state: { kind: 'ready' } }), { kind: 'on', slow: false }, true)).toMatchObject({ mood: 'listens', text: '' })
     expect(hereBar(on({ state: { kind: 'ready' } }), { kind: 'on', slow: true }, true).text).toMatch(/Slow line/)
+    expect(hereBar(on({ state: { kind: 'ready' } }), { kind: 'on', slow: false, left: 12 }, true)).toMatchObject({ mood: 'listens', left: 12 })
+    expect(hereBar(on({ state: { kind: 'ready' } }), { kind: 'on', slow: false }, true)).not.toHaveProperty('left')
   })
   it('says what went wrong, and that there is no line', () => {
     expect(hereBar(on({ state: { kind: 'ready' } }), { kind: 'off', tip: 'Hold the button while you talk.' }, true)).toMatchObject({ text: 'Hold the button while you talk.', ms: 6_000 })

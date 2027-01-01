@@ -259,10 +259,7 @@ export function WatchScreen({ onClose }: { onClose: () => void }) {
       <div className="scrim" onClick={close} />
       <div className="sheet tall watchsheet" role="dialog" aria-label="The computer’s screen">
         <div className="handle" />
-        <div className="overline" style={{ fontSize: 10 }}>
-          Live view
-        </div>
-        <h1 className="h-l" style={{ fontSize: 20, margin: '2px 0 12px' }}>
+        <h1 className="h-l" style={{ fontSize: 'var(--fs-xl)', margin: '2px 0 12px' }}>
           The computer’s screen
         </h1>
         <LiveScreen />

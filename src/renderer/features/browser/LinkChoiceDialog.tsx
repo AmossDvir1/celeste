@@ -21,8 +21,8 @@ export function LinkChoiceDialog() {
   return (
     <Modal open={!!url} onOpenChange={(open) => !open && setUrl(null)} title="Open this link where?" description={url ?? undefined}>
       <div className="px-6 pt-3 pb-5">
-        <p className="mb-4 text-sm break-all text-ink-muted">{url}</p>
-        <label className="mb-5 flex items-center gap-2 text-sm text-ink">
+        <p className="mb-4 text-base break-all text-ink-muted">{url}</p>
+        <label className="mb-5 flex items-center gap-2 text-base text-ink">
           <input type="checkbox" checked={remember} onChange={(e) => setRemember(e.target.checked)} className="h-4 w-4 accent-[var(--color-accent)]" />
           Remember my choice
         </label>

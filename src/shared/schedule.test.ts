@@ -159,6 +159,8 @@ describe('saying a schedule in words', () => {
     expect(describeSpec({ kind: 'monthly', time: '09:00', day: 22 })).toBe('Monthly, on the 22nd, at 09:00')
     expect(describeSpec({ kind: 'monthly', time: '09:00', day: 11 })).toBe('Monthly, on the 11th, at 09:00')
     expect(describeSpec({ kind: 'monthly', time: '09:00', day: 31 })).toBe('Monthly, on the last day, at 09:00')
-    expect(describeSpec({ kind: 'once', at: z('2026-11-17T14:00:00Z') }, 'UTC')).toBe('Once, Tue 17 Nov 2026 at 14:00')
+    expect(describeSpec({ kind: 'once', at: z('2026-11-17T14:00:00Z') }, 'UTC')).toMatch(/^Once, Nov 17(, 2026)?, 14:00$/)
+    // On a screen of a computer that writes AM and PM.
+    expect(describeSpec({ kind: 'weekly', time: '18:30', days: [5, 1] }, undefined, true)).toBe('Every Monday and Friday at 6:30 PM')
   })
 })

@@ -33,7 +33,7 @@ export function ContextStrip({ items, onRemove, className }: { items: ContextRef
         const Icon = c.kind === 'dir' ? Folder : FileText
         const dir = c.path.slice(0, c.path.length - basename(c.path).length)
         return (
-          <li key={c.path} title={c.path} className="flex h-8 max-w-[300px] items-center gap-1.5 rounded-lg border border-edge bg-raised/80 pr-1.5 pl-2 text-[12.5px]">
+          <li key={c.path} title={c.path} className="flex h-8 max-w-[300px] items-center gap-1.5 rounded-lg border border-edge bg-raised/80 pr-1.5 pl-2 text-sm">
             <Icon className={cn('h-3.5 w-3.5 shrink-0', c.kind === 'dir' ? 'text-accent-text' : 'text-ink-muted')} />
             <span className="min-w-0 truncate font-mono">
               <span className="text-ink-faint">{dir}</span>

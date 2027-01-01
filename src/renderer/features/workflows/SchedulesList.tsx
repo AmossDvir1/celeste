@@ -1,6 +1,6 @@
 import { useEffect, useMemo, useState, type ReactNode } from 'react'
 import { CalendarClock, Clock, MoreHorizontal, PauseCircle, Pencil, Play, PlayCircle, ScrollText, Trash2 } from 'lucide-react'
-import type { ScheduleLogEntry, ScheduleSummary } from '@shared/schedule'
+import { describeSpec, type ScheduleLogEntry, type ScheduleSummary } from '@shared/schedule'
 import type { StartNode } from '@shared/workflow'
 import { core } from '@/api'
 import { ConfirmDialog } from '@/components/ConfirmDialog'
@@ -10,12 +10,14 @@ import { Badge, Button, IconButton, Switch } from '@/components/ui'
 import { useRuns } from '@/stores/runs'
 import { useSchedules } from '@/stores/schedules'
 import { useWorkflows } from '@/stores/workflows'
-import { formatDay, formatTime, sameDay } from '@/lib/format'
+import { twelveHours, whenText } from '@shared/when'
 import { ScheduleDialog } from './ScheduleDialog'
-import { atWords } from './scheduleForm'
 
 const RESULT: Record<string, string> = { running: 'Running now', waiting: 'Waiting for you', completed: 'Last run finished', failed: 'Last run failed', cancelled: 'Last run was stopped' }
-const when = (at: number) => (sameDay(at, Date.now()) ? formatTime(at) : `${formatDay(at)}, ${formatTime(at)}`)
+/** "Daily at 8:15 AM". */
+const words = (s: ScheduleSummary) => describeSpec(s.spec, s.timezone, twelveHours())
+/** The same inside a sentence: "daily at 8:15 AM". */
+const inside = (s: ScheduleSummary) => words(s).replace(/^./, (c) => c.toLowerCase())
 
 /** What a schedule is doing, in words, and how to read it at a glance: a badge for the ones that need the person. */
 export function stateOf(s: ScheduleSummary): { badge?: { text: string; tone: 'warning' | 'neutral' | 'accent' }; line: string } {
@@ -23,7 +25,7 @@ export function stateOf(s: ScheduleSummary): { badge?: { text: string; tone: 'wa
   if (s.pausedReason === 'failures') return { badge: { text: 'Switched off', tone: 'warning' }, line: 'It failed 3 times in a row, so it was switched off.' }
   if (s.pausedReason === 'all') return { badge: { text: 'Paused: all', tone: 'neutral' }, line: 'Every schedule is paused. Press Resume all above, or use Celeste’s icon near the clock.' }
   if (!s.enabled) return { badge: { text: s.spec.kind === 'once' && s.lastFireAt ? 'Done' : 'Off', tone: 'neutral' }, line: s.spec.kind === 'once' && s.lastFireAt ? 'It ran once.' : 'Switched off.' }
-  return { line: s.nextRunAt ? `Next: ${atWords(s.nextRunAt)}` : 'Nothing more to run.' }
+  return { line: s.nextRunAt ? `Next: ${whenText(s.nextRunAt)}` : 'Nothing more to run.' }
 }
 
 /** The inputs a workflow asks at its Start step, and its name: what the schedule dialog needs. Null when the workflow is gone. */
@@ -54,7 +56,7 @@ export function ScheduleChip({ workflowId }: { workflowId: string }) {
   return (
     <Badge tone={needs ? 'warning' : on.length ? 'accent' : 'neutral'} className="shrink-0">
       <Clock className="h-3 w-3" aria-hidden />
-      {needs ? 'Needs your OK' : on.length ? (on.length === 1 ? (on[0] as ScheduleSummary).describe : `${on.length} schedules`) : 'Schedule off'}
+      {needs ? 'Needs your OK' : on.length ? (on.length === 1 ? words(on[0] as ScheduleSummary) : `${on.length} schedules`) : 'Schedule off'}
     </Badge>
   )
 }
@@ -66,14 +68,14 @@ function LogDialog({ schedule, onClose }: { schedule: ScheduleSummary; onClose: 
     void log(schedule.id).then(setEntries)
   }, [schedule.id, log])
   return (
-    <Modal open onOpenChange={(next) => !next && onClose()} title={`Log of “${schedule.workflowName}”, ${schedule.describe.toLowerCase()}`} className="w-[min(520px,calc(100vw-48px))]">
+    <Modal open onOpenChange={(next) => !next && onClose()} title={`Log of “${schedule.workflowName}”, ${inside(schedule)}`} className="w-[min(520px,calc(100vw-48px))]">
       <div className="px-6 pt-2 pb-5">
-        <p className="text-[13px] text-ink-muted">Times it was missed or skipped, and when it was switched off or on. Its runs are in the workflow’s run history.</p>
-        {entries && entries.length === 0 && <p className="mt-3 text-[13px] text-ink-muted">Nothing to report.</p>}
+        <p className="text-sm text-ink-muted">Times it was missed or skipped, and when it was switched off or on. Its runs are in the workflow’s run history.</p>
+        {entries && entries.length === 0 && <p className="mt-3 text-sm text-ink-muted">Nothing to report.</p>}
         <ul aria-label="Log" className="mt-3 max-h-[50vh] divide-y divide-edge/70 overflow-y-auto rounded-xl border border-edge empty:hidden">
           {(entries ?? []).map((e) => (
-            <li key={e.id} className="flex gap-3 px-4 py-2.5 text-[13px]">
-              <span className="w-32 shrink-0 text-ink-muted">{when(e.at)}</span>
+            <li key={e.id} className="flex gap-3 px-4 py-2.5 text-sm">
+              <span className="w-32 shrink-0 text-ink-muted">{whenText(e.at)}</span>
               <span className="text-ink">{e.text}</span>
             </li>
           ))}
@@ -111,17 +113,17 @@ function Row({ s, onEdit }: { s: ScheduleSummary; onEdit: () => void }) {
         </span>
         <div className="min-w-0 flex-1">
           <div className="flex flex-wrap items-center gap-2">
-            <span className="truncate text-[15px] font-medium text-ink">{s.workflowName}</span>
+            <span className="truncate text-lg font-medium text-ink">{s.workflowName}</span>
             {st.badge && <Badge tone={st.badge.tone}>{st.badge.text}</Badge>}
           </div>
-          <div className="text-[13px] text-ink-muted">{s.describe}</div>
-          <div className="text-[12.5px] text-ink-faint">
+          <div className="text-sm text-ink-muted">{words(s)}</div>
+          <div className="text-sm text-ink-faint">
             {st.line}
-            {s.lastRun ? ` · ${RESULT[s.lastRun.status] ?? 'Ran'}, ${when(s.lastRun.at)}` : ''}
+            {s.lastRun ? ` · ${RESULT[s.lastRun.status] ?? 'Ran'}, ${whenText(s.lastRun.at)}` : ''}
             {s.lastLog && (s.lastLog.kind === 'missed' || s.lastLog.kind === 'skipped') ? ` · ${s.lastLog.text}` : ''}
           </div>
         </div>
-        <Switch label={`${s.workflowName}, ${s.describe}: on or off`} checked={s.enabled} onCheckedChange={(on) => void setEnabled(s.id, on)} />
+        <Switch label={`${s.workflowName}, ${words(s)}: on or off`} checked={s.enabled} onCheckedChange={(on) => void setEnabled(s.id, on)} />
         <Menu.Root>
           <Menu.Trigger asChild>
             <IconButton label={`More about the schedule of ${s.workflowName}`}>
@@ -155,7 +157,7 @@ function Row({ s, onEdit }: { s: ScheduleSummary; onEdit: () => void }) {
           void remove(s.id)
         }}
       >
-        The workflow stays. It just stops running {s.describe.toLowerCase()}.
+        The workflow stays. It just stops running {inside(s)}.
       </ConfirmDialog>
     </li>
   )
@@ -172,8 +174,8 @@ export function SchedulesList() {
     <section aria-label="Scheduled" className="mt-8">
       <div className="flex items-start justify-between gap-4">
         <div>
-          <h2 className="text-[15px] font-semibold text-ink">Scheduled</h2>
-          <p className="mt-0.5 text-[13px] text-ink-muted">These run by themselves, while this computer is on and Celeste is running.</p>
+          <h2 className="text-lg font-semibold text-ink">Scheduled</h2>
+          <p className="mt-0.5 text-sm text-ink-muted">They run while this computer is on and Celeste is running.</p>
         </div>
         <Button variant="secondary" size="sm" onClick={() => void pauseAll(!paused)} title={paused ? 'Let the schedules run again' : 'Nothing new starts until you resume. Runs that are going carry on.'}>
           {paused ? <PlayCircle className="h-3.5 w-3.5" /> : <PauseCircle className="h-3.5 w-3.5" />} {paused ? 'Resume all' : 'Pause all'}

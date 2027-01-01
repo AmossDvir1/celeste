@@ -1,6 +1,6 @@
 import { afterEach, describe, expect, it, vi } from 'vitest'
-import { VOICE_LIMITS, VOICE_TEXT } from '@shared/voice'
-import { startGemini, type StandInGemini, type StandInOptions } from '../testing/gemini-live'
+import { promises, VOICE_LIMITS, VOICE_TEXT } from '@shared/voice'
+import { startGemini, type StandInGemini, type StandInOptions, type Step } from '../testing/gemini-live'
 import { GeminiLive, type GeminiLiveDeps, type LiveCall, type Resting } from './live'
 
 const KEY = 'AIza-stand-in/key+1'
@@ -90,6 +90,65 @@ describe('opening', () => {
     expect(c?.got[0]).not.toContain('On the screen, one on each line')
     expect(log).toEqual([])
   })
+
+  it('there are two languages, in what it is told and in what Google writes down', async () => {
+    for (const part of ['hands', 'window', 'computer', 'phone', 'talks'] as const) {
+      await start({}, { part })
+      live.open()
+      await ready()
+      const { setup } = gemini.conversations[0] ?? {}
+      expect(setup).toMatchObject({ inputAudioTranscription: { languageCodes: ['he-IL', 'en-US'] } })
+      expect(JSON.stringify(setup)).toMatch(/UNMISTAKABLY IN HEBREW OR ENGLISH/)
+      if (part === 'talks') break
+      live.close()
+      await gemini.stop()
+    }
+  })
+
+  it('it can look something up on the web only when it is told of that', async () => {
+    const setups: Record<string, string> = {}
+    for (const [name, deps] of Object.entries({ phone: { part: 'phone', web: () => true }, computer: { part: 'computer', web: () => true }, off: { part: 'phone', web: () => false } } as const)) {
+      await start({ steps: () => [{ call: 'search_web', args: { question: 'museum hours', page: '' } }] }, deps)
+      live.open()
+      await ready()
+      setups[name] = JSON.stringify(gemini.conversations[0]?.setup)
+      if (name === 'computer') {
+        live.write('When does it open', [])
+        await until(() => calls.length === 1)
+        expect(calls[0]?.steps).toEqual([{ do: 'look', question: 'museum hours' }])
+      }
+      live.close()
+      await gemini.stop()
+    }
+    await start()
+    for (const s of [setups['phone'], setups['computer']]) expect(s).toMatch(/call search_web.*Never open a browser.*"name":"search_web"/)
+    expect(setups['computer']).toContain('Only what takes many pages')
+    expect(setups['computer']).not.toContain('is for hand_over.\'')
+    expect(setups['off']).not.toContain('search_web')
+  })
+
+  it('whoever holds a button always gets an answer, and in free talk it may have been somebody else', async () => {
+    const told = async (deps: Partial<Omit<GeminiLiveDeps, 'on'>>) => {
+      await start({}, deps)
+      live.open()
+      await ready()
+      return JSON.stringify(gemini.conversations[0]?.setup)
+    }
+    const [free, held] = [/say nothing at all/, /never leave it without an answer/]
+    const phone = await told({ part: 'phone' })
+    expect(phone).toMatch(held)
+    expect(phone).not.toMatch(free)
+    live.close()
+    await gemini.stop()
+    const computer = await told({ part: 'computer' })
+    expect(computer).toMatch(free)
+    expect(computer).not.toMatch(held)
+    live.close()
+    await gemini.stop()
+    const remote = await told({ part: 'computer', held: () => true })
+    expect(remote).toMatch(held)
+    expect(remote).not.toMatch(free)
+  })
 })
 
 describe('a question that waits', () => {
@@ -135,13 +194,20 @@ describe('the whole computer, with an assistant beside it', () => {
     live.write('some jazz', { front: 'chrome', names: ['Search'] }, '[The assistant is working on this: “the hotel”.]')
     await until(() => calls.length === 7)
     expect(calls.map((c) => c.steps)).toEqual([[{ do: 'open', program: 'Spotify' }], [{ do: 'open', program: 'Word', other: true }], [{ do: 'open', site: 'youtube.com' }], [], [{ do: 'keys', keys: 'volumedown', times: 5 }], [{ do: 'keys', keys: 'mute' }], [{ do: 'keys', keys: 'volumeup', times: 50 }]])
-    expect(names()).toEqual(['click', 'open', 'write', 'scroll', 'press_keys', 'hand_over', 'tell_assistant', 'stop', 'answer_question'])
+    expect(names()).toEqual(['click', 'open', 'window', 'write', 'scroll', 'press_keys', 'device', 'hand_over', 'tell_assistant', 'stop', 'answer_question'])
     expect(setupOf()).toMatch(/also when it takes ten steps/)
     expect(setupOf()).not.toMatch(/"OPEN"|HAND |undefined/)
     const asked = gemini.conversations[0]?.questions[0]?.text ?? ''
     expect(asked).toContain('In front: chrome')
     expect(asked).toContain('the hotel')
     expect(asked).toMatch(/“some jazz”$/)
+  })
+
+  it('one window is minimized by the name of its program, or the one in front', async () => {
+    await start({ steps: () => [{ calls: [{ name: 'window', args: { how: 'minimize', program: ' Word ' } }, { name: 'window', args: { how: 'maximize', program: '' } }] }] }, { part: 'computer' })
+    live.write('put Word away', ['Search'])
+    await until(() => calls.length === 2)
+    expect(calls.map((c) => c.steps)).toEqual([[{ do: 'window', how: 'minimize', program: 'Word' }], [{ do: 'window', how: 'maximize' }]])
   })
 
   it('with one window it knows of no other, and opens nothing', async () => {
@@ -267,6 +333,81 @@ describe('a spoken command', () => {
     await logged('press Settings')
     await sleep(30)
     expect(gemini.conversations[0]?.questions[0]?.sound).toEqual(voice(piece(1), piece(2)))
+    expect(troubles).toEqual([])
+  })
+})
+
+describe('they have probably finished', () => {
+  const openSettings = { steps: () => [{ click: ['Settings'] }, { talk: 10, say: 'It is open now.', sound: 100 }] } satisfies Partial<StandInOptions>
+  const begins = async (o: Partial<StandInOptions> = openSettings) => {
+    await start(o)
+    live.open()
+    await ready()
+    live.talk(['Settings'])
+    for (const n of [1, 2]) live.sound(piece(n))
+  }
+
+  it('it is asked at once, and what it answers is told only when that is sure', async () => {
+    await begins()
+    live.pause()
+    live.sound(piece(3))
+    await logged('heard Open the settings.')
+    await sleep(80)
+    // The answer is there, and nothing may be pressed yet.
+    expect(calls).toEqual([])
+    live.finish()
+    expect(calls.map((c) => c.steps)).toEqual([[{ do: 'press', name: 'Settings' }]])
+    live.answer(calls[0]?.id ?? '', () => 'Clicked.', [])
+    await logged('done')
+    expect(words).toEqual(['It is open now.'])
+    expect(gemini.conversations.flatMap((c) => c.questions).map((q) => q.sound)).toEqual([voice(piece(1), piece(2))])
+  })
+
+  it('it is told at once when the answer comes after they have finished', async () => {
+    await begins({ steps: () => [{ click: ['Settings'], after: 150 }] })
+    live.pause()
+    await sleep(30)
+    live.finish()
+    expect(calls).toEqual([])
+    await logged('press Settings')
+  })
+
+  it('when they go on, the first answer is dropped, and it hears all of it from the beginning', async () => {
+    let n = 0
+    await begins({ steps: () => (++n === 1 ? [{ click: ['Wrong'] }] : [{ click: ['Settings'] }]), hears: (_v, i) => (i === 1 ? 'Open the' : 'Open the settings.') })
+    live.pause()
+    live.sound(piece(3))
+    await sleep(80)
+    live.resume()
+    live.sound(piece(4))
+    live.finish()
+    await logged('press Settings')
+    await sleep(80)
+    expect(calls.map((c) => c.steps)).toEqual([[{ do: 'press', name: 'Settings' }]])
+    const last = gemini.conversations.flatMap((c) => c.questions).at(-1)
+    expect(last?.sound).toEqual(voice(piece(1), piece(2), piece(3), piece(4)))
+    expect(last?.told.join('\n')).toContain('They had not finished yet')
+    expect(troubles).toEqual([])
+  })
+
+  it('also when only words came, or nothing: none of it is told before', async () => {
+    await begins({ steps: () => [{ talk: 5, say: 'It is noon.', sound: 100 }] })
+    live.pause()
+    await sleep(120)
+    expect([words, heard, times('speaks')]).toEqual([[], [], 0])
+    live.finish()
+    expect(words).toEqual(['It is noon.'])
+    expect(heard).toEqual([4800])
+  })
+
+  it('does nothing when nobody talks', async () => {
+    await start(settings)
+    live.open()
+    await ready()
+    live.pause()
+    live.resume()
+    await sleep(30)
+    expect(gemini.conversations[0]?.questions).toEqual([])
     expect(troubles).toEqual([])
   })
 })
@@ -530,6 +671,16 @@ describe('when a model is used up', () => {
     await start({ ...settings, refuses: (_n, model) => (model === FIRST ? { code: 1007, reason: 'Invalid value at setup' } : undefined) })
     await command('one', ['Settings'])
     expect(models()).toEqual([SECOND])
+  })
+  it('a model that does not take the list of languages goes on without it, and is not asked with it again', async () => {
+    const unhinted = new Set<typeof FIRST | typeof SECOND>()
+    await start({ ...settings, refuses: (n, model) => (model && n === 1 ? { code: 1007, reason: 'Unknown name "languageCodes" at setup.input_audio_transcription' } : undefined) }, { unhinted })
+    await command('one', ['Settings'])
+    expect(models()).toEqual([FIRST])
+    expect(gemini.conversations[0]?.setup).toMatchObject({ inputAudioTranscription: {} })
+    expect(JSON.stringify(gemini.conversations[0]?.setup)).not.toContain('languageCodes')
+    expect([...unhinted]).toEqual([FIRST])
+    expect(troubles).toEqual([])
   })
 })
 
@@ -860,8 +1011,19 @@ describe('trouble', () => {
     await logged(`trouble ${VOICE_TEXT.offline}`)
     expect(troubles).toEqual([{ text: VOICE_TEXT.offline, ends: false }])
   })
-  it('an answer that does not come in time is not waited for, and the next command gets a new line', async () => {
+  it('when no answer comes in time, another conversation is asked the same, once', async () => {
     await start({ steps: (_q, n) => (n === 1 ? ['silent'] : [{ click: ['Settings'] }]) }, { limits: { answerWithinMs: 150 } })
+    live.open()
+    await ready()
+    live.talk(['Settings'])
+    live.sound(piece(3))
+    live.finish()
+    await logged('press Settings')
+    expect(troubles).toEqual([])
+    expect(gemini.conversations.map((c) => c.questions.map((q) => q.sound.equals(voice(piece(3)))))).toEqual([[true], [true]])
+  })
+  it('it is not waited for again, and the next command gets a new line', async () => {
+    await start({ steps: (_q, n) => (n < 3 ? ['silent'] : [{ click: ['Settings'] }]) }, { limits: { answerWithinMs: 150 } })
     live.open()
     await ready()
     live.write('one', ['Settings'])
@@ -869,6 +1031,17 @@ describe('trouble', () => {
     gemini.conversations[0]?.say({ toolCall: { functionCalls: [{ id: 'late', name: 'click', args: { buttons: ['Delete'] } }] } })
     await command('two', ['Settings'])
     expect(times('press Delete')).toBe(0)
+    expect(gemini.conversations.map((c) => c.questions.length)).toEqual([1, 1, 1])
+  })
+  it('whoever knows that an answer is missing can have another conversation asked for it', async () => {
+    await start({ steps: (_q, n) => (n === 1 ? [{ click: ['Mail'] }, 'silent'] : [{ talk: 10, say: 'Two are new.', along: true }]) }, { limits: { answerWithinMs: 150 } })
+    const { on } = (live as unknown as { deps: GeminiLiveDeps }).deps
+    on.onSilent = () => (live.ask(() => 'What you were told: two new ones. Answer now.', [], true), true)
+    live.write('What is new in my mail?', [])
+    await logged('press Mail')
+    live.answer(calls[0]?.id ?? '', () => 'Two new ones.', [])
+    await logged('done')
+    expect(words).toEqual(['Two are new.'])
     expect(gemini.conversations.map((c) => c.questions.length)).toEqual([1, 1])
   })
   it('a model that says nothing after the pressing has simply finished', async () => {
@@ -890,5 +1063,308 @@ describe('trouble', () => {
     live.answer(calls[0]?.id ?? '', () => 'Nothing was named.', [])
     await logged('press A, B')
     expect(troubles).toEqual([])
+  })
+})
+
+describe('the end of an answer', () => {
+  it('is told as soon as all of it is here, and not when it would have been heard', async () => {
+    await start({ steps: (_q, n) => (n === 1 ? [{ talk: 0, say: 'It was the second one.', holds: 700 }] : [{ click: ['Back'] }]) })
+    const at = Date.now()
+    live.write('Which one?', [])
+    await logged('done')
+    expect(Date.now() - at).toBeLessThan(500)
+    expect(words).toEqual(['It was the second one.'])
+    // What Google still sends of it ends nothing of the next one.
+    live.forget()
+    live.write('Go back', ['Back'])
+    await until(() => calls.length === 1)
+    await sleep(800)
+    expect(times('done')).toBe(1)
+  })
+
+  it('and only once', async () => {
+    await start({ steps: () => [{ talk: 0, say: 'It was the second one.', holds: 60 }] })
+    live.write('Which one?', [])
+    await logged('done')
+    await sleep(200)
+    expect(times('done')).toBe(1)
+    live.write('And now?', [])
+    await logged('done', 2)
+  })
+})
+
+describe('another language than theirs', () => {
+  const foreign: string[] = []
+  const on = (o: object) => Object.assign((live as unknown as { deps: GeminiLiveDeps }).deps.on, { onForeign: (w: string) => foreign.push(w), ...o })
+  afterEach(() => void foreign.splice(0))
+
+  it('nobody hears it, and it says the same in theirs', async () => {
+    await start({ steps: (_q, n) => [{ talk: 40, say: n === 2 ? 'הסוללה על 80 אחוז.' : 'Батарея заряжена на 80 процентов.', sound: 300, along: true }], hears: () => 'כמה סוללה יש' })
+    on({})
+    live.talk([])
+    live.sound(piece(1))
+    live.finish()
+    await logged('done')
+    expect(foreign).toEqual(['Батарея заряжена на 80 процентов.'])
+    expect(words).toEqual(['הסוללה על 80 אחוז.'])
+    expect(heard).toHaveLength(3)
+    expect(gemini.conversations).toHaveLength(1)
+    expect(gemini.conversations[0]?.questions[1]?.text).toMatch(/in a language that they do not speak/)
+  })
+
+  it('it is asked for that once, because a translation can be in any language', async () => {
+    await start({ steps: () => [{ talk: 40, say: '¿Dónde está la estación de tren? No sé si hay una.', sound: 300, along: true }] })
+    on({})
+    live.write('Where is the station, in Spanish?', [])
+    await logged('done')
+    expect(foreign).toHaveLength(1)
+    expect(words).toEqual(['¿Dónde está la estación de tren? No sé si hay una.'])
+    expect(heard).toHaveLength(3)
+    // With the next command it begins again.
+    live.write('And now?', [])
+    await logged('done', 2)
+    expect(foreign).toHaveLength(2)
+  })
+
+  it('an English request is not answered in Hebrew, nor a Hebrew one in English', async () => {
+    let asked = 'What is the battery now'
+    await start({ steps: (_q, n) => [{ talk: 40, say: n === 2 ? 'It is at 80 percent.' : n === 4 ? 'הסוללה על 80 אחוז.' : n === 1 ? 'הסוללה על 80 אחוז.' : 'The battery is at 80 percent.', sound: 300, along: true }], hears: () => asked })
+    on({})
+    const talk = async (times: number) => {
+      live.talk([])
+      live.sound(piece(1))
+      live.finish()
+      await logged('done', times)
+    }
+    await talk(1)
+    expect(words).toEqual(['It is at 80 percent.'])
+    expect(heard).toHaveLength(3)
+    expect(gemini.conversations[0]?.questions[1]?.text).toMatch(/They spoke English/)
+    asked = 'כמה סוללה נשארה'
+    await talk(2)
+    expect(words.at(-1)).toBe('הסוללה על 80 אחוז.')
+    expect(heard).toHaveLength(6)
+    expect(gemini.conversations[0]?.questions[3]?.text).toMatch(/They spoke Hebrew/)
+    expect(foreign).toHaveLength(2)
+  })
+
+  it('it is told the language with what it reads, when that can lead it astray', async () => {
+    await start({ steps: () => [{ click: ['Mail'] }, { talk: 10, say: 'Two are new.', sound: 100, along: true }], hears: () => 'Open my mail and sum it up' })
+    on({ onSteps: (call: LiveCall) => live.answer(call.id, () => 'דואר נכנס · דנה · פגישה מחר', []) })
+    live.talk([])
+    live.sound(piece(1))
+    live.finish()
+    await logged('done')
+    expect(gemini.conversations[0]?.results.at(-1)?.text).toMatch(/They spoke English: say everything to them in English/)
+    live.write('Open my mail', [])
+    await logged('done', 2)
+    expect(foreign).toEqual([])
+  })
+
+  it('while they may still go on nothing is asked, and when the line is lost then, it is over', async () => {
+    await start({ steps: (_q, n) => [{ talk: 20, say: n === 2 ? 'It is on.' : 'Он уже включён.', sound: 100, along: true }] })
+    on({})
+    live.talk([])
+    live.sound(piece(1))
+    live.pause()
+    await sleep(250)
+    expect(foreign).toEqual([])
+    expect(gemini.conversations[0]?.questions).toHaveLength(1)
+    live.finish()
+    await logged('done')
+    expect(words).toEqual(['It is on.'])
+  })
+})
+
+describe('it says that it cannot', () => {
+  it('nobody hears an answer that comes too early, but a question of its own they do', async () => {
+    const said: string[] = []
+    let early = true
+    await start({ steps: (q) => [{ talk: 40, say: /Which/.test(q.text ?? '') ? 'Which account do you mean?' : /Read/.test(q.text ?? '') ? 'Three: from Dana, Noa and the bank.' : 'There is one, from Dana.', sound: 300, along: true }] })
+    Object.assign((live as unknown as { deps: GeminiLiveDeps }).deps.on, { early: () => early, onGivesUp: (w: string) => (said.push(w), (early = false), live.ask(() => 'Read it all.', []), true) })
+    live.write('Sum up my mail', [])
+    await logged('done')
+    expect(said).toEqual(['There is one, from Dana.'])
+    expect(words).toEqual(['Three: from Dana, Noa and the bank.'])
+    expect(heard).toHaveLength(3)
+    early = true
+    live.write('Which ones?', [])
+    await logged('done', 2)
+    expect(said).toHaveLength(1)
+    expect(words.at(-1)).toBe('Which account do you mean?')
+    expect(heard).toHaveLength(6)
+  })
+
+  it('nobody hears it when it is asked once more, and otherwise all of it', async () => {
+    const said: string[] = []
+    let again = true
+    await start({ steps: (_q, n) => [{ talk: 40, say: n === 2 ? 'It was the second one.' : 'I can’t see that here.', sound: 300, along: true }] })
+    Object.assign((live as unknown as { deps: GeminiLiveDeps }).deps.on, { onGivesUp: (w: string) => (said.push(w), again && live.ask(() => 'Read it.', []), again) })
+    live.write('Which one?', [])
+    await logged('done')
+    expect(said).toEqual(['I can’t see that here.'])
+    expect(words).toEqual(['It was the second one.'])
+    expect(heard).toHaveLength(3)
+    again = false
+    live.write('And that?', [])
+    await logged('done', 2)
+    expect(words.at(-1)).toBe('I can’t see that here.')
+    expect(heard).toHaveLength(6)
+  })
+
+  it('when it has not seen all there is, nobody hears either that there is none', async () => {
+    const said: string[] = []
+    let doubts = true
+    await start({ steps: (_q, n) => [{ talk: 40, say: n === 2 ? 'Two, from Dana and Noa.' : 'You have no mail from today.', sound: 300, along: true }] })
+    Object.assign((live as unknown as { deps: GeminiLiveDeps }).deps.on, { doubts: () => doubts, onGivesUp: (w: string) => (said.push(w), doubts && live.ask(() => 'Look again.', []), doubts) })
+    live.write('Any mail?', [])
+    await logged('done')
+    expect(said).toEqual(['You have no mail from today.'])
+    expect(words).toEqual(['Two, from Dana and Noa.'])
+    expect(heard).toHaveLength(3)
+    // It has seen it all, so a no is a no.
+    doubts = false
+    live.write('And that?', [])
+    await logged('done', 2)
+    expect(said).toHaveLength(1)
+    expect(words.at(-1)).toBe('You have no mail from today.')
+    expect(heard).toHaveLength(6)
+  })
+
+  it('reads on to the end only when every row is needed', async () => {
+    await start({ steps: () => [{ call: 'read', args: { all: true } }] }, { part: 'phone' })
+    live.write('Which was the fastest?', [])
+    await until(() => calls.length > 0)
+    expect(calls.at(-1)?.steps).toEqual([{ do: 'read', all: true }])
+  })
+
+  it('a phone has the tools to look things up, and the computer passes on what it cannot do', async () => {
+    for (const part of ['phone', 'computer'] as const) {
+      await start({}, { part })
+      live.open()
+      await ready()
+      const setup = JSON.stringify(gemini.conversations[0]?.setup)
+      expect(setup.includes('"name":"read"')).toBe(part === 'phone')
+      expect(setup.includes('"name":"not_found"')).toBe(part === 'phone')
+      expect(setup).not.toContain('to read something out')
+      if (part === 'computer') expect(setup).toContain('call hand_over, also when you have clicked already')
+      if (part === 'phone') {
+        live.close()
+        await gemini.stop()
+        vi.restoreAllMocks()
+      }
+    }
+  })
+})
+
+describe('what comes after its words', () => {
+  const more: (true | undefined)[] = []
+  /** Asked something, by somebody who forgets a request that is done, as control.ts does. */
+  async function asked(steps: Step[], on: Partial<GeminiLiveDeps['on']> = {}) {
+    more.length = 0
+    await start({ steps: (q) => (q.text?.includes('calculator') ? [{ talk: 300 }] : q.text?.includes('Do it now') ? [{ talk: 0, say: 'It is at 80 percent.' }] : [...steps]) }, { limits: { promiseMs: 150 } })
+    const events = (live as unknown as { deps: GeminiLiveDeps }).deps.on
+    const { onSteps, onDone } = events
+    Object.assign(events, { promises, onSteps: (c: LiveCall) => (more.push(c.more), onSteps(c), setTimeout(() => live.answer(c.id, (s) => `Opened.\n${s}`, ['Battery']), 30)), onDone: (said: string) => (onDone(said), live.forget()), ...on })
+    live.open()
+    await ready()
+    live.write('How full is the battery?', ['Settings'])
+  }
+  const opens: Step = { call: 'open', args: { program: 'Settings' } }
+  const answer: Step = { talk: 0, say: 'It is at 80 percent.' }
+  const told = () => gemini.conversations[0]?.results.map((r) => r.text.split('\n')[0])
+
+  it('waits for the call after “let me check”, and the request is not over', async () => {
+    await asked([{ talk: 0, say: 'Let me check the battery.', goes: 80 }, opens, answer])
+    await logged('done')
+    expect(log).toEqual(['speaks', 'press {"do":"open","program":"Settings"}', 'speaks', 'done'])
+    expect([words, more, told()]).toEqual([['It is at 80 percent.'], [undefined], ['Opened.']])
+  })
+
+  it('a call that comes after all was said goes on with the same request', async () => {
+    await asked([{ talk: 0, say: 'Your battery, of course.', goes: 80 }, opens, answer])
+    await logged('done', 1)
+    await until(() => times('done') === 2)
+    expect([words, more, told()]).toEqual([['Your battery, of course.', 'It is at 80 percent.'], [true], ['Opened.']])
+  })
+
+  it('but not once they have asked for something else', async () => {
+    await asked([{ talk: 0, say: 'Your battery, of course.', goes: 80 }, opens, answer])
+    await logged('done')
+    live.write('Open the calculator', ['Settings'])
+    await until(() => times('done') === 2)
+    expect(calls).toEqual([])
+  })
+
+  it('when nothing comes after it, it is asked to do it, and without that it is the end', async () => {
+    const asks: string[] = []
+    await asked([{ talk: 0, say: 'Let me check the battery.', holds: 2000 }], { onPromises: (said) => (asks.push(said), live.ask((s) => `Do it now. ${s}`, ['Settings']), true) })
+    await logged('done')
+    expect([asks, words]).toEqual([['Let me check the battery.'], ['It is at 80 percent.']])
+    live.close()
+    await gemini.stop()
+    await asked([{ talk: 0, say: 'Let me check the battery.', holds: 2000 }])
+    await sleep(80)
+    expect(times('done')).toBe(0)
+    await logged('done')
+  })
+
+  it('a sentence is heard to its end, also when it acts meanwhile and after all was said', async () => {
+    await asked([{ talk: 0, say: 'Let me check the battery.', goes: 5, mid: true, rest: 4 }, opens, { talk: 0, say: 'It is at 80 percent.', rest: 3, holds: 200 }])
+    await logged('done')
+    await sleep(60)
+    expect(heard).toHaveLength(1 + 4 + 1 + 3)
+  })
+
+  it('“Done” is still not heard, and what is left of its voice neither once they want something else', async () => {
+    await asked([{ talk: 0, say: 'Done', rest: 3, holds: 200 }])
+    await logged('done')
+    await sleep(60)
+    expect(heard).toEqual([])
+  })
+})
+
+describe('what belongs to the phone itself, and what helps in one kind of app', () => {
+  const inFront = (front: string, names: string[], kind?: 'mail' | 'music') => ({ front, names, ...(kind ? { kind } : {}) })
+
+  it('passes a direct question on, and what is on the screen is told when it is needed again', async () => {
+    await start({ steps: (q) => (q.text?.includes('battery') ? [{ call: 'device', args: { what: 'battery' } }, { talk: 0, say: '80 percent.' }] : [{ call: 'device', args: { what: 'volume', value: 30 } }, { talk: 0 }]) }, { part: 'phone' })
+    live.write('How full is the battery?', inFront('Clock', ['Alarm']))
+    await until(() => calls.length === 1)
+    expect(calls[0]?.steps).toEqual([{ do: 'device', what: 'battery', value: '' }])
+    live.answer(calls[0]?.id as string, () => 'The battery is at 80 percent.', inFront('Mail', ['Compose']))
+    await logged('done')
+    expect(gemini.conversations[0]?.results[0]?.text).toBe('The battery is at 80 percent.')
+    live.forget()
+    live.write('Volume at 30', inFront('Mail', ['Compose']))
+    await until(() => calls.length === 2)
+    expect(calls[1]?.steps).toEqual([{ do: 'device', what: 'volume', value: '30' }])
+    expect(gemini.conversations[0]?.questions[1]?.text).toContain('Compose')
+    const setup = JSON.stringify(gemini.conversations[0]?.setup)
+    expect(setup).toContain('"flashlight"')
+    expect(setup).toContain('airplane')
+  })
+
+  it('says that a page is hidden, and not that there is nothing on it', async () => {
+    await start({ steps: () => [{ talk: 0 }] }, { part: 'phone' })
+    live.write('Which network am I on?', { front: '', names: [], hidden: true })
+    await logged('done')
+    const told = gemini.conversations[0]?.questions[0]?.text ?? ''
+    expect(told).toContain('Android hides it from every app')
+    expect(told).not.toMatch(/nothing to click|No window is in front/)
+  })
+
+  it('tells what helps with mail once, where a mail app is in front for the first time', async () => {
+    await start({ steps: () => [{ talk: 0 }] }, { part: 'phone' })
+    const asks = async (words: string, scene: ReturnType<typeof inFront>, n: number) => {
+      live.write(words, scene)
+      await logged('done', n)
+      live.forget()
+      return gemini.conversations[0]?.questions[n - 1]?.text ?? ''
+    }
+    expect(await asks('hello', inFront('Clock', ['Alarm']), 1)).not.toContain('[About')
+    expect(await asks('any new mail?', inFront('Mail', ['Compose'], 'mail'), 2)).toContain('[About mail')
+    expect(await asks('and from Dana?', inFront('Mail', ['Compose', 'Dana'], 'mail'), 3)).not.toContain('[About')
+    expect(await asks('play jazz', inFront('Player', ['Library'], 'music'), 4)).toContain('[About music')
   })
 })

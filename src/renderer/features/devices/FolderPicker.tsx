@@ -104,7 +104,7 @@ export function FolderPicker() {
           <Button type="button" variant="secondary" size="md" aria-label="Up one folder" disabled={path === '/'} onClick={() => go(parentOf(path))}>
             <ArrowUp className="h-4 w-4" />
           </Button>
-          <TextInput aria-label="Folder path" value={typed} onChange={(e) => setTyped(e.target.value)} className="font-mono text-[13px]" />
+          <TextInput aria-label="Folder path" value={typed} onChange={(e) => setTyped(e.target.value)} className="font-mono text-sm" />
           <Button type="submit" variant="secondary" size="md">
             Go
           </Button>
@@ -112,23 +112,23 @@ export function FolderPicker() {
 
         <div className="mt-3 h-[260px] overflow-y-auto rounded-xl border border-edge">
           {entries === null ? (
-            <p className="flex items-center gap-2.5 p-5 text-[14px] text-ink-muted">
+            <p className="flex items-center gap-2.5 p-5 text-base text-ink-muted">
               <Spinner /> Reading the folder…
             </p>
           ) : error ? (
-            <p role="alert" className="p-5 text-[13.5px] text-danger">{error}</p>
+            <p role="alert" className="p-5 text-base text-danger">{error}</p>
           ) : entries.length === 0 ? (
-            <p className="p-5 text-[14px] text-ink-faint">This folder is empty.</p>
+            <p className="p-5 text-base text-ink-faint">This folder is empty.</p>
           ) : (
             <ul>
               {entries.map((e) => (
                 <li key={e.name}>
                   {e.type === 'dir' ? (
-                    <button type="button" onClick={() => go(path.endsWith('/') ? `${path}${e.name}` : `${path}/${e.name}`)} className="flex w-full items-center gap-3 px-4 py-2 text-left text-[14px] text-ink hover:bg-hover">
+                    <button type="button" onClick={() => go(path.endsWith('/') ? `${path}${e.name}` : `${path}/${e.name}`)} className="flex w-full items-center gap-3 px-4 py-2 text-left text-base text-ink hover:bg-hover">
                       <Folder className="h-4 w-4 shrink-0 text-accent-text" /> <span className="truncate">{e.name}</span>
                     </button>
                   ) : (
-                    <div className="flex items-center gap-3 px-4 py-2 text-[14px] text-ink-muted">
+                    <div className="flex items-center gap-3 px-4 py-2 text-base text-ink-muted">
                       <FileIcon className="h-4 w-4 shrink-0" /> <span className="min-w-0 flex-1 truncate">{e.name}</span>
                       <span className="shrink-0 text-xs text-ink-faint">{formatBytes(e.size)}</span>
                     </div>
@@ -160,11 +160,11 @@ export function FolderPicker() {
         </div>
 
         {confirm && (
-          <p role="alert" className="mt-4 rounded-lg border border-warning/40 bg-warning/10 p-3 text-[13px] text-ink">
+          <p role="alert" className="mt-4 rounded-lg border border-warning/40 bg-warning/10 p-3 text-sm text-ink">
             This folder has {confirm.files.toLocaleString()} files ({formatBytes(confirm.bytes)}). Copying that much can take a while. Copy it anyway?
           </p>
         )}
-        <p className="mt-4 text-[12.5px] text-ink-faint">{VENDOR_NOTICE}</p>
+        <p className="mt-4 text-sm text-ink-faint">{VENDOR_NOTICE}</p>
         <div className="mt-4 flex justify-end gap-2">
           <Button variant="ghost" onClick={close}>
             Cancel

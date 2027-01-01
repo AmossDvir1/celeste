@@ -4,20 +4,6 @@ export function formatBytes(bytes: number): string {
   return `${(bytes / (1024 * 1024)).toFixed(1)} MB`
 }
 
-export function formatTime(ts: number): string {
-  return new Date(ts).toLocaleTimeString([], { hour: 'numeric', minute: '2-digit' })
-}
-
-export function formatDay(ts: number): string {
-  return new Date(ts).toLocaleDateString([], { month: 'short', day: 'numeric' })
-}
-
-export function sameDay(a: number, b: number): boolean {
-  const x = new Date(a)
-  const y = new Date(b)
-  return x.getFullYear() === y.getFullYear() && x.getMonth() === y.getMonth() && x.getDate() === y.getDate()
-}
-
 export function greetingFor(date = new Date()): string {
   const h = date.getHours()
   if (h < 5) return 'Good evening'

@@ -48,9 +48,9 @@ export function Modal({
             className
           )}
         >
-          <RDialog.Title className={cn('px-6 pt-5 text-lg font-semibold text-ink', hideTitle && 'sr-only')}>{title}</RDialog.Title>
+          <RDialog.Title className={cn('px-6 pt-5 text-xl font-semibold text-ink', hideTitle && 'sr-only')}>{title}</RDialog.Title>
           {description ? (
-            <RDialog.Description className={cn('px-6 pt-1 text-sm text-ink-muted', hideTitle && 'sr-only')}>{description}</RDialog.Description>
+            <RDialog.Description className={cn('px-6 pt-1 text-base text-ink-muted', hideTitle && 'sr-only')}>{description}</RDialog.Description>
           ) : (
             <RDialog.Description className="sr-only">{title}</RDialog.Description>
           )}

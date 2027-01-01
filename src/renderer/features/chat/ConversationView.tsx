@@ -53,7 +53,7 @@ function PanelToggle({ panel, label, icon: Icon, badge }: { panel: Exclude<Right
         <Icon className="h-[18px] w-[18px]" />
       </IconButton>
       {badge ? (
-        <span className="pointer-events-none absolute -top-0.5 -right-0.5 flex h-4 min-w-4 items-center justify-center rounded-full bg-accent px-1 text-[10px] font-semibold text-white">
+        <span className="pointer-events-none absolute -top-0.5 -right-0.5 flex h-[18px] min-w-[18px] items-center justify-center rounded-full bg-accent px-1 text-xs font-semibold text-white">
           {badge}
         </span>
       ) : null}
@@ -185,12 +185,12 @@ export function ConversationView({ sessionId, compact = false }: { sessionId: st
             <IconButton label="All chats" onClick={() => home(session.mode)}>
               <ChevronLeft className="h-[18px] w-[18px]" />
             </IconButton>
-            <h1 className="min-w-0 truncate text-[14px] font-medium text-ink">{session.title}</h1>
+            <h1 className="min-w-0 truncate text-base font-medium text-ink">{session.title}</h1>
             {session.status !== 'idle' && <span className="shrink-0 text-xs text-accent-text">{session.status === 'waiting' ? 'Needs you' : 'Working…'}</span>}
           </header>
         )}
         <header className={cn('relative z-10 flex h-14 shrink-0 items-center gap-3 border-b border-edge/70 px-5', compact && 'hidden')}>
-          <h1 className="flex min-w-0 items-center gap-1.5 truncate text-[15px] font-medium text-ink">
+          <h1 className="flex min-w-0 items-center gap-1.5 truncate text-lg font-medium text-ink">
             {session.parentId && <ParentCrumb parentId={session.parentId} />}
             <span className="truncate">{session.title}</span>
           </h1>
@@ -210,7 +210,7 @@ export function ConversationView({ sessionId, compact = false }: { sessionId: st
             ) : null
           })}
           {develop && session.cwd && (
-            <span className="hidden min-w-0 items-center gap-3 text-[13px] text-ink-muted md:flex" title={session.cwd}>
+            <span className="hidden min-w-0 items-center gap-3 text-sm text-ink-muted md:flex" title={session.cwd}>
               <span className="flex min-w-0 items-center gap-1.5">
                 <Folder className="h-3.5 w-3.5 shrink-0" />
                 <span className="truncate">{basename(session.cwd)}</span>
@@ -238,7 +238,7 @@ export function ConversationView({ sessionId, compact = false }: { sessionId: st
         </header>
 
         <div ref={scroller} onScroll={onScroll} className={cn('relative z-10 min-h-0 flex-1 overflow-y-auto', session.moons && !compact && 'moons-thread')}>
-          <div className={cn('mx-auto w-full max-w-[820px]', compact ? 'px-3 py-3 text-[14px]' : 'px-6 pt-6', !compact && (session.moons ? 'pb-13' : 'pb-6'))}>
+          <div className={cn('mx-auto w-full max-w-[820px]', compact ? 'px-3 py-3 text-base' : 'px-6 pt-6', !compact && (session.moons ? 'pb-13' : 'pb-6'))}>
             <Timeline
               key={sessionId}
               following={following}
@@ -318,7 +318,7 @@ export function ConversationView({ sessionId, compact = false }: { sessionId: st
               moonPattern={session.moons?.pattern}
               placeholder={session.status === 'waiting' ? 'Answer above, or type a message to skip it…' : busy ? 'Type a message to send after this answer…' : session.moons ? "Message both moons, or use '@' to message one of them" : 'Message Celeste...'}
             />
-            <div className={cn('mt-2 flex h-4 items-center justify-center gap-2 text-[11px] text-ink-faint', compact && 'hidden')}>
+            <div className={cn('mt-2 flex h-4 items-center justify-center gap-2 text-xs text-ink-faint', compact && 'hidden')}>
               {onChatGptPlan ? (
                 <>
                   Using ChatGPT plan ·

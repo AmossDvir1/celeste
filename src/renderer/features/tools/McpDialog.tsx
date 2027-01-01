@@ -93,7 +93,7 @@ function Form({ server, onDone }: { server: McpServerView | null; onDone: () => 
           { value: 'http', label: 'A web address' }
         ]}
       />
-      <Field label="Name" hint="What you will see in the list. The assistant sees it too.">
+      <Field label="Name" hint="The assistant sees it too.">
         {(id) => <TextInput id={id} ref={first} value={name} maxLength={40} placeholder="Internal wiki" onChange={(e) => setName(e.target.value)} />}
       </Field>
       {type === 'stdio' ? (
@@ -115,7 +115,7 @@ function Form({ server, onDone }: { server: McpServerView | null; onDone: () => 
         </>
       )}
       {error && (
-        <p role="alert" className="text-[13px] text-danger">
+        <p role="alert" className="text-sm text-danger">
           {error}
         </p>
       )}
@@ -161,7 +161,7 @@ function Pairs({
   return (
     <div className="space-y-2">
       <div className="flex items-center justify-between">
-        <div className="text-[13px] text-ink-muted">{title}</div>
+        <div className="text-sm text-ink-muted">{title}</div>
         <Button type="button" size="sm" variant="ghost" onClick={() => onChange([...pairs, { name: '', value: '', saved: false }])}>
           <Plus className="h-4 w-4" /> Add
         </Button>
@@ -245,16 +245,16 @@ function Import({ onDone }: { onDone: () => void }) {
 
   return (
     <div className="space-y-3 px-6 pt-4 pb-5">
-      <TextArea aria-label="Configuration" rows={9} className="font-mono text-[13px]" value={text} placeholder={'{\n  "mcpServers": {\n    "wiki": { "command": "npx", "args": ["-y", "wiki-server"] }\n  }\n}'} onChange={(e) => setText(e.target.value)} />
-      {problem && <p className="text-[13px] text-danger">{problem}</p>}
+      <TextArea aria-label="Configuration" rows={9} className="font-mono text-sm" value={text} placeholder={'{\n  "mcpServers": {\n    "wiki": { "command": "npx", "args": ["-y", "wiki-server"] }\n  }\n}'} onChange={(e) => setText(e.target.value)} />
+      {problem && <p className="text-sm text-danger">{problem}</p>}
       {parsed && (
-        <p className="text-[13px] text-ink-muted">
+        <p className="text-sm text-ink-muted">
           {parsed.servers.length === 1 ? 'Found 1 tool' : `Found ${parsed.servers.length} tools`}: {parsed.servers.map((s) => s.name).join(', ')}.
           {parsed.skipped.length > 0 && <span className="block text-ink-faint">Left out: {parsed.skipped.join('; ')}.</span>}
         </p>
       )}
       {failures.map((f) => (
-        <p key={f} role="alert" className="text-[13px] text-danger">
+        <p key={f} role="alert" className="text-sm text-danger">
           {f}
         </p>
       ))}

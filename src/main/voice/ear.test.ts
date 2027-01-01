@@ -13,7 +13,7 @@ const s = vi.hoisted(() => ({
   /** What the page answers when the microphone is to be opened. */
   opens: '',
   /** What the next piece of sound is. */
-  speech: null as null | 'begins' | 'ends'
+  speech: null as null | 'begins' | 'pauses' | 'goes on' | 'ends'
 }))
 vi.mock('electron', () => ({
   globalShortcut: {
@@ -107,6 +107,8 @@ beforeEach(() => {
     {
       talk: () => log.push('talk'),
       sound: (piece) => log.push(`sound ${new Int16Array(piece.buffer)[0]}`),
+      pauses: () => log.push('pauses'),
+      goesOn: () => log.push('goes on'),
       finish: () => log.push('finish'),
       tap: () => log.push('tap'),
       mute: () => log.push('mute'),
@@ -135,6 +137,22 @@ describe('free talk', () => {
     expect(doings()).toEqual(['talk', 'finish'])
     // 600 ms before it was noticed belong to it.
     expect(passed()).toEqual(Array.from({ length: 19 }, (_, i) => i + 37))
+  })
+
+  it('says that they have probably finished, and goes on passing on what it hears until that is sure', async () => {
+    await listen('free')
+    sound(50)
+    sound(1, 'begins')
+    sound(3)
+    sound(1, 'pauses')
+    sound(3)
+    sound(1, 'goes on')
+    sound(2)
+    sound(1, 'ends')
+    expect(doings()).toEqual(['talk', 'pauses', 'goes on', 'finish'])
+    expect(passed()).toEqual(Array.from({ length: 26 }, (_, i) => i + 37))
+    // The piece in which they pause is there before that is said.
+    expect(log[log.indexOf('pauses') - 1]).toBe('sound 55')
   })
 
   it('ends by itself after the longest that is allowed', async () => {

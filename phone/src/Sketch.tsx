@@ -175,7 +175,7 @@ export function SketchPad({ onClose, onDone }: { onClose: () => void; onDone: (f
         <button type="button" className="iconbtn" aria-label="Close the sketch" onClick={onClose}>
           <X size={22} />
         </button>
-        <h1 className="h-l" style={{ fontSize: 18, flex: 1 }}>
+        <h1 className="h-l" style={{ fontSize: 'var(--fs-xl)', flex: 1 }}>
           Sketch
         </h1>
         <button type="button" className="btn primary" style={{ height: 40 }} disabled={!ink || saving} onClick={add}>

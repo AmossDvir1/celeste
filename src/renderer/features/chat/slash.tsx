@@ -22,6 +22,7 @@ export interface SlashItem {
   /** What follows the slash. */
   slug: string
   label: string
+  /** Empty: a workflow that says nothing about itself. */
   description: string
   source: 'Workflow' | 'Celeste'
   icon: typeof Workflow
@@ -93,7 +94,7 @@ export function useSlash(text: string, sessionId: string | undefined) {
   const query = text.startsWith('/') && !/\s/.test(text) ? text.slice(1).toLowerCase() : null
   const items = useMemo<(SlashItem & { run?: () => void; workflowId?: string })[]>(() => {
     if (query === null || chip) return []
-    const workflows = list.map((w) => ({ id: `wf-${w.id}`, slug: slugify(w.name), label: w.name, description: w.description || 'Workflow', source: 'Workflow' as const, icon: Workflow, workflowId: w.id }))
+    const workflows = list.map((w) => ({ id: `wf-${w.id}`, slug: slugify(w.name), label: w.name, description: w.description, source: 'Workflow' as const, icon: Workflow, workflowId: w.id }))
     return [...workflows, ...commands()].filter((i) => i.slug.includes(query) || i.label.toLowerCase().includes(query))
   }, [query, list, chip])
   const open = items.length > 0 && dismissed !== text
@@ -178,12 +179,12 @@ export function SlashList({ id, items, index, onPick, onHover }: { id: string; i
           >
             <Icon className="h-4 w-4 shrink-0 text-ink-muted" />
             <span className="min-w-0 flex-1">
-              <span className="block truncate text-[14px] text-ink">
-                <span className="font-mono text-[13px] text-accent-text">/{item.slug}</span> <span className="text-ink-muted">· {item.label}</span>
+              <span className="block truncate text-base text-ink">
+                <span className="font-mono text-sm text-accent-text">/{item.slug}</span> <span className="text-ink-muted">· {item.label}</span>
               </span>
-              <span className="block truncate text-[12.5px] text-ink-muted">{item.description}</span>
+              {item.description && <span className="block truncate text-sm text-ink-muted">{item.description}</span>}
             </span>
-            <span className="shrink-0 rounded-full border border-edge-strong px-2 py-0.5 text-[11px] text-ink-muted">{item.source}</span>
+            <span className="shrink-0 text-xs text-ink-faint">{item.source}</span>
           </div>
         )
       })}
@@ -194,10 +195,10 @@ export function SlashList({ id, items, index, onPick, onHover }: { id: string; i
 /** The chosen workflow above the text box, with its questions. */
 export function WorkflowChip({ chip, problem, onChange, onRemove }: { chip: Chip; problem: string | null; onChange: (values: Chip['values']) => void; onRemove: () => void }) {
   return (
-    <div role="group" aria-label={`Workflow ${chip.name}`} className="mb-2.5 rounded-lg border border-accent-edge bg-accent-soft/40 p-2.5">
+    <div role="group" aria-label={`Workflow ${chip.name}`} className="mb-2.5 rounded-lg bg-accent-soft/60 p-2.5">
       <div className="flex items-center gap-2">
         <Workflow className="h-4 w-4 text-accent-text" />
-        <span className="text-[13.5px] font-medium text-ink">{chip.name}</span>
+        <span className="text-base font-medium text-ink">{chip.name}</span>
         <span className="text-xs text-ink-muted">will run in this conversation. Press Enter.</span>
         <button type="button" aria-label={`Remove the workflow ${chip.name}`} onClick={onRemove} className="ml-auto flex h-6 w-6 items-center justify-center rounded text-ink-muted hover:bg-hover hover:text-ink">
           <X className="h-3.5 w-3.5" />
@@ -208,24 +209,24 @@ export function WorkflowChip({ chip, problem, onChange, onRemove }: { chip: Chip
           {chip.inputs.map((i) => {
             const label = i.label || i.name
             return i.type === 'boolean' ? (
-              <label key={i.name} className="flex items-center gap-2 text-[13px] text-ink-muted">
+              <label key={i.name} className="flex items-center gap-2 text-sm text-ink-muted">
                 <input type="checkbox" checked={chip.values[i.name] === true} onChange={(e) => onChange({ ...chip.values, [i.name]: e.target.checked })} /> {label}
               </label>
             ) : i.type === 'choice' ? (
-              <select key={i.name} aria-label={label} value={String(chip.values[i.name] ?? '')} onChange={(e) => onChange({ ...chip.values, [i.name]: e.target.value })} className="h-8 rounded-md border border-edge bg-field px-2 text-[13px] text-ink">
+              <select key={i.name} aria-label={label} value={String(chip.values[i.name] ?? '')} onChange={(e) => onChange({ ...chip.values, [i.name]: e.target.value })} className="h-8 rounded-md border border-edge bg-field px-2 text-sm text-ink">
                 <option value="">{label}…</option>
                 {(i.options ?? []).map((o) => (
                   <option key={o}>{o}</option>
                 ))}
               </select>
             ) : (
-              <TextInput key={i.name} aria-label={label} placeholder={`${label}${i.required ? ' (required)' : ''}`} className="h-8 w-44 text-[13px]" value={String(chip.values[i.name] ?? '')} onChange={(e) => onChange({ ...chip.values, [i.name]: e.target.value })} />
+              <TextInput key={i.name} aria-label={label} placeholder={`${label}${i.required ? ' (required)' : ''}`} className="h-8 w-44 text-sm" value={String(chip.values[i.name] ?? '')} onChange={(e) => onChange({ ...chip.values, [i.name]: e.target.value })} />
             )
           })}
         </div>
       )}
       {problem && (
-        <p role="alert" className="mt-1.5 text-[12.5px] text-danger">
+        <p role="alert" className="mt-1.5 text-sm text-danger">
           {problem}
         </p>
       )}

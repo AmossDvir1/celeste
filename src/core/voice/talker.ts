@@ -10,7 +10,7 @@
  * which Celeste speaks by itself: what an assistant or a page wrote cannot say yes.
  */
 
-import { meansStop, saysYes, VOICE_LIMITS, VOICE_TEXT, wordsToShow, type VoiceQuestion, type VoiceState, type VoiceStep } from '@shared/voice'
+import { meansStop, passesOn, promises, saysYes, staysOn, wantsToKnow, VOICE_LIMITS, VOICE_TEXT, type VoiceQuestion, type VoiceState, type VoiceStep, wordsToShow } from '@shared/voice'
 import type { LiveEvents, LiveLink } from './live'
 import { NewsQueue } from './news'
 import type { Past } from './past'
@@ -36,8 +36,10 @@ export interface TalkerHands {
   /** What the bar shows of it. Null: how the work goes. `brief`: only for a moment. */
   show(state: VoiceState | null, brief?: boolean): void
   sound(piece: Uint8Array): void
-  /** Somebody spoke, and there was not one word in it. */
-  noise(): void
+  /** Somebody spoke, and nothing came of it. `heard`: the words, or '' when there was not one. */
+  noise(heard: string): void
+  /** Whether they hold a button or a key while they talk: then all that is heard was said to Celeste. */
+  held?(): boolean
   /** It cannot go on. */
   lost(why: string): void
 }
@@ -53,6 +55,9 @@ interface Turn {
   still?: () => boolean
   /** The question that waited when this began. */
   asked: string | null
+  /** It said that it would do something, and was reminded of it. And what they said was kept already. */
+  reminded?: true
+  kept?: true
 }
 
 /**
@@ -68,6 +73,8 @@ export function bothWays(theirs: string, understood: string, spoke: boolean): st
 export class Talker {
   private readonly link: LiveLink
   private turn: Turn | null = null
+  /** The one before, for as long as nothing was said since. */
+  private ended: Turn | null = null
   private talking = false
   /** What has to be said when nobody is talking. */
   private readonly news = new NewsQueue()
@@ -79,7 +86,13 @@ export class Talker {
   ) {
     this.link = link(
       {
-        onSteps: (call) => void this.act(call.id, call.steps),
+        onSteps: (call) => {
+          // It has said "I am on it", and only then passed it on.
+          if (call.more && !this.turn && !this.talking) this.turn = this.ended
+          void this.act(call.id, call.steps)
+        },
+        promises: (said) => !!this.turn && !this.turn.news && !this.turn.acted && (promises(said) || passesOn(said, !wantsToKnow(this.turn.written ?? this.turn.heard)) || (!this.hands.busy() && staysOn(said))),
+        onPromises: (said) => this.reminds(said),
         onHeard: (text) => {
           const t = this.turn
           if (!t || t.news) return
@@ -116,6 +129,14 @@ export class Talker {
 
   sound(piece: Uint8Array): void {
     if (this.talking) this.link.sound(piece)
+  }
+
+  pause(): void {
+    if (this.talking) this.link.pause()
+  }
+
+  resume(): void {
+    if (this.talking) this.link.resume()
   }
 
   finish(): void {
@@ -179,7 +200,7 @@ export class Talker {
 
   private async act(id: string, steps: VoiceStep[]): Promise<void> {
     const t = this.turn
-    if (!t) return
+    if (!t) return this.link.answer(id, () => 'That is over. Nothing was done.', '')
     let result = 'Nothing was asked for.'
     for (const step of steps) {
       // Only the person asks for things. What an assistant or a page wrote is told to them, and can never begin something.
@@ -210,22 +231,47 @@ export class Talker {
     return { why: this.hands.answer(open.id, t.heard, open.options ? called : undefined) }
   }
 
+  /** It has only said that it would do something. A wish that nobody passes on would be lost. */
+  private reminds(said: string): boolean {
+    const t = this.turn
+    if (!t || t.news || t.acted || t.reminded) return false
+    t.reminded = true
+    this.link.ask((status) => `You said: “${said.trim().slice(0, 200)}”. The person has heard that, but nothing was passed on. ${t.heard ? `The person said: “${t.heard}”. ` : ''}\n${status}\nIf they want something done, make the call for it now. If not, call nothing and say nothing.`, this.hands.status())
+    return true
+  }
+
   private done(said: string): void {
     const t = this.turn
     if (!t) return
+    const held = !!this.hands.held?.()
+    // They held a button, so that was for Celeste. It is asked once more.
+    if (held && !said.trim() && t.heard && !t.written && !t.news && !t.acted && !t.asked && !t.reminded) {
+      t.reminded = true
+      return this.link.ask((status) => `[The person held a button to say that to you, and you have not answered. It was heard as “${t.heard}”, and that can be a little wrong.]\n${status}\nIf they want something done, pass it on now. If it is a question, answer it. Only if you did not understand it, ask them in a few words to say it again.`, this.hands.status())
+    }
     this.turn = null
+    this.ended = t
     const words = wordsToShow(said)
     // It says that it stops, and has forgotten to do it.
     if (!t.news && !t.acted && !t.written && said.trim() && meansStop(t.heard)) {
       this.hands.halt()
       t.acted = true
     }
+    // Or that it passes it on, also after it was asked to do that.
+    const wish = t.written ?? t.heard
+    if (!t.news && !t.acted && wish && passesOn(said, !wantsToKnow(wish))) {
+      this.hands.plain(wish)
+      t.acted = true
+    }
     // The same for an answer. When it says nothing at all, it took that for something that was not said to it: then only a no counts.
     const yes = !t.news && !t.acted && t.asked && this.hands.question()?.id === t.asked && !this.hands.question()?.options ? saysYes(t.heard) : null
-    if (t.asked && (yes === false || (yes && said.trim()))) t.acted = this.hands.answer(t.asked, t.heard) === null
+    if (t.asked && (yes === false || (yes && (held || said.trim())))) t.acted = this.hands.answer(t.asked, t.heard) === null
     // When nothing came of it, it may not have been meant for Celeste.
     const passed = t.news || (t.acted && this.hands.busy())
-    if (!t.news && t.heard && (words || t.acted || t.written)) this.hands.past.add('person', t.heard, passed)
+    if (!t.news && !t.kept && t.heard && (words || t.acted || t.written)) {
+      t.kept = true
+      this.hands.past.add('person', t.heard, passed)
+    }
     if (words) this.hands.past.add('voice', words, passed)
     // The bar shows news already, and says more of it.
     if (t.news) return this.next()
@@ -234,7 +280,7 @@ export class Talker {
       else {
         // It was not for Celeste, or it was no voice at all.
         this.hands.show(null)
-        if (!t.heard) this.hands.noise()
+        if (!t.heard || held) this.hands.noise(t.heard)
       }
     } else if (words) this.hands.show({ kind: 'note', text: words, done: [] }, true)
     else this.hands.show(null)

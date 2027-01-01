@@ -216,7 +216,7 @@ export function AddDeviceDialog() {
           <div>
             <div className="flex items-start gap-3 rounded-xl border border-warning/40 bg-warning/10 p-4">
               <ShieldAlert className="mt-0.5 h-5 w-5 shrink-0 text-warning" />
-              <div className="text-[14px] text-ink">
+              <div className="text-base text-ink">
                 {hostKey.state === 'unknown' ? (
                   <>
                     <div className="font-medium">Is this the right computer?</div>
@@ -232,8 +232,8 @@ export function AddDeviceDialog() {
                 )}
               </div>
             </div>
-            <code className="selectable mt-4 block rounded-lg border border-edge bg-field px-3 py-2.5 font-mono text-[12.5px] break-all text-ink">{hostKey.fingerprint}</code>
-            {error && <p role="alert" className="mt-3 text-[13px] text-danger">{error}</p>}
+            <code className="selectable mt-4 block rounded-lg border border-edge bg-field px-3 py-2.5 font-mono text-sm break-all text-ink">{hostKey.fingerprint}</code>
+            {error && <p role="alert" className="mt-3 text-sm text-danger">{error}</p>}
             <div className="mt-5 flex justify-end gap-2">
               <Button variant="ghost" onClick={() => void close()}>
                 Cancel
@@ -251,12 +251,12 @@ export function AddDeviceDialog() {
           <div>
             <div className="flex items-center gap-3 rounded-xl border border-success/30 bg-success/10 p-4">
               <Check className="h-5 w-5 shrink-0 text-success" />
-              <div className="text-[14px] text-ink">
+              <div className="text-base text-ink">
                 Connected to <b>{probe.hostname}</b> as <b>{probe.user}</b>
                 <span className="text-ink-muted"> · {OS_LABEL[probe.os] ?? probe.os}</span>
               </div>
             </div>
-            <h3 className="mt-6 text-[14px] font-medium text-ink">How much may the assistant do on it?</h3>
+            <h3 className="mt-6 text-base font-medium text-ink">How much may the assistant do on it?</h3>
             <div role="radiogroup" aria-label="Access level" className="mt-2 space-y-2">
               {LEVELS.map((l) => (
                 <button
@@ -269,14 +269,14 @@ export function AddDeviceDialog() {
                 >
                   <span className={cn('mt-0.5 h-4 w-4 shrink-0 rounded-full border-2', level === l.value ? 'border-accent bg-accent' : 'border-edge-strong')} />
                   <span>
-                    <span className="block text-[14px] text-ink">{l.label}</span>
-                    <span className="block text-[13px] text-ink-muted">{l.description}</span>
+                    <span className="block text-base text-ink">{l.label}</span>
+                    <span className="block text-sm text-ink-muted">{l.description}</span>
                   </span>
                 </button>
               ))}
             </div>
-            <p className="mt-4 text-[12.5px] text-ink-faint">{VENDOR_NOTICE} You can change the level any time in Settings, Devices.</p>
-            {error && <p role="alert" className="mt-3 text-[13px] text-danger">{error}</p>}
+            <p className="mt-4 text-sm text-ink-faint">{VENDOR_NOTICE} You can change the level any time in Settings, Devices.</p>
+            {error && <p role="alert" className="mt-3 text-sm text-danger">{error}</p>}
             <div className="mt-5 flex justify-end gap-2">
               <Button variant="ghost" onClick={() => void close()}>
                 Cancel
@@ -304,7 +304,7 @@ function ConnectForm({ draft, set, busy, error, onConnect }: { draft: Draft; set
         if (ready && !busy) onConnect()
       }}
     >
-      {hyperv && <p className="text-[13px] text-ink-muted">A Windows VM on this PC, reached through Hyper-V. Needs a Hyper-V administrator, and the VM’s own login.</p>}
+      {hyperv && <p className="text-sm text-ink-muted">A Windows VM on this PC, reached through Hyper-V. Needs a Hyper-V administrator, and the VM’s own login.</p>}
       <div className="grid grid-cols-[1fr_96px] gap-3">
         <Field label={hyperv ? 'VM name' : 'Address or name'} hint={hyperv ? undefined : 'An IP address like 192.168.1.20, or a name like build-server.local'}>
           {(id) => <TextInput id={id} value={draft.host} onChange={(e) => set({ host: e.target.value })} placeholder={hyperv ? 'Build VM' : '192.168.1.20'} autoFocus />}
@@ -336,7 +336,7 @@ function ConnectForm({ draft, set, busy, error, onConnect }: { draft: Draft; set
       <Field label={draft.auth === 'key' && !hyperv ? 'Key passphrase (if it has one)' : 'Password'} hint="Stored encrypted by your operating system. It never reaches the assistant.">
         {(id) => <TextInput id={id} type="password" autoComplete="off" value={draft.secret} onChange={(e) => set({ secret: e.target.value })} />}
       </Field>
-      {error && <p role="alert" className="text-[13px] text-danger">{error}</p>}
+      {error && <p role="alert" className="text-sm text-danger">{error}</p>}
       <div className="flex justify-end pt-1">
         <Button type="submit" variant="primary" disabled={!ready || busy}>
           {busy ? <LoaderCircle className="h-4 w-4 animate-spin" /> : null} Connect
@@ -364,17 +364,17 @@ function Discover({ scope, onPick }: { scope: 'network' | 'vm'; onPick: (found: 
   }, [scope])
 
   const list = (found ?? []).filter((f) => (scope === 'network' ? f.source.startsWith('Announced') : !f.source.startsWith('Announced')))
-  if (error) return <p className="text-[13px] text-danger">{error}</p>
+  if (error) return <p className="text-sm text-danger">{error}</p>
   if (!found) {
     return (
-      <p className="flex items-center gap-2.5 py-6 text-[14px] text-ink-muted">
+      <p className="flex items-center gap-2.5 py-6 text-base text-ink-muted">
         <Spinner /> {scope === 'network' ? 'Listening for devices on your network…' : 'Looking for virtual machines on this computer…'}
       </p>
     )
   }
   if (list.length === 0) {
     return (
-      <div className="rounded-xl border border-edge p-5 text-[14px] text-ink-muted">
+      <div className="rounded-xl border border-edge p-5 text-base text-ink-muted">
         {scope === 'network'
           ? 'Nothing announced itself. Many computers do not, and VPNs and guest Wi-Fi block announcements. Use “Enter an address”, which always works.'
           : 'No virtual machines were found. Hyper-V needs Celeste to run as an administrator to list them. You can still use “Enter an address” for any VM that has an IP address.'}
@@ -388,14 +388,14 @@ function Discover({ scope, onPick }: { scope: 'network' | 'vm'; onPick: (found: 
           <button type="button" onClick={() => onPick(f)} className="flex w-full items-center gap-3 px-4 py-3 text-left hover:bg-hover">
             <DeviceGlyph kind={f.kind} className="text-ink-muted" />
             <span className="min-w-0 flex-1">
-              <span className="block truncate text-[14px] text-ink">{f.name}</span>
+              <span className="block truncate text-base text-ink">{f.name}</span>
               <span className="block truncate text-xs text-ink-muted">
                 {f.host ? `${f.host}${f.port ? `:${f.port}` : ''} · ` : ''}
                 {f.pairing ? 'Ready to pair · ' : ''}
                 {f.source}
               </span>
             </span>
-            <span className="text-[13px] text-accent-text">{f.pairing ? 'Pair' : 'Add'}</span>
+            <span className="text-sm text-accent-text">{f.pairing ? 'Pair' : 'Add'}</span>
           </button>
         </li>
       ))}
@@ -460,7 +460,7 @@ function AndroidPairing({ draft, set, onPaired }: { draft: Draft; set: (p: Parti
 
   return (
     <div className="space-y-4">
-      <ol className="list-decimal space-y-1 pl-5 text-[13.5px] text-ink-muted">
+      <ol className="list-decimal space-y-1 pl-5 text-base text-ink-muted">
         <li>Put the phone on the same Wi-Fi as this computer.</li>
         <li>On the phone: Settings, Developer options, switch on <b className="text-ink">Wireless debugging</b>. (Android 11 or later.)</li>
         <li>Tap <b className="text-ink">{mode === 'qr' ? 'Pair device with QR code' : 'Pair device with pairing code'}</b> and {mode === 'qr' ? 'scan the code below' : 'enter what it shows here'}.</li>
@@ -472,7 +472,7 @@ function AndroidPairing({ draft, set, onPaired }: { draft: Draft; set: (p: Parti
           {qr ? (
             <>
               <img src={qr} alt="QR code to scan on the phone" width={224} height={224} className="rounded-lg bg-white" />
-              <p className="flex items-center gap-2 text-[13px] text-ink-muted">
+              <p className="flex items-center gap-2 text-sm text-ink-muted">
                 <Spinner /> Waiting for the phone to scan it…
               </p>
             </>
@@ -495,7 +495,7 @@ function AndroidPairing({ draft, set, onPaired }: { draft: Draft; set: (p: Parti
           </div>
         </div>
       )}
-      {error && <p role="alert" className="text-[13px] text-danger">{error}</p>}
+      {error && <p role="alert" className="text-sm text-danger">{error}</p>}
     </div>
   )
 }

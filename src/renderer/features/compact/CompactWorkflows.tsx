@@ -3,7 +3,7 @@ import { ChevronLeft, Play, Workflow as WorkflowIcon } from 'lucide-react'
 import type { InputDef, RunSummary } from '@shared/workflow'
 import { Button } from '@/components/ui'
 import { core } from '@/api'
-import { formatDay, formatTime, sameDay } from '@/lib/format'
+import { shortWhen } from '@shared/when'
 import { useRuns } from '@/stores/runs'
 import { useUi } from '@/stores/ui'
 import { useWorkflows } from '@/stores/workflows'
@@ -13,7 +13,6 @@ import { RunPanel } from '@/features/workflows/RunPanel'
 /** The Workflows tab for the small side window: what is running, a Run button for each workflow, and the latest runs. Making and editing are in the full view. */
 
 const STATUS: Record<RunSummary['status'], string> = { running: 'Running', waiting: 'Waiting for you', completed: 'Finished', failed: 'Failed', cancelled: 'Stopped' }
-const when = (at: number) => (sameDay(at, Date.now()) ? formatTime(at) : formatDay(at))
 
 export function CompactWorkflows() {
   const list = useWorkflows((s) => s.list)
@@ -65,10 +64,10 @@ export function CompactWorkflows() {
     return (
       <div className="flex h-full min-h-0 flex-col">
         <div className="flex h-10 shrink-0 items-center gap-1 border-b border-edge/70 px-2">
-          <button type="button" onClick={() => watch(null)} className="flex items-center gap-1 rounded-md px-1.5 py-1 text-[13px] text-ink-muted hover:text-ink">
+          <button type="button" onClick={() => watch(null)} className="flex items-center gap-1 rounded-md px-1.5 py-1 text-sm text-ink-muted hover:text-ink">
             <ChevronLeft className="h-4 w-4" /> Workflows
           </button>
-          {summary && <span className="min-w-0 truncate text-[13.5px] font-medium text-ink">{summary.workflowName}</span>}
+          {summary && <span className="min-w-0 truncate text-base font-medium text-ink">{summary.workflowName}</span>}
         </div>
         <div className="min-h-0 flex-1 overflow-y-auto">
           <RunPanel runId={watching} onClose={() => watch(null)} onRunAgain={() => summary && void ask(summary.workflowId, summary.workflowName)} />
@@ -80,19 +79,19 @@ export function CompactWorkflows() {
 
   return (
     <div className="flex h-full min-h-0 flex-col overflow-y-auto px-3 py-3">
-      <h1 className="flex items-center gap-2 text-[17px] font-semibold text-ink">
+      <h1 className="flex items-center gap-2 text-lg font-semibold text-ink">
         <WorkflowIcon className="h-[18px] w-[18px] text-accent-text" /> Workflows
       </h1>
 
       {live.length > 0 && (
         <section aria-label="Running now" className="mt-4">
-          <h2 className="pb-1 text-[11px] font-medium tracking-wide text-ink-faint uppercase">Running now</h2>
+          <h2 className="pb-1 text-sm font-medium text-ink-muted">Running now</h2>
           <ul className="space-y-1.5">
             {live.map((r) => (
               <li key={r.id}>
                 <button type="button" onClick={() => openRun(r.id)} className="flex w-full items-center gap-2 rounded-xl border border-accent-edge bg-accent-soft/40 px-3 py-2.5 text-left hover:bg-accent-soft/60">
                   <span className="h-2 w-2 shrink-0 rounded-full bg-accent" aria-hidden />
-                  <span className="min-w-0 flex-1 truncate text-[14px] text-ink">{r.workflowName}</span>
+                  <span className="min-w-0 flex-1 truncate text-base text-ink">{r.workflowName}</span>
                   <span className="shrink-0 text-xs text-accent-text">{STATUS[r.status]}</span>
                 </button>
               </li>
@@ -102,16 +101,16 @@ export function CompactWorkflows() {
       )}
 
       <section aria-label="Your workflows" className="mt-4">
-        <h2 className="pb-1 text-[11px] font-medium tracking-wide text-ink-faint uppercase">Your workflows</h2>
+        <h2 className="pb-1 text-sm font-medium text-ink-muted">Your workflows</h2>
         {loaded && list.length === 0 ? (
-          <p className="text-[13px] text-ink-muted">None yet. Make one in the full view.</p>
+          <p className="text-sm text-ink-muted">None yet. Make one in the full view.</p>
         ) : (
           <ul className="space-y-1.5">
             {list.map((w) => (
               <li key={w.id} className="flex items-center gap-2 rounded-xl border border-edge bg-field/50 px-3 py-2">
                 <span className="min-w-0 flex-1">
-                  <span className="block truncate text-[14px] text-ink">{w.name}</span>
-                  <span className="block truncate text-xs text-ink-faint">{w.lastRun ? `${STATUS[w.lastRun.status]}, ${when(w.lastRun.at)}` : 'Not run yet'}</span>
+                  <span className="block truncate text-base text-ink">{w.name}</span>
+                  <span className="block truncate text-xs text-ink-faint">{w.lastRun ? `${STATUS[w.lastRun.status]}, ${shortWhen(w.lastRun.at)}` : 'Not run yet'}</span>
                 </span>
                 <Button variant="secondary" aria-label={`Run ${w.name}`} onClick={() => void ask(w.id, w.name)}>
                   <Play className="h-3.5 w-3.5" /> Run
@@ -124,14 +123,14 @@ export function CompactWorkflows() {
 
       {finished.length > 0 && (
         <section aria-label="Recent runs" className="mt-4">
-          <h2 className="pb-1 text-[11px] font-medium tracking-wide text-ink-faint uppercase">Recent runs</h2>
+          <h2 className="pb-1 text-sm font-medium text-ink-muted">Recent runs</h2>
           <ul>
             {finished.map((r) => (
               <li key={r.id}>
                 <button type="button" onClick={() => openRun(r.id)} className="flex w-full items-center gap-2 rounded-lg px-2.5 py-2 text-left hover:bg-hover">
-                  <span className="min-w-0 flex-1 truncate text-[13.5px] text-ink">{r.workflowName}</span>
+                  <span className="min-w-0 flex-1 truncate text-base text-ink">{r.workflowName}</span>
                   <span className="shrink-0 text-xs text-ink-faint">
-                    {STATUS[r.status]}, {when(r.finishedAt ?? r.startedAt)}
+                    {STATUS[r.status]}, {shortWhen(r.finishedAt ?? r.startedAt)}
                   </span>
                 </button>
               </li>

@@ -49,7 +49,7 @@ function Node({ k, v, depth, open }: { k: string | null; v: unknown; depth: numb
             <Node key={key} k={key} v={child} depth={depth + 1} open={open} />
           ))}
           {entries.length > shown && (
-            <button type="button" onClick={() => setShown(shown + PAGE * 5)} className="py-1 pl-5 text-[12.5px] text-accent-text hover:underline">
+            <button type="button" onClick={() => setShown(shown + PAGE * 5)} className="py-1 pl-5 text-sm text-accent-text hover:underline">
               Show {Math.min(PAGE * 5, entries.length - shown)} more of {entries.length - shown}
             </button>
           )}
@@ -87,7 +87,7 @@ export default function JsonView({ file, data }: ViewProps) {
     )
   }
   return (
-    <div className="min-h-screen bg-panel font-mono text-[12.5px] leading-[1.65] text-ink">
+    <div className="min-h-screen bg-panel font-mono text-sm leading-[1.65] text-ink">
       <Bar>
         <Btn onClick={() => setAll(all > 0 ? -all - 1 : all - 1)}>Open or close all</Btn>
         <Btn onClick={() => setRaw(true)}>Show the text</Btn>

@@ -290,6 +290,17 @@ export function localPath(text: string): string | null {
   return null
 }
 
+export const bytesOf = (s: string): number => new TextEncoder().encode(s).length
+
+/** As much of the beginning as fits in so many bytes, up to the end of a line when there is one near. */
+export function firstBytes(text: string, most: number): string {
+  const all = new TextEncoder().encode(text)
+  if (all.length <= most) return text
+  const part = new TextDecoder().decode(all.subarray(0, most)).replace(/\uFFFD+$/, '')
+  const line = part.lastIndexOf('\n')
+  return (line > part.length * 0.9 ? part.slice(0, line) : part).trimEnd()
+}
+
 /**
  * The address a tool was given, or null when it is not one: a full address, or something that is plainly a site (example.com). A phrase
  * to search for is not an address, and is refused so the assistant says what it means.

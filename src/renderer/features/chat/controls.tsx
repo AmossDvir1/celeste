@@ -37,15 +37,15 @@ export interface Prefs {
 
 // Small, quiet controls under the text box. The model and effort controls join into one segmented pill.
 const control =
-  'inline-flex h-[30px] items-center text-[13px] text-ink-soft transition-colors hover:bg-raised-2 hover:text-ink ' +
+  'inline-flex h-[30px] items-center text-sm text-ink-soft transition-colors hover:bg-raised-2 hover:text-ink ' +
   'data-[state=open]:bg-raised-2 data-[state=open]:text-ink'
-const pill = `${control} gap-1.5 rounded-lg border border-edge-strong bg-pill px-2.5`
+const pill = `${control} gap-1.5 rounded-lg bg-pill px-2.5`
 const chevron = 'h-3.5 w-3.5 text-ink-faint'
 
 /** Model and thinking effort, side by side: effort belongs to the model, so they share one outline. */
 export function ModelControls({ prefs, onPrefs, compact = false, only }: { prefs: Prefs; onPrefs: (p: Partial<Prefs>) => void; compact?: boolean; /** Only this vendor's models: a session that has begun keeps its vendor. */ only?: VendorId }) {
   return (
-    <div className="inline-flex rounded-lg border border-edge-strong bg-pill">
+    <div className="inline-flex rounded-lg bg-pill">
       <ModelPicker prefs={prefs} onPrefs={onPrefs} compact={compact} only={only} />
       <span className="my-1.5 w-px bg-edge-strong" aria-hidden />
       <EffortPopover prefs={prefs} onPrefs={onPrefs} />
@@ -204,7 +204,7 @@ export function ApprovalPicker({
             return (
               <Menu.RadioItem key={o.value} value={o.value} description={o.description} disabled={tooLoose} title={tooLoose ? `A helper cannot be looser than the chat that started it (${ceiling}).` : undefined}>
                 {o.label}
-                {o.value === 'auto' && !ceiling && <span className="ml-1.5 text-[10.5px] text-ink-faint">default</span>}
+                {o.value === 'auto' && !ceiling && <span className="ml-1.5 text-xs text-ink-faint">default</span>}
               </Menu.RadioItem>
             )
           })}
@@ -244,7 +244,7 @@ function EffortPopover({
       </Tip>
       <Popover.Content className="w-[320px]">
         <div className="flex items-center justify-between">
-          <span className="text-sm font-medium text-ink">Thinking effort</span>
+          <span className="text-base font-medium text-ink">Thinking effort</span>
           <span className="rounded-full bg-accent-soft px-2 py-0.5 text-xs font-medium text-accent-text">
             {disabled ? 'Automatic' : EFFORT_LABEL[efforts[idx]]}
           </span>
@@ -273,7 +273,7 @@ function EffortPopover({
             This model has no effort setting. It decides how much to think on its own.
           </p>
         ) : (
-          <div className="mt-2 flex justify-between text-[11px] text-ink-faint">
+          <div className="mt-2 flex justify-between text-xs text-ink-faint">
             {efforts.map((e: Effort) => (
               <span key={e} className={cn(e === efforts[idx] && 'text-ink')}>
                 {EFFORT_LABEL[e]}
@@ -287,7 +287,7 @@ function EffortPopover({
             <button
               type="button"
               onClick={() => setRight('tools')}
-              className="flex w-full items-center gap-2.5 rounded-lg px-2 py-2 text-sm text-ink hover:bg-hover"
+              className="flex w-full items-center gap-2.5 rounded-lg px-2 py-2 text-base text-ink hover:bg-hover"
             >
               <Plug className="h-4 w-4 text-ink-muted" />
               Tools &amp; Integrations

@@ -1,6 +1,6 @@
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
 import { fromB64, type PhoneTalk } from './phone'
-import { HoldToTalk, loudness, type TalkState } from './phone-talk'
+import { CANCELLED, HoldToTalk, loudness, SLIDE, type TalkState } from './phone-talk'
 import { VOICE_LIMITS, VOICE_TEXT } from './voice'
 
 let talk: HoldToTalk
@@ -51,6 +51,62 @@ const speak = async (ms: number) => {
   }
 }
 const bytes = (list: PhoneTalk[]) => list.reduce((n, p) => n + fromB64(p.sound).byteLength, 0)
+
+describe('Sliding off the button', () => {
+  it('up or down takes back what was said: the computer is told, and nothing else goes out', async () => {
+    for (const way of [-SLIDE.away - 1, SLIDE.away + 1]) {
+      sent = []
+      await hold()
+      await speak(1000)
+      talk.slide(way / 2)
+      expect(state()).toEqual({ kind: 'on', slow: false })
+      talk.slide(way)
+      expect(state()).toEqual({ kind: 'on', slow: false, away: true })
+      talk.letGo()
+      expect(state()).toEqual({ kind: 'off', tip: CANCELLED })
+      expect(hears).toBeNull()
+      await after(500)
+      expect(pieces().at(-1)).toMatchObject({ sound: '', end: 'dropped' })
+      expect(pieces().filter((p) => p.end === 'said')).toEqual([])
+    }
+  })
+
+  it('back on the button it goes on, with all that was said meanwhile', async () => {
+    await hold()
+    await speak(400)
+    talk.slide(-80)
+    await speak(400)
+    // A finger is never quite still: near the border it does not go back and forth.
+    talk.slide(-50)
+    expect(state()).toMatchObject({ away: true })
+    talk.slide(-10)
+    expect(state()).toEqual({ kind: 'on', slow: false })
+    await speak(400)
+    talk.letGo()
+    await after(500)
+    expect(pieces().at(-1)?.end).toBe('said')
+    expect(bytes(pieces())).toBe(1200 * 32)
+  })
+
+  it('also before the microphone is open, and on a slow line', async () => {
+    talk.hold(null)
+    talk.slide(90)
+    expect(state()).toEqual({ kind: 'opening', away: true })
+    opens.ok()
+    await after(0)
+    expect(state()).toEqual({ kind: 'on', slow: false, away: true })
+    answers = null
+    await speak(3000)
+    expect(state()).toEqual({ kind: 'on', slow: true, away: true })
+    talk.letGo()
+    expect(state()).toEqual({ kind: 'off', tip: CANCELLED })
+    // Nobody holds it any more.
+    talk.slide(200)
+    expect(state()).toEqual({ kind: 'off', tip: CANCELLED })
+    talk.cancel()
+    expect(states.filter((s) => s.kind === 'off')).toHaveLength(1)
+  })
+})
 
 describe('Hold to talk', () => {
   it('sends what is said while it is held, in pieces with their place, and closes the microphone', async () => {
@@ -228,6 +284,22 @@ describe('Hold to talk', () => {
     expect(pieces().at(-1)).toEqual({ id: pieces()[0]?.id, n: sent.length - 1, sound: '', end: 'dropped' })
     talk.drop()
     expect(state()).toEqual({ kind: 'off', why: 'Stopped.' })
+  })
+
+  it('counts the last seconds in which they can go on', async () => {
+    await hold()
+    await speak(VOICE_LIMITS.maxTalkMs - VOICE_LIMITS.talkEndsMs - 1000)
+    expect(state()).toEqual({ kind: 'on', slow: false })
+    await speak(1500)
+    expect(state()).toEqual({ kind: 'on', slow: false, left: 20 })
+    await speak(5000)
+    expect(state()).toMatchObject({ kind: 'on', left: 15 })
+    // Also while they slide off it and back.
+    talk.slide(90)
+    expect(state()).toMatchObject({ away: true, left: 15 })
+    talk.slide(0)
+    await speak(14_000)
+    expect(state()).toEqual({ kind: 'on', slow: false, left: 1 })
   })
 
   it('ends by itself after the longest time, as at the computer', async () => {

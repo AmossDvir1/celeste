@@ -212,7 +212,7 @@ function Viewer({ title, html, onClose }: { title: string; html: string; onClose
         <button type="button" className="iconbtn" aria-label="Close the picture" onClick={onClose}>
           <X size={22} />
         </button>
-        <h1 className="h-l" style={{ fontSize: 16, flex: 1 }}>
+        <h1 className="h-l" style={{ fontSize: 'var(--fs-lg)', flex: 1 }}>
           {title}
         </h1>
         <button type="button" className="iconbtn" aria-label="Zoom out" disabled={zoom <= ZOOM_MIN} onClick={() => zoomAt(stepZoom(zoomRef.current, -1), centre())}>

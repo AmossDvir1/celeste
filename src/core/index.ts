@@ -1,6 +1,6 @@
 // The Core process: database, sessions and the assistant. Started by the main process as a utility process,
 // so a slow or crashing agent can never freeze or take down the window.
-import { existsSync, mkdirSync, readFileSync } from 'node:fs'
+import { existsSync, mkdirSync, readFileSync, rmSync } from 'node:fs'
 import { homedir, hostname, userInfo } from 'node:os'
 import { join } from 'node:path'
 import type { MessagePortMain } from 'electron'
@@ -48,6 +48,8 @@ import { DesktopControl } from './desktop/control'
 import { MainDesktopHost } from './desktop/main-host'
 import { VOICE_TEXT } from '@shared/voice'
 import { VoiceService } from './voice/service'
+import { VoiceTimes } from './voice/times'
+import { VoiceWords } from './voice/words'
 import { MainBrowserHost } from './browser/main-host'
 import { BrowserTools } from './browser/tools'
 import { WebTools } from './web/tools'
@@ -454,6 +456,11 @@ async function start(): Promise<void> {
   scheduler.start()
   // The workflows the person allowed the assistant to run are tools of Celeste's own tool server.
   // The assistant's use of the mouse and keyboard is off until switched on in Settings, and always asks first on a card of Celeste's own.
+  const voiceTimes = new VoiceTimes(join(dataDir, 'voice-times.jsonl'))
+  // Only for whoever works on Celeste. The app that people install never writes down what they say, and takes away what was written here before.
+  const wordsFile = join(dataDir, 'voice-words.jsonl')
+  const voiceWords = process.env['CELESTE_DEV'] === '1' ? new VoiceWords(wordsFile) : null
+  if (!voiceWords) rmSync(wordsFile, { force: true })
   const desktopControl = new DesktopControl({
     enabled: () => db.settings().desktopControl === true,
     host: desktopHost,
@@ -468,6 +475,7 @@ async function start(): Promise<void> {
       return (service as SessionService).requestTimed(sessionId, { kind: 'other', ...request })
     },
     never: () => (db.settings().desktopNeverApps as string[] | undefined) ?? [],
+    times: (time) => voiceTimes.add(time),
     logGrant: (entry) => db.setSetting('desktopGrants', [...((db.settings().desktopGrants as unknown[] | undefined) ?? []), entry].slice(-20)),
     pendingApprovals: (sessionId) => (service as SessionService).pendingApprovals(sessionId),
     question: (sessionId) => (service as SessionService).waiting(sessionId),
@@ -490,6 +498,11 @@ async function start(): Promise<void> {
       return { how: voiceHow, aloud: voiceAloud }
     },
     setTalk: ({ how, aloud }) => push({ type: 'settings', settings: (service as SessionService).api['settings.patch']({ ...(how ? { voiceHow: how } : {}), ...(aloud === undefined ? {} : { voiceAloud: aloud }) }) }),
+    known: () => (service as SessionService).api['settings.get']().voiceKnows,
+    keep: (voiceKnows) => push({ type: 'settings', settings: (service as SessionService).api['settings.patch']({ voiceKnows }) }),
+    times: (time) => voiceTimes.add(time),
+    ...(voiceWords ? { words: (said) => voiceWords.add(said) } : {}),
+    web: { enabled: () => db.settings().browserTools !== false, search: (words) => browserHost.search(words), read: (url) => browserHost.read(url) },
     changed: (now) => {
       push({ type: 'voice', now })
       phoneRef?.tellRemote((phone) => voice.remote.now(phone))
@@ -520,7 +533,8 @@ async function start(): Promise<void> {
         if (db.getSession(id) && (service as SessionService).isBusy(id)) (service as SessionService).stop(id)
       },
       drop: (id) => (service as SessionService).api['sessions.remove'](id),
-      lastAnswer: (id) => (service as SessionService).lastAnswer(id)
+      lastAnswer: (id) => (service as SessionService).lastAnswer(id),
+      answers: (id) => (service as SessionService).answersIn(id)
     },
     ...(/^ws:\/\/127\.0\.0\.1:\d+\//.test(standIn) ? { url: standIn } : {})
   })

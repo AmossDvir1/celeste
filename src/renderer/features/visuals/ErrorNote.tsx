@@ -18,11 +18,11 @@ export function ErrorNote({ kind, error, source }: { kind: VisualKind; error: st
   const left = MAX_RETRIES - (chat ? retriesOf(chat.id, hash) : MAX_RETRIES)
   return (
     <div role="group" aria-label={`The ${NAME[kind]} could not be drawn`} className="my-3 max-w-[760px] rounded-xl border border-edge bg-raised/50 p-3.5">
-      <div className="flex items-start gap-2.5 text-[14px] text-ink">
+      <div className="flex items-start gap-2.5 text-base text-ink">
         <CircleAlert className="mt-0.5 h-[18px] w-[18px] shrink-0 text-ink-muted" />
         <div className="min-w-0 flex-1">
           <div className="font-medium">Couldn’t draw this {NAME[kind]}</div>
-          <div className="mt-1 text-[13px] text-ink-muted">
+          <div className="mt-1 text-sm text-ink-muted">
             {chat && left > 0 ? 'The assistant can be asked to fix it.' : left <= 0 && chat ? 'It was sent back twice and still did not work.' : ''}
           </div>
           <div className="mt-2.5 flex flex-wrap items-center gap-2">
@@ -40,10 +40,10 @@ export function ErrorNote({ kind, error, source }: { kind: VisualKind; error: st
               </Button>
             )}
           </div>
-          <details className="mt-2 text-[12.5px] text-ink-muted">
+          <details className="mt-2 text-sm text-ink-muted">
             <summary className="cursor-pointer select-none hover:text-ink">Show source</summary>
             <div className="selectable mt-1.5 text-ink-faint">{error}</div>
-            <pre className="selectable mt-1.5 max-h-[240px] overflow-auto rounded-lg bg-field p-2.5 font-mono text-[12px] leading-[1.55] whitespace-pre-wrap text-ink">{source}</pre>
+            <pre className="selectable mt-1.5 max-h-[240px] overflow-auto rounded-lg bg-field p-2.5 font-mono text-xs leading-[1.55] whitespace-pre-wrap text-ink">{source}</pre>
           </details>
         </div>
       </div>

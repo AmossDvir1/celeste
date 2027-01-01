@@ -6,6 +6,7 @@ import { DESKTOP_SLIDER, describeDuration } from '@shared/desktop'
 import type { PhoneMethod, PhoneRemote, PhoneRemoteAnswer, PhoneRemoteAsk, PhoneRemoteInfo } from '@shared/phone'
 import { moodOf, type Star } from '@shared/star'
 import { VOICE_LIMITS, VOICE_TEXT, describeVoice, windowChoices, type VoiceQuestion } from '@shared/voice'
+import { timeText } from '@shared/when'
 import { AddButton } from '../AddMenu'
 import { Chips, pastedFiles, useAttachments } from '../Attach'
 import { controlHere, stopHere } from '../here'
@@ -614,7 +615,7 @@ function Running({ now, watch, asked, online, onStop }: { now: PhoneRemote; watc
       )}
       <div className="rm-where">
         <span>{now.whole ? 'Whole computer' : now.where}</span>
-        {until > 0 && <span>· {until > DESKTOP_SLIDER.max * 60_000 + 60_000 ? 'until you stop it' : `until ${new Date(Date.now() + until).toLocaleTimeString([], { hour: 'numeric', minute: '2-digit' })}`}</span>}
+        {until > 0 && <span>· {until > DESKTOP_SLIDER.max * 60_000 + 60_000 ? 'until you stop it' : `until ${timeText(Date.now() + until)}`}</span>}
       </div>
       {!big && now.task && <Task task={now.task} said={line} />}
       <div className="rm-says" aria-live="polite">

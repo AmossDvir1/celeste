@@ -13,7 +13,10 @@ import android.graphics.drawable.RippleDrawable;
 import android.os.SystemClock;
 import android.text.InputFilter;
 import android.text.InputType;
+import android.text.SpannableString;
+import android.text.Spanned;
 import android.text.TextUtils;
+import android.text.style.RelativeSizeSpan;
 import android.view.ContextThemeWrapper;
 import android.view.Gravity;
 import android.view.HapticFeedbackConstants;
@@ -37,7 +40,9 @@ import org.json.JSONObject;
  */
 @SuppressLint({"ViewConstructor", "ClickableViewAccessibility"})
 final class HerePill extends LinearLayout {
-    private static final int PINK = 0xFFF5487F, FAINT = 0xFFA9ADC4;
+    private static final int PINK = 0xFFF5487F, FAINT = 0xFFA9ADC4, RED = 0xFFC62828;
+    /** So far up or down the finger slides to take back what was said, and so near it has to come again to go on (src/shared/phone-talk.ts, SLIDE). */
+    private static final int AWAY = 56, BACK = 40;
     private final float dp;
     private final WindowManager wm;
     /** Their finger is on it now. */
@@ -45,12 +50,18 @@ final class HerePill extends LinearLayout {
     private final Star star;
     private final LinearLayout talk, asks, writes;
     private final TextView talkText, line;
-    private final ImageView write;
+    private final ImageView write, mic;
     private final EditText field;
     /** Which question the Yes and the No belong to, and since when they are there: a press this soon was meant for something else. */
     private String question = "";
     private long askedAt;
     private boolean on;
+    private String mood = "";
+    /** Where the finger went down on Talk, and whether it is off it now: letting go there takes it back. */
+    private float talkFrom;
+    private boolean away;
+    /** They can talk for so many seconds more. 0: that is not near. */
+    private int left;
     private final Runnable hides = () -> say("");
 
     HerePill(Context service, WindowManager wm) {
@@ -69,26 +80,45 @@ final class HerePill extends LinearLayout {
 
         LinearLayout row = new LinearLayout(getContext());
         row.setGravity(Gravity.CENTER_VERTICAL);
+        // Talk moves a little with the finger.
+        row.setClipChildren(false);
+        setClipChildren(false);
+        setClipToPadding(false);
         star = new Star(getContext());
         row.addView(star, new LayoutParams(px(42), px(44)));
 
         talk = new LinearLayout(getContext());
         talk.setGravity(Gravity.CENTER);
-        ImageView mic = new ImageView(getContext());
+        mic = new ImageView(getContext());
         mic.setImageResource(R.drawable.ic_here_mic);
         talk.addView(mic, new LayoutParams(px(20), px(20)));
         talkText = text(15, Color.WHITE);
         talkText.setText("Hold to talk");
         talkText.setPaddingRelative(px(8), 0, 0, 0);
-        talkText.setSingleLine(true);
+        talkText.setMaxLines(2);
+        talkText.setEllipsize(TextUtils.TruncateAt.END);
+        talkText.setLineSpacing(0, 0.95f);
         talk.addView(talkText);
         talk.setContentDescription("Hold to talk");
         talk.setOnTouchListener((v, e) -> {
             switch (e.getActionMasked()) {
-                case MotionEvent.ACTION_DOWN: Here.tell("hold", null); return true;
-                case MotionEvent.ACTION_UP: Here.tell("letGo", null); return true;
-                case MotionEvent.ACTION_CANCEL: Here.tell("drop", null); return true;
-                default: return true;
+                case MotionEvent.ACTION_DOWN:
+                    talkFrom = e.getRawY();
+                    Here.tell("hold", null);
+                    return true;
+                case MotionEvent.ACTION_MOVE:
+                    slides(e.getRawY() - talkFrom);
+                    return true;
+                case MotionEvent.ACTION_UP:
+                    Here.tell(away ? "cancel" : "letGo", null);
+                    slides(0);
+                    return true;
+                case MotionEvent.ACTION_CANCEL:
+                    Here.tell("drop", null);
+                    slides(0);
+                    return true;
+                default:
+                    return true;
             }
         });
         LayoutParams wide = new LayoutParams(0, px(44), 1);
@@ -166,9 +196,10 @@ final class HerePill extends LinearLayout {
 
     /** `text`: what stands under the buttons, for `ms` milliseconds or, with 0, until something else does. `question`: Yes and No belong to that one. */
     void show(JSONObject o) {
-        String mood = o.optString("mood");
+        mood = o.optString("mood");
         boolean listens = "listens".equals(mood);
-        talkText.setText(listens ? "Listening…" : "opens".equals(mood) ? "One moment…" : "Hold to talk");
+        left = o.optInt("left");
+        label();
         if (listens != on) {
             listens(listens);
             // They need not look.
@@ -187,6 +218,28 @@ final class HerePill extends LinearLayout {
         if (ms > 0) postDelayed(hides, ms);
     }
 
+    /** The finger is so far from where it went down on Talk. The button follows it a little, and the bar stays where it is. */
+    private void slides(float way) {
+        talk.setTranslationY(Math.max(-px(6), Math.min(px(6), way / 6)));
+        boolean is = Math.abs(way) > px(away ? BACK : AWAY);
+        if (is == away) return;
+        away = is;
+        performHapticFeedback(HapticFeedbackConstants.CLOCK_TICK);
+        mic.setImageResource(is ? R.drawable.ic_here_bin : R.drawable.ic_here_mic);
+        listens(on);
+        label();
+    }
+
+    private void label() {
+        if (away) talkText.setText("Let go to cancel");
+        else if (!"listens".equals(mood)) talkText.setText("opens".equals(mood) ? "One moment…" : "Hold to talk");
+        else {
+            SpannableString s = new SpannableString("Listening…\n" + (left > 0 ? left + (left == 1 ? " second" : " seconds") + " left" : "Slide up or down to cancel"));
+            s.setSpan(new RelativeSizeSpan(0.68f), 11, s.length(), Spanned.SPAN_EXCLUSIVE_EXCLUSIVE);
+            talkText.setText(s);
+        }
+    }
+
     void loud(float level) {
         star.loud(level);
     }
@@ -199,7 +252,7 @@ final class HerePill extends LinearLayout {
 
     private void listens(boolean is) {
         on = is;
-        GradientDrawable g = new GradientDrawable(GradientDrawable.Orientation.LEFT_RIGHT, is ? new int[]{PINK, 0xFFA04BD8} : new int[]{0x33FFFFFF, 0x26FFFFFF});
+        GradientDrawable g = new GradientDrawable(GradientDrawable.Orientation.LEFT_RIGHT, away ? new int[]{RED, RED} : is ? new int[]{PINK, 0xFFA04BD8} : new int[]{0x33FFFFFF, 0x26FFFFFF});
         g.setCornerRadius(px(22));
         talk.setBackground(g);
     }

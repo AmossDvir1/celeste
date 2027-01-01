@@ -1,7 +1,8 @@
 import { useEffect, useMemo, useState } from 'react'
 import { Ban, Play } from 'lucide-react'
 import { foldRun } from '@shared/workflow-run'
-import { formatDuration, formatTime } from '@/lib/format'
+import { whenText } from '@shared/when'
+import { formatDuration } from '@/lib/format'
 import { PanelCard } from '@/components/PanelCard'
 import { Badge, Button, Spinner } from '@/components/ui'
 import { useRuns } from '@/stores/runs'
@@ -38,7 +39,7 @@ export function RunPanel({ runId, onClose, onRunAgain }: { runId: string; onClos
   if (!run) {
     return (
       <PanelCard title="Run" onClose={onClose} className="h-full w-[400px] shrink-0" bodyClassName="p-4">
-        <p role="status" className="flex items-center gap-2 text-[13px] text-ink-muted">
+        <p role="status" className="flex items-center gap-2 text-sm text-ink-muted">
           <Spinner className="h-3.5 w-3.5" /> Opening the run…
         </p>
       </PanelCard>
@@ -63,12 +64,12 @@ export function RunPanel({ runId, onClose, onRunAgain }: { runId: string; onClos
     >
       <div className="flex flex-wrap items-center gap-2">
         <Badge tone={STATUS_TONE[summary.status]}>{STATUS_TEXT[summary.status]}</Badge>
-        <span className="text-[12.5px] text-ink-muted">
-          Version {summary.version} · started by {WHO[summary.startedBy]} at {formatTime(summary.startedAt)} · {formatDuration(Math.max(0, end - summary.startedAt))}
+        <span className="text-sm text-ink-muted">
+          Version {summary.version} · started by {WHO[summary.startedBy]}, {whenText(summary.startedAt)} · {formatDuration(Math.max(0, end - summary.startedAt))}
         </span>
       </div>
       {Object.keys(summary.inputs).length > 0 && (
-        <p className="text-[12.5px] text-ink-muted">
+        <p className="text-sm text-ink-muted">
           {Object.entries(summary.inputs)
             .map(([k, v]) => `${k}: ${String(v)}`)
             .join(' · ')}
@@ -79,13 +80,13 @@ export function RunPanel({ runId, onClose, onRunAgain }: { runId: string; onClos
       <StepRows steps={steps} view={view} open={open} onToggle={(id) => setOpen({ ...open, [id]: !open[id] })} focusNode={focusNode} />
 
       {view.finished === 'completed' && (
-        <section aria-label="Result" className="rounded-xl border border-success/30 bg-success/5 p-3.5">
-          <div className="text-[13px] font-medium text-ink">Result</div>
-          <pre className="selectable mt-1.5 max-h-56 overflow-auto font-mono text-[12.5px] leading-[1.6] break-words whitespace-pre-wrap text-ink-muted">{view.output || '(nothing)'}</pre>
+        <section aria-label="Result" className="rounded-xl bg-success/5 p-3.5">
+          <div className="text-sm font-medium text-ink">Result</div>
+          <pre className="selectable mt-1.5 max-h-56 overflow-auto font-mono text-sm leading-[1.6] break-words whitespace-pre-wrap text-ink-muted">{view.output || '(nothing)'}</pre>
         </section>
       )}
       {view.finished === 'failed' && (
-        <p role="alert" className="rounded-xl border border-danger/30 bg-danger/5 p-3.5 text-[13px] text-danger">
+        <p role="alert" className="rounded-xl bg-danger/5 p-3.5 text-sm text-danger">
           {view.error}
         </p>
       )}

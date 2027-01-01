@@ -3,11 +3,13 @@ import type { DesktopBarState, NamedThing, WindowInfo } from '@shared/desktop'
 import type { AttachmentInfo } from '@shared/agent'
 import { fromB64, toB64, type PhoneRemoteAsk, type PhoneTalk, type PhoneVoicePush } from '@shared/phone'
 import { VOICE_LIMITS, VOICE_TEXT, type EarHow, type VoiceAsk, type VoiceAnswer, type VoiceHelper, type VoiceNow, type VoiceQuestion, type VoiceTalk } from '@shared/voice'
+import type { DeviceAsk, DeviceFacts } from '@shared/voice-device'
 import type { CreateSessionInput } from '@shared/api'
 import { DesktopControl, type DesktopHost } from '../desktop/control'
 import { startGemini, type StandInGemini, type StandInOptions, type Step } from '../testing/gemini-live'
 import { StandInPhone } from '../testing/phone-screen'
 import { VoiceService, type VoiceChats, type VoicePhones, type VoiceServiceDeps } from './service'
+import type { WebLook } from '../web/look'
 
 // Everything in Core together: the start, the real connection to a stand-in for Google, the rules, and the desktop control the presses go through.
 // Only the computer itself is stood in for.
@@ -53,6 +55,8 @@ class Computer {
       this.things = [{ id: 1, name: `Search in ${id}`, x: 5, y: 5, field: true as const }, { id: 2, name: 'Play', x: 5, y: 50 }]
       return { ok: true as const, window: 9, title: id, app: id.toLowerCase(), ...(same ? { same: true as const } : {}) }
     },
+    arrange: async (how: string, program = '') => (this.pressed.push(`${how} ${program}`), { ok: true as const, app: program }),
+    device: async (ask: DeviceAsk): Promise<DeviceFacts | null> => (this.pressed.push(`device ${ask.what}${'to' in ask ? ` ${ask.to}` : ''}`), { percent: 80, charging: false, volume: 'to' in ask && typeof ask.to === 'number' ? ask.to : 50 }),
     openAddress: async (url: string) => (this.opened.push(url), (this.front = 'msedge'), { ok: true as const, window: 10, title: url, app: 'msedge' }),
     elements: async () => ({ ok: true as const, window: 'x', items: [] }),
     screenshot: async () => ({ mime: 'image/jpeg' as const, data: 'AAAA', width: 1500, height: 844 }),
@@ -119,6 +123,7 @@ class Chats implements VoiceChats {
   stop = (id: string) => void this.stopped.push(id)
   drop = (id: string) => void this.dropped.push(id)
   lastAnswer = () => this.answer
+  answers: () => string[] = () => []
 }
 
 let google: StandInGemini | undefined
@@ -127,6 +132,9 @@ let now: VoiceNow[]
 let computer: Computer
 let desktop: DesktopControl
 let changes: boolean[]
+/** What is remembered about the person, and the list of times. */
+let known: { what: string; is: string }[]
+let times: object[]
 let key: string | null
 let talk: VoiceTalk
 /** The question that waits in the chat of a big task, and what was answered. */
@@ -137,6 +145,8 @@ let spoken: ({ phone: string } & PhoneVoicePush)[]
 /** The switch in Settings, whether the computer is locked, and who does the big tasks of a phone. */
 let allowed: boolean
 let locked: boolean
+/** Celeste's own hidden browser. */
+let web: WebLook | undefined
 let who: { helper: VoiceHelper; vendor: string } | null
 /** The phones that can be controlled themselves. */
 let phones: VoicePhones | undefined
@@ -149,6 +159,8 @@ async function setUp(steps: Step[] | Partial<StandInOptions> = [], never: string
   google = await startGemini({ key: KEY, ...(Array.isArray(steps) ? { steps: () => steps } : steps) })
   talk = { how: 'free', aloud: true, ...how }
   computer = new Computer()
+  known = []
+  times = []
   changes = []
   now = []
   chats = new Chats()
@@ -177,11 +189,12 @@ async function setUp(steps: Step[] | Partial<StandInOptions> = [], never: string
     now.push(n)
     if (changes.at(-1) !== n.on) changes.push(n.on)
   }
-  return new VoiceService({ desktop, host: { ...computer.host, locked: async () => locked }, helper: async () => who, chats, ...(phones ? { phones } : {}), never: () => never, key: async () => key, talk: () => talk, setTalk: (patch) => void Object.assign(talk, patch), limits, changed, speak: (phone, piece) => void spoken.push({ phone, ...piece }), clock: () => 'noon', url: google.url })
+  return new VoiceService({ web, known: () => known, keep: (list) => (known = list), times: (t) => times.push(t), desktop, host: { ...computer.host, locked: async () => locked }, helper: async () => who, chats, ...(phones ? { phones } : {}), never: () => never, key: async () => key, talk: () => talk, setTalk: (patch) => void Object.assign(talk, patch), limits, changed, speak: (phone, piece) => void spoken.push({ phone, ...piece }), clock: () => 'noon', url: google.url })
 }
 afterEach(async () => {
   for (let i = 0; i < 2; i++) desktop.stop('The test is over.')
   phones = undefined
+  web = undefined
   await google?.stop()
 })
 const window = { kind: 'window', windowId: 7 } as const
@@ -380,6 +393,21 @@ describe('a big task', () => {
     await sleep(20)
     expect(desktop.active()).toBe(false)
     expect(voice.api['voice.now']()).toMatchObject({ on: false })
+  })
+
+  it('keeps what they told it about themself, and tells the next one, but nothing that they did not say', async () => {
+    const voice = await setUp()
+    chats.answers = () => ['Dana Example']
+    await voice.api['voice.begin'](big())
+    expect(chats.begun[0]?.extra).not.toContain('about themself before')
+    const r = await desktop.call('chat-1', 'desktop_release_control', { said: 'Sent.', remember: [{ what: 'me', is: 'Dana Example' }, { what: 'my boss', is: '0505550199' }] })
+    expect(r.text).toMatch(/“me” is kept for the next time\. “my boss” was not kept/)
+    expect(known).toEqual([{ what: 'me', is: 'Dana Example' }])
+    voice.idle('chat-1', turn)
+    voice.hear({ what: 'write', value: 'send me that too' })
+    await until(() => chats.begun.length === 2)
+    expect(chats.begun[1]?.extra).toContain('“me” is “Dana Example”')
+    expect(times).toMatchObject([{ kind: 'task', where: 'computer', by: 'done' }])
   })
 
   it('that is finished leaves the bar there, for the next one in the same chat', async () => {
@@ -1700,6 +1728,25 @@ describe('quick things on the whole computer, and big ones beside them', () => {
     expect(google?.conversations[0]?.results[0]?.text).toContain('Opened Spotify.')
     // Getting ready costs nothing, and nobody sees it.
     expect(chats.prepared).toEqual(['chat-1'])
+  }, 15_000)
+
+  it('a question about the web is looked up out of sight, and the answer is only said; the switch turns that off at once', async () => {
+    let on = true
+    const asked: string[] = []
+    web = { enabled: () => on, search: async (words) => (asked.push(words), { by: 'bing', results: [{ title: 'Museum', url: 'https://example.com', text: 'Open from 9 to 17.' }] }), read: async (url) => ({ url, title: '', text: '', links: [] }) }
+    const voice = await setUp(does({ museum: [{ call: 'search_web', args: { question: 'museum hours', page: '' } }, { talk: 0, say: 'From 9 to 17.' }] }), [], { how: 'write' }, quickly)
+    await voice.api['voice.begin'](both())
+    voice.api['voice.say']('when does the museum open')
+    await until(() => computer.voice()?.kind === 'done')
+    expect(asked).toEqual(['museum hours'])
+    expect(google?.conversations[0]?.results[0]?.text).toContain('Open from 9 to 17.')
+    expect(computer.voice()).toMatchObject({ said: 'From 9 to 17.' })
+    expect([computer.opened, computer.pressed, chats.begun]).toEqual([[], [], []])
+    on = false
+    voice.api['voice.say']('and when does the other museum open')
+    await until(() => (google?.conversations.flatMap((c) => c.results).length ?? 0) === 2)
+    expect(google?.conversations.flatMap((c) => c.results).at(-1)?.text).toContain('switched off in Celeste')
+    expect(asked).toHaveLength(1)
   }, 15_000)
 
   it('the window is read while they write, so nobody waits for it, and the click needs no second look', async () => {

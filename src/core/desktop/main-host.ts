@@ -1,5 +1,6 @@
-import type { DesktopAction, DesktopBarState, DesktopResult, DesktopShot, ElementsResult, FindResult, Inspection, NamesResult, OpenResult, ProgramResult, ResolveResult, WindowInfo } from '@shared/desktop'
+import type { DesktopAction, DesktopBarState, DesktopResult, DesktopShot, ElementsResult, FindResult, Inspection, NamesResult, OpenResult, ProgramResult, ResolveResult, WindowHow, WindowInfo } from '@shared/desktop'
 import type { EarHow } from '@shared/voice'
+import type { DeviceAsk, DeviceFacts } from '@shared/voice-device'
 import type { VoiceEar } from '../voice/service'
 import type { DesktopHost } from './control'
 
@@ -49,6 +50,14 @@ export class MainDesktopHost implements DesktopHost, VoiceEar {
     return this.call<DesktopShot>('screenshot')
   }
 
+  async mark(): Promise<void> {
+    await this.call('mark')
+  }
+
+  settle(mostMs: number): Promise<{ ms: number; still: boolean }> {
+    return this.call('settle', { mostMs })
+  }
+
   act(action: DesktopAction): Promise<DesktopResult> {
     return this.call<DesktopResult>('act', action, 30_000)
   }
@@ -78,8 +87,12 @@ export class MainDesktopHost implements DesktopHost, VoiceEar {
   }
 
   /** The first time, Windows is asked for all that is installed, which can take a slow computer a while. */
-  program(name: string, other = false): Promise<ProgramResult> {
-    return this.call<ProgramResult>('program', { name, ...(other ? { other } : {}) }, 50_000)
+  program(name: string, other = false, of?: string[]): Promise<ProgramResult> {
+    return this.call<ProgramResult>('program', { name, ...(other ? { other } : {}), ...(of ? { of } : {}) }, 50_000)
+  }
+
+  arrange(how: WindowHow, program = ''): Promise<{ ok: true; app: string; same?: true } | { ok: false; reason: string }> {
+    return this.call('arrange', { how, ...(program ? { program } : {}) })
   }
 
   open(id: string): Promise<OpenResult> {
@@ -88,6 +101,10 @@ export class MainDesktopHost implements DesktopHost, VoiceEar {
 
   openAddress(url: string): Promise<OpenResult> {
     return this.call<OpenResult>('openAddress', { url }, 30_000)
+  }
+
+  device(ask: DeviceAsk): Promise<DeviceFacts | null> {
+    return this.call<DeviceFacts | null>('device', ask)
   }
 
   names(begins: boolean, light = false): Promise<NamesResult> {

@@ -6,6 +6,7 @@
 //
 // It MOVES THE REAL MOUSE for about a minute. Leave the mouse and keyboard alone while it runs.
 import { spawn } from 'node:child_process'
+import { createServer } from 'node:http'
 import { existsSync, mkdirSync, mkdtempSync, rmSync, writeFileSync } from 'node:fs'
 import { tmpdir } from 'node:os'
 import { join } from 'node:path'
@@ -53,6 +54,12 @@ const ANSWERS = {
   'no sound, and sound again': [{ call: 'press_keys', args: { keys: 'mute', times: 2 } }],
   'the first window': [{ call: 'open', args: { program: 'Voice control target' } }],
   'a program that nobody has': [{ call: 'open', args: { program: 'Qwertzuiop' } }, { talk: 0, say: 'I cannot find that one.' }],
+  'music out of the way': [{ call: 'press_keys', args: { keys: 'win+d' } }, { call: 'window', args: { how: 'minimize', program: 'Music room' } }],
+  'as large as it goes': [{ call: 'window', args: { how: 'maximize' } }],
+  'as it was before': [{ call: 'window', args: { how: 'restore', program: '' } }],
+  // Gemini knows an address, and there is a program of that name.
+  'Bring Musicroom to the front': [{ call: 'open', args: { site: 'musicroom.example.com' } }],
+  'when does the museum open': [{ call: 'search_web', args: { question: 'city museum hours', page: '' } }, { talk: 0, say: 'From nine to five.' }],
   'which ones are the newest': [{ talk: 0, say: 'Those of May.' }],
   // Only the name on the button, as the owner's request went wrong: it is told the whole names, and then it says which.
   'close the tab Cherries': [{ click: ['Close tab'] }, { click: ['Close tab (of “Cherries”)'] }],
@@ -87,6 +94,16 @@ const script = (r) => {
 }
 const results = () => JSON.parse(seen.at(-1) ?? '[]').flatMap((m) => (Array.isArray(m.content) ? m.content : [])).filter((c) => c.type === 'tool_result').map((c) => JSON.stringify(c.content).slice(0, 700))
 
+// A search page of our own, for what is looked up out of sight.
+const web = { url: '', asked: [], server: null }
+const startWeb = () =>
+  new Promise((ready) => {
+    web.server = createServer((req, res) => {
+      web.asked.push(req.url)
+      res.writeHead(200, { 'content-type': 'text/html' }).end('<main><article data-testid="result"><a data-testid="result-title-a" href="https://museum.example/hours">Opening hours</a><div data-result="snippet">Open from nine to five.</div></article></main>')
+    }).listen(0, '127.0.0.1', () => ((web.url = `http://127.0.0.1:${web.server.address().port}`), ready()))
+  })
+
 const times = []
 let google
 let stub
@@ -97,9 +114,10 @@ let edge
 try {
   stub = await startStub(script)
   google = await startGemini({ key: KEY, steps })
+  await startWeb()
   const program = join(profile, 'gemini.cjs')
   writeFileSync(program, 'process.exit(1)\n')
-  const env = { ...stub.env, CELESTE_GEMINI_LIVE_URL: google.url, CELESTE_GEMINI_PROGRAM: program, CELESTE_GEMINI_BASE_URL: 'http://127.0.0.1:9' }
+  const env = { ...stub.env, CELESTE_WEB_STAND_IN: web.url, CELESTE_GEMINI_LIVE_URL: google.url, CELESTE_GEMINI_PROGRAM: program, CELESTE_GEMINI_BASE_URL: 'http://127.0.0.1:9' }
   const targetAt = (title, x, y) => electron.launch({ args: [join(import.meta.dirname, 'lib', 'voice-target.cjs')], env: { ...process.env, TARGET_TITLE: title, TARGET_X: String(x), TARGET_Y: String(y) } })
   app = await launch({ width: 1040, height: 700, theme: null, profile, env, chromiumArgs: ['--use-fake-device-for-media-stream', '--mute-audio'], entry: process.env.CELESTE_ENTRY || undefined, copilotKnowsNoOne: true })
   const { page } = app
@@ -208,7 +226,7 @@ try {
 
   if (ONLY !== 'tabs') {
     phase('Quick things, whatever is in front')
-    bringToFront(target.hwnd)
+    await until(() => bringToFront(target.hwnd), 3000)
     await sleep(200)
     check('a button in the window in front is clicked', await ask('a button', 'the mail, please', target, 'Mail'), [await target.log(), await star.line(), frontName()])
     await says(/^Done/)
@@ -225,7 +243,33 @@ try {
     await until(async () => (await music.page.evaluate(() => window.keys.filter((k) => k === 'AudioVolumeMute').length)) === 2, 5000)
     check('the key for the sound is pressed as often as was asked', (await says(/^Done: Mute/i)) !== false && (await music.page.evaluate(() => window.keys.filter((k) => k === 'AudioVolumeMute').length)) === 2, [await star.line(), await music.page.evaluate(() => window.keys)])
     await call('voice.say', 'a program that nobody has')
-    check('one that is not there is said, and nothing ends', (await says(/^I cannot find that one\.$/)) && (await call('voice.now')).on, await star.line())
+    check('one that is not there is said, and nothing ends', (await says(/^(I cannot find that one\.|“Qwertzuiop” could not be opened\.)$/)) && (await call('voice.now')).on, await star.line())
+
+    phase('One window')
+    const is = (t) => t.evaluate(({ BrowserWindow }) => ((w) => (w.isMinimized() ? 'small' : w.isMaximized() ? 'large' : 'normal'))(BrowserWindow.getAllWindows()[0]))
+    const how = async () => [await is(first), await is(second)]
+    const gotBack = () => google.conversations.flatMap((x) => x.results).map((r) => r.text ?? '')
+    /** Says it, and gives how long it took until the windows were like that. */
+    const arrange = async (label, words, wants) => {
+      const from = Date.now()
+      void call('voice.say', words)
+      const ok = await until(async () => same(await how(), wants), 10_000)
+      times.push([label, ok ? Date.now() - from : null])
+      return ok && (await says(/^Done/))
+    }
+    check('one window is made small and the other stays, also when Gemini wants the keys that hide everything', (await arrange('one window made small, after keys that were refused', 'music out of the way', ['normal', 'small'])) && gotBack().some((r) => /hides every window/.test(r)), [await how(), await star.line(), gotBack().slice(-3)])
+    check('the bar says so', /minimized Music room/i.test(await star.line()), await star.line())
+    check('a program comes to the front when Gemini gives the address of that name, and no browser opens', (await arrange('a program that Gemini took for a site', 'Bring Musicroom to the front', ['normal', 'normal'])) && (await until(() => front() === music.hwnd, 3000)), [await how(), frontName(), await star.line(), gotBack().slice(-2)])
+    check('the one in front is made large', await arrange('the window in front made large', 'as large as it goes', ['normal', 'large']), [await how(), await star.line()])
+    check('and as it was', await arrange('as it was', 'as it was before', ['normal', 'normal']), [await how(), await star.line()])
+
+    phase('A question about the web')
+    const from = Date.now()
+    const [was, looked] = [front(), web.asked.length]
+    await call('voice.say', 'when does the museum open')
+    check('is looked up out of sight, and answered', (await says(/^From nine to five\.$/, 15_000)) && web.asked.length > looked && gotBack().some((r) => /Opening hours\s+https:\/\/museum\.example\/hours/.test(r)), [await star.line(), web.asked, gotBack().slice(-1)])
+    times.push(['an answer from the web', Date.now() - from])
+    check('and nothing else came to the front', front() === was, frontName())
 
     phase('A big task beside them')
     does = [[tool('desktop_do', { doing: 'Reading your notes', steps: [{ do: 'click', name: 'Library' }] })]]
@@ -258,7 +302,7 @@ try {
     await sleep(500)
 
     phase('It is finished while something else is being done')
-    bringToFront(music.hwnd)
+    await until(() => bringToFront(music.hwnd), 3000)
     await sleep(300)
     const before = google.conversations.flatMap((x) => x.questions).length
     void call('voice.say', 'slowly now')
@@ -267,7 +311,7 @@ try {
     check('the bar says that it is ready, with its own words', await until(async () => (await c.locator('#chip').getAttribute('class'))?.includes('done') && /All three notes are read\./.test(await c.locator('#doing').textContent()), 8000), await c.locator('body').innerText())
     writeFileSync(join(out, 'voice-both-ready.png'), await c.screenshot())
     const questions = () => google.conversations.flatMap((x) => x.questions).slice(before).map((q) => q.text ?? '')
-    check('what was asked for is done to its end', await until(async () => (await music.log()).at(-1) === 'Library' && /^Done/.test(await star.line()), 12_000), [await music.log(), await star.line()])
+    check('what was asked for is done to its end', await until(async () => (await music.log()).at(-1) === 'Library' && /^Done/.test(await star.line()), 12_000), [await music.log(), await star.line(), frontName()])
     const told = await until(() => questions().findIndex((q) => q.startsWith('[Tell the person')) + 1, 12_000)
     check('only then it is told aloud, as something that was asked for before', told > 1 && /The task “read all my notes” is finished\. The assistant says: “All three notes are read\.”/.test(questions()[told - 1]), questions().map((q) => q.slice(-160)))
     check('and it goes away by itself', await until(async () => !(await chipShown()), 25_000))
@@ -285,7 +329,7 @@ try {
     }, { x: cross.x + cross.width / 2, y: cross.y + cross.height / 2 })
     await clickAt(at)
     check('its cross stops only the big task', (await until(async () => ['stopped', undefined].includes((await call('voice.now')).task?.over ?? ((await call('voice.now')).task ? 'going' : undefined)), 5000)) && (await call('voice.now')).on, await call('voice.now'))
-    bringToFront(music.hwnd)
+    await until(() => bringToFront(music.hwnd), 3000)
     await sleep(300)
     check('and what is asked for is still done', await ask('a button, after a stopped task', 'home', music, 'Home'), [await music.log(), await star.line()])
     await star.press('#stop')
@@ -303,6 +347,7 @@ try {
   await Promise.all([first?.close().catch(() => undefined), second?.close().catch(() => undefined), app?.close().catch(() => undefined)])
   if (edge && edge.exitCode === null) edge.kill()
   await google?.stop().catch(() => undefined)
+  web.server?.close()
   await stub?.stop().catch(() => undefined)
   for (let i = 0; i < 20; i++) {
     try {

@@ -160,8 +160,8 @@ export function DropZone({
             <span className="flex h-14 w-14 items-center justify-center rounded-full bg-accent-soft text-accent-text">
               <Paperclip className="h-6 w-6" />
             </span>
-            <div className="text-lg font-medium text-ink">{over === 'project' ? 'Drop to add as context' : 'Drop files to attach'}</div>
-            <div className="text-sm text-ink-muted">{over === 'project' ? 'The agent is given what is in them with your message' : 'Hover an image afterwards to preview it'}</div>
+            <div className="text-xl font-medium text-ink">{over === 'project' ? 'Drop to add as context' : 'Drop files to attach'}</div>
+            <div className="text-base text-ink-muted">{over === 'project' ? 'The agent is given what is in them with your message' : 'Hover an image afterwards to preview it'}</div>
           </div>
         </div>
       )}
@@ -192,12 +192,12 @@ export function AttachmentChip({ a, onRemove }: { a: AttachmentInfo; onRemove?: 
       ) : (
         <span className="flex h-10 w-10 shrink-0 flex-col items-center justify-center rounded-md bg-accent-soft text-accent-text">
           <FileText className="h-4 w-4" />
-          <span className="text-[8px] leading-none font-semibold">{extension(a.name)}</span>
+          <span className="text-xs leading-none font-semibold">{extension(a.name)}</span>
         </span>
       )}
       <span className="flex min-w-0 flex-col text-left leading-tight">
-        <span className="truncate text-[13px] text-ink">{a.name}</span>
-        <span className="truncate text-[11px] text-ink-faint">{describe(a)}</span>
+        <span className="truncate text-sm text-ink">{a.name}</span>
+        <span className="truncate text-xs text-ink-faint">{describe(a)}</span>
       </span>
     </>
   )

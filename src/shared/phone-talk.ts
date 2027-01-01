@@ -21,9 +21,10 @@ const LOOK_MS = 250
 export type TalkState =
   /** `tip`: how it is done. `why`: what went wrong. */
   | { kind: 'off'; tip?: string; why?: string }
-  /** The button is down, and the microphone is not open yet. */
-  | { kind: 'opening' }
-  | { kind: 'on'; slow: boolean }
+  /** The button is down, and the microphone is not open yet. `away`: their finger has slid off, and letting go now takes it back. */
+  | { kind: 'opening'; away?: true }
+  /** `left`: they can talk for so many seconds more. Only near the end. */
+  | { kind: 'on'; slow: boolean; away?: true; left?: number }
   /** They have let go, and the last of it is on its way. */
   | { kind: 'sending'; slow: boolean }
 
@@ -47,12 +48,16 @@ interface Press {
   down: number
   since: number
   held: boolean
+  away: boolean
   over: boolean
   /** When each piece that is not answered yet went out. */
   waits: Set<{ at: number }>
 }
 
 const HOLD = 'Hold the button while you talk.'
+export const CANCELLED = 'Cancelled. Nothing was done with it.'
+/** So far up or down, in the points of a screen, their finger slides to take back what they say, and so near it has to come again to go on after all. */
+export const SLIDE = { away: 56, back: 40 } as const
 /** On some phones the microphone needs a moment. Whoever talked into that must not think that they did it wrong. */
 const NOT_YET = 'The microphone was still opening. Hold the button, and talk when it listens.'
 
@@ -68,7 +73,7 @@ export class HoldToTalk {
   /** The button goes down. `asked`: the question that is on the screen now. */
   hold(asked: string | null): void {
     if (this.now) return
-    const p: Press = (this.now = { id: crypto.randomUUID(), asked, n: 0, sound: [], bytes: 0, down: Date.now(), since: 0, held: true, over: false, waits: new Set() })
+    const p: Press = (this.now = { id: crypto.randomUUID(), asked, n: 0, sound: [], bytes: 0, down: Date.now(), since: 0, held: true, away: false, over: false, waits: new Set() })
     this.last = p
     this.show({ kind: 'opening' })
     this.hands.open((sound) => this.hears(p, sound)).then(
@@ -76,7 +81,7 @@ export class HoldToTalk {
         if (this.now !== p) return
         p.since = Date.now()
         this.looks = setInterval(() => this.look(p), LOOK_MS)
-        this.show({ kind: 'on', slow: false })
+        this.show({ kind: 'on', slow: false, ...(p.away ? { away: true } : {}) })
       },
       // Android can take longer for its no than they hold the button, and puts a screen of its own in front for a moment, which ends the press.
       // They hear it all the same, unless they talk again by now.
@@ -89,6 +94,7 @@ export class HoldToTalk {
     const p = this.now
     if (!p?.held) return
     p.held = false
+    if (p.away) return this.cancel()
     // Also the first time, when Android asks whether Celeste may use the microphone: nobody holds a button through that. What opens now is closed at once.
     if (!p.since || Date.now() - p.since < VOICE_LIMITS.tapMs) return this.off({ tip: Date.now() - p.down < VOICE_LIMITS.tapMs ? HOLD : NOT_YET })
     setTimeout(() => {
@@ -100,11 +106,32 @@ export class HoldToTalk {
     }, TAIL_MS)
   }
 
+  /** Their finger is so far above or below where it went down. */
+  slide(way: number): void {
+    const p = this.now
+    const { state } = this
+    if (!p?.held || (state.kind !== 'on' && state.kind !== 'opening')) return
+    const away = Math.abs(way) > (p.away ? SLIDE.back : SLIDE.away)
+    if (away === p.away) return
+    p.away = away
+    const { away: _was, ...rest } = state
+    this.show(away ? { ...rest, away } : rest)
+  }
+
+  /** They take it back. */
+  cancel(): void {
+    this.drops({ tip: CANCELLED })
+  }
+
   /** What they said so far counts as not said. */
   drop(why?: string): void {
+    this.drops(why ? { why } : {})
+  }
+
+  private drops(how: { tip?: string; why?: string }): void {
     const p = this.now
     if (!p) return
-    this.off(why ? { why } : {})
+    this.off(how)
     // If this does not arrive either, the computer finds out by itself.
     if (p.n) this.hands.send({ id: p.id, n: p.n, sound: '', end: 'dropped' }).catch(() => undefined)
   }
@@ -144,7 +171,11 @@ export class HoldToTalk {
     // The computer takes it for lost by now, too.
     if (late >= VOICE_LIMITS.talkLostMs) return this.drop(VOICE_TEXT.slowLine)
     const slow = late >= SLOW_MS
-    if ((this.state.kind === 'on' || this.state.kind === 'sending') && this.state.slow !== slow) this.show({ ...this.state, slow })
+    const { state } = this
+    const rest = p.since + VOICE_LIMITS.maxTalkMs - Date.now()
+    const left = state.kind === 'on' && rest <= VOICE_LIMITS.talkEndsMs ? Math.max(1, Math.ceil(rest / 1000)) : undefined
+    if (state.kind === 'on' && (state.slow !== slow || state.left !== left)) this.show({ ...state, slow, ...(left ? { left } : {}) })
+    else if (state.kind === 'sending' && state.slow !== slow) this.show({ ...state, slow })
   }
 
   private off(how: { tip?: string; why?: string }): void {

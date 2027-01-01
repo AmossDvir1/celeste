@@ -116,10 +116,7 @@ function ModelSheet({
       <div className="scrim" onClick={close} />
       <div className="sheet tall" role="dialog" aria-label="Choose a model">
         <div className="handle" />
-        <div className="overline" style={{ fontSize: 10 }}>
-          Model
-        </div>
-        <h1 className="h-l" style={{ fontSize: 20, margin: '2px 0 4px' }}>
+        <h1 className="h-l" style={{ fontSize: 'var(--fs-xl)', margin: '2px 0 4px' }}>
           {only ? `${VENDOR_NAME[only]} models` : 'Choose a model'}
         </h1>
         <div className="mlist">

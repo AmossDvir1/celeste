@@ -1,6 +1,7 @@
 import { useEffect, useMemo, useState } from 'react'
 import { CalendarClock, ChevronRight, ShieldQuestion } from 'lucide-react'
 import { DEFAULT_GRACE_SEC, DEFAULT_WAIT_LIMIT_SEC, describeSpec, type NotifyWhen, type SchedulePreview, type ScheduleSummary } from '@shared/schedule'
+import { twelveHours, whenText } from '@shared/when'
 import { checkInputs, type InputDef } from '@shared/workflow'
 import { Field, SelectField } from '@/components/form'
 import { Modal } from '@/components/Dialog'
@@ -9,7 +10,7 @@ import { cn } from '@/lib/cn'
 import { useSchedules } from '@/stores/schedules'
 import { FolderField, InputFields, answersFrom, initialAnswers } from './RunFields'
 import { ActionList } from './RunParts'
-import { KINDS, KIND_LABEL, LATE_CHOICES, NOTIFY_CHOICES, WAIT_CHOICES, atWords, emptyForm, formFromSpec, specFromForm, withValue, type WhenForm } from './scheduleForm'
+import { KINDS, KIND_LABEL, LATE_CHOICES, NOTIFY_CHOICES, WAIT_CHOICES, emptyForm, formFromSpec, specFromForm, withValue, type WhenForm } from './scheduleForm'
 
 const DAYS = [
   { day: 1, short: 'Mon', long: 'Monday' },
@@ -33,10 +34,10 @@ const computerZone = (): string => {
 export function ScheduleCard({ preview, spec, name }: { preview: SchedulePreview; spec: string; name: string }) {
   return (
     <section role="group" aria-label="What this schedule will do" className="rounded-xl border border-accent-edge bg-accent-soft/50 p-4">
-      <div className="flex items-center gap-2 text-[14px] font-medium text-ink">
+      <div className="flex items-center gap-2 text-base font-medium text-ink">
         <ShieldQuestion className="h-[18px] w-[18px] shrink-0 text-accent-text" /> {spec}, Celeste will do this for “{name}”, without asking again.
       </div>
-      {preview.actions.length > 0 ? <ActionList actions={preview.actions} /> : <p className="mt-2 text-[13px] text-ink-muted">This workflow has nothing to do yet.</p>}
+      {preview.actions.length > 0 ? <ActionList actions={preview.actions} /> : <p className="mt-2 text-sm text-ink-muted">This workflow has nothing to do yet.</p>}
       {preview.agentSteps > 0 && (
         <p className="mt-2.5 text-xs text-ink-muted">
           {preview.agentSteps === 1 ? '1 assistant step' : `${preview.agentSteps} assistant steps`} in every run, which spend your assistant allowance while nobody is watching.
@@ -80,7 +81,7 @@ export function ScheduleDialog({ workflowId, name, inputs, existing, onClose }: 
   }, [])
 
   const spec = useMemo(() => specFromForm(when), [when])
-  const words = spec ? describeSpec(spec, zone) : ''
+  const words = spec ? describeSpec(spec, zone, twelveHours()) : ''
 
   // What a run would do and when the next ones are: asked of Core as the person types, once they stop for a moment.
   useEffect(() => {
@@ -134,8 +135,8 @@ export function ScheduleDialog({ workflowId, name, inputs, existing, onClose }: 
           void go()
         }}
       >
-        {existing?.pausedReason === 'edited' && <p className="rounded-lg border border-warning/35 bg-warning/10 px-3 py-2 text-[13px] text-ink">The workflow changed since you approved this. Look at what it will do now, and approve it again.</p>}
-        {existing?.pausedReason === 'failures' && <p className="rounded-lg border border-warning/35 bg-warning/10 px-3 py-2 text-[13px] text-ink">This was switched off because it failed 3 times in a row. Saving it switches it on again.</p>}
+        {existing?.pausedReason === 'edited' && <p className="rounded-lg border border-warning/35 bg-warning/10 px-3 py-2 text-sm text-ink">The workflow changed since you approved this. Look at what it will do now, and approve it again.</p>}
+        {existing?.pausedReason === 'failures' && <p className="rounded-lg border border-warning/35 bg-warning/10 px-3 py-2 text-sm text-ink">This was switched off because it failed 3 times in a row. Saving it switches it on again.</p>}
 
         <Field label="When">
           {(id) => (
@@ -185,7 +186,7 @@ export function ScheduleDialog({ workflowId, name, inputs, existing, onClose }: 
                   aria-pressed={on}
                   aria-label={d.long}
                   onClick={() => set({ days: on ? when.days.filter((x) => x !== d.day) : [...when.days, d.day] })}
-                  className={cn('h-9 min-w-12 rounded-lg border px-2.5 text-[13px] font-medium transition-colors', on ? 'border-accent-edge bg-accent-soft text-accent-text' : 'border-edge bg-field text-ink-muted hover:text-ink')}
+                  className={cn('h-9 min-w-12 rounded-lg border px-2.5 text-sm font-medium transition-colors', on ? 'border-accent-edge bg-accent-soft text-accent-text' : 'border-edge bg-field text-ink-muted hover:text-ink')}
                 >
                   {d.short}
                 </button>
@@ -211,7 +212,7 @@ export function ScheduleDialog({ workflowId, name, inputs, existing, onClose }: 
         <FolderField folder={folder} onChange={setFolder} />
 
         <div>
-          <button type="button" aria-expanded={more} onClick={() => setMore(!more)} className="flex items-center gap-1.5 text-[13px] text-ink-muted hover:text-ink">
+          <button type="button" aria-expanded={more} onClick={() => setMore(!more)} className="flex items-center gap-1.5 text-sm text-ink-muted hover:text-ink">
             <ChevronRight className={cn('h-4 w-4 transition-transform', more && 'rotate-90')} /> More choices
           </button>
           {more && (
@@ -254,17 +255,17 @@ export function ScheduleDialog({ workflowId, name, inputs, existing, onClose }: 
         </div>
 
         {seen && seen.next.length > 0 && problems.length === 0 && (
-          <p className="text-[13px] text-ink-muted">
-            <span className="text-ink">Next:</span> {seen.next.slice(0, 3).map(atWords).join(', then ')}
+          <p className="text-sm text-ink-muted">
+            <span className="text-ink">Next:</span> {seen.next.slice(0, 3).map((at) => whenText(at)).join(', then ')}
           </p>
         )}
         {looking && !seen && (
-          <p role="status" className="flex items-center gap-2 text-[13px] text-ink-muted">
+          <p role="status" className="flex items-center gap-2 text-sm text-ink-muted">
             <Spinner className="h-3.5 w-3.5" /> Working out what it will do…
           </p>
         )}
         {problems.length > 0 && (
-          <ul role="alert" className="space-y-1 text-[13px] text-danger">
+          <ul role="alert" className="space-y-1 text-sm text-danger">
             {problems.map((p) => (
               <li key={p}>{p}</li>
             ))}
@@ -273,7 +274,7 @@ export function ScheduleDialog({ workflowId, name, inputs, existing, onClose }: 
         {seen && problems.length === 0 && <ScheduleCard preview={seen} spec={words} name={name} />}
 
         {problem && (
-          <p role="alert" className="text-[13px] text-danger">
+          <p role="alert" className="text-sm text-danger">
             {problem}
           </p>
         )}

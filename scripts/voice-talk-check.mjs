@@ -75,8 +75,14 @@ async function track() {
 
 // --- what Google understands, and what Gemini does about it ---
 const KEY = 'a-key-for-the-check-1234'
-/** What the next voices are understood as, in turn. */
+/** What the next voices are understood as, in turn. When they go on after a pause it hears the same from the beginning, and that is still the same sentence. */
 let words = []
+let half = { sound: Buffer.alloc(0), word: '' }
+const hears = (sound) => {
+  const goesOn = half.sound.length > 0 && sound.length > half.sound.length && sound.subarray(0, half.sound.length).equals(half.sound)
+  half = { sound, word: goesOn ? half.word : (words.shift() ?? '') }
+  return half.word
+}
 const BIG = 'look through my notes and write one like them'
 const ANSWERS = {
   'turn off dark mode': [{ click: ['Settings', 'Display', 'turn off Dark mode'] }, { talk: 0, say: 'Dark mode is off now.', sound: 1500 }],
@@ -138,7 +144,7 @@ let letGo = () => undefined
 try {
   await nobodyIsHere()
   stub = await startStub(script)
-  google = await startGemini({ key: KEY, steps, hears: () => words.shift() ?? '', refuses: (_n, model) => (usedUp && model === 'gemini-live-1' ? QUOTA : undefined) })
+  google = await startGemini({ key: KEY, steps, hears, refuses: (_n, model) => (usedUp && model === 'gemini-live-1' ? QUOTA : undefined) })
   const program = join(profile, 'gemini.cjs')
   writeFileSync(program, 'process.exit(1)\n')
   const microphone = await track()
@@ -287,6 +293,14 @@ try {
     check('no letter reached the window, and no space', /^(?:(?:Control|Shift|Alt|Unidentified) ?)*$/.test(got), got)
     await star.press('#stop')
     check('after Stop there is no microphone, and Google’s line is closed', (await until(async () => (await ear('1')) === undefined)) && (await until(() => google.conversations.every((c) => c.closed !== null))))
+    // The list of times: only numbers, and nothing of what was said, pressed or read.
+    const kept = readFileSync(join(profile, 'voice-times.jsonl'), 'utf8')
+    const times = kept.trim().split('\n').map((l) => JSON.parse(l))
+    const spoken = times.filter((t) => t.kind === 'quick' && t.by === 'said')
+    console.log(`      ${times.map((t) => `${t.by} ${t.early ? 'early ' : ''}answer ${t.answer} press ${t.press} end ${t.end}`).join(' | ')}`)
+    check('Gemini was asked before it was sure that they had finished', spoken.filter((t) => t.early || t.again).length === 3, spoken)
+    check('and once more when they went on after a comma, with all of it', spoken.some((t) => t.again === 1) && voices().some((q) => /They had not finished yet/.test(q.told.join())), spoken)
+    check('how long it took is written down, without a word of it', spoken.length >= 4 && !/mail|dark|back|home|settings/i.test(kept), kept)
     await call('voice.talk', { how: 'free' })
     await celesteIsAway(app.app, true)
     await sleep(6500)

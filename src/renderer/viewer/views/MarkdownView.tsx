@@ -31,7 +31,7 @@ export default function MarkdownView({ file, data }: ViewProps) {
     )
   }
   return (
-    <div className="min-h-screen bg-panel text-[15px] text-ink-soft">
+    <div className="min-h-screen bg-panel text-lg text-ink-soft">
       <Bar>
         <span>{sizeLabel(file.size)}</span>
         {headings.length > 1 && (
@@ -45,7 +45,7 @@ export default function MarkdownView({ file, data }: ViewProps) {
       </Bar>
       {cut && <Note>Only the first 5 megabytes of this {sizeLabel(file.size)} file are shown.</Note>}
       {contents && headings.length > 1 && !wide && (
-        <nav aria-label="Contents" className="max-h-56 overflow-y-auto border-b border-edge bg-field/50 px-5 py-3 text-[13px]">
+        <nav aria-label="Contents" className="max-h-56 overflow-y-auto border-b border-edge bg-field/50 px-5 py-3 text-sm">
           <ul className="space-y-1">
             {headings.map((h) => (
               <li key={h.id} style={{ paddingLeft: `${(h.level - 1) * 12}px` }}>
@@ -59,7 +59,7 @@ export default function MarkdownView({ file, data }: ViewProps) {
       )}
       <div className={cn('mx-auto flex max-w-[1100px] gap-8 px-6 py-6', !(contents && wide && headings.length > 1) && 'max-w-[780px]')}>
         {contents && wide && headings.length > 1 && (
-          <nav aria-label="Contents" className="sticky top-16 max-h-[calc(100vh-5rem)] w-56 shrink-0 self-start overflow-y-auto text-[13px]">
+          <nav aria-label="Contents" className="sticky top-16 max-h-[calc(100vh-5rem)] w-56 shrink-0 self-start overflow-y-auto text-sm">
             <ul className="space-y-1">
               {headings.map((h) => (
                 <li key={h.id} style={{ paddingLeft: `${(h.level - 1) * 12}px` }}>

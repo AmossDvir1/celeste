@@ -21,7 +21,7 @@ export function BuildDialog({ onClose }: { onClose: () => void }) {
   return (
     <Modal open onOpenChange={(next) => !next && !building && onClose()} title="Build with AI" className="w-[min(540px,calc(100vw-48px))]">
       <div className="space-y-3 px-6 pt-2 pb-5">
-        <p className="text-[13px] text-ink-muted">Describe what the workflow should do. An assistant drafts the steps; you look them over and change what you like before anything is saved or run.</p>
+        <p className="text-sm text-ink-muted">Describe what the workflow should do. An assistant drafts the steps, and nothing is saved or run before you have checked them.</p>
         <TextArea
           autoFocus
           rows={6}
@@ -32,13 +32,13 @@ export function BuildDialog({ onClose }: { onClose: () => void }) {
           onChange={(e) => setText(e.target.value)}
         />
         {noVendor && (
-          <p role="alert" className="text-[13px] text-warning">
+          <p role="alert" className="text-sm text-warning">
             Connect an AI vendor first, in Settings.
           </p>
         )}
         <div className="flex items-center justify-end gap-2">
           {building && (
-            <span role="status" className="mr-auto flex items-center gap-2 text-[13px] text-ink-muted">
+            <span role="status" className="mr-auto flex items-center gap-2 text-sm text-ink-muted">
               <Spinner className="h-3.5 w-3.5" /> Drafting… this can take a minute.
             </span>
           )}

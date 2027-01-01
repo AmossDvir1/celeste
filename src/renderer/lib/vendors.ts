@@ -10,10 +10,8 @@ export interface VendorMeta {
   name: string
   /** Group label in the model menu. Anthropic asks for "Claude Agent" in dropdowns. */
   menuLabel: string
+  /** For a vendor that is not connected yet: what it needs, and what is billed. */
   blurb: string
-  /** What Connect does, in plain words, for the card. */
-  connectHint: string
-  billedTo: string
   /** The words on the main part of the Connect button. OpenAI asks for "Continue with ChatGPT" in its own wording. */
   connectLabel?: string
   /**
@@ -34,18 +32,14 @@ export const VENDORS: Record<VendorId, VendorMeta> = {
     id: 'copilot',
     name: 'GitHub Copilot',
     menuLabel: 'GitHub Copilot',
-    blurb: 'Free and paid Copilot plans, including Business and Enterprise.',
-    connectHint: 'Opens GitHub in your browser to authorize.',
-    billedTo: 'Your Copilot plan',
+    blurb: 'Uses your Copilot plan, free or paid. You sign in on GitHub.',
     available: true
   },
   claude: {
     id: 'claude',
     name: 'Claude Agent',
     menuLabel: 'Claude Agent',
-    blurb: 'Anthropic’s agent, billed as API usage on your Claude Console account.',
-    connectHint: 'Opens the Claude Console in your browser to authorize.',
-    billedTo: 'Your Claude Console account',
+    blurb: 'Billed as API usage on your Claude Console account. You sign in there.',
     keyHint: 'Paste an API key',
     keyBilledTo: 'Your Claude Console account',
     available: true
@@ -55,8 +49,6 @@ export const VENDORS: Record<VendorId, VendorMeta> = {
     name: 'OpenAI Codex',
     menuLabel: 'OpenAI',
     blurb: 'Use your ChatGPT plan, or an OpenAI API key.',
-    connectHint: 'Continue with ChatGPT in your browser.',
-    billedTo: 'Your ChatGPT plan',
     connectLabel: 'Continue with ChatGPT',
     keyHint: 'Paste an API key',
     keyBilledTo: 'Your OpenAI API account',
@@ -66,9 +58,7 @@ export const VENDORS: Record<VendorId, VendorMeta> = {
     id: 'gemini',
     name: 'Google Gemini',
     menuLabel: 'Google Gemini',
-    blurb: 'Gemini through an API key from Google AI Studio, which has a free tier.',
-    connectHint: 'Opens Google AI Studio, where you create a key and paste it here.',
-    billedTo: 'Your Gemini API account',
+    blurb: 'Uses an API key from Google AI Studio, which has a free tier.',
     connectLabel: 'Get a free key',
     keyUrl: 'https://aistudio.google.com/apikey',
     keyHint: 'I already have a key',

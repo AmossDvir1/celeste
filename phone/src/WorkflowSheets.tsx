@@ -55,10 +55,7 @@ export function StartSheet({ workflow, onClose, onStarted }: { workflow: PhoneWo
     <Sheet label={`Start ${workflow.name}`} onClose={onClose}>
       {(close) => (
         <>
-          <div className="overline" style={{ fontSize: 10 }}>
-            Workflow
-          </div>
-          <h1 className="h-l" style={{ fontSize: 20, margin: '2px 0 4px' }}>
+          <h1 className="h-l" style={{ fontSize: 'var(--fs-xl)', margin: '2px 0 4px' }}>
             {workflow.name}
           </h1>
           {workflow.description && <p className="small muted" style={{ margin: '0 0 10px' }}>{workflow.description}</p>}
@@ -164,10 +161,7 @@ export function RunSheet({ runId, onClose }: { runId: string; onClose: () => voi
     <Sheet label={run?.workflowName ?? 'Workflow run'} onClose={onClose}>
       {(close) => (
         <>
-          <div className="overline" style={{ fontSize: 10 }}>
-            Workflow run
-          </div>
-          <h1 className="h-l" style={{ fontSize: 20, margin: '2px 0 8px', display: 'flex', alignItems: 'center', gap: 8 }}>
+          <h1 className="h-l" style={{ fontSize: 'var(--fs-xl)', margin: '2px 0 8px', display: 'flex', alignItems: 'center', gap: 8 }}>
             <Workflow size={20} /> {run?.workflowName ?? 'Workflow'}
           </h1>
           {waiting === undefined ? (

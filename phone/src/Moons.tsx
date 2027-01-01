@@ -4,6 +4,7 @@ import { Check, CheckCheck, ChevronDown, ChevronRight, CircleAlert, MessageSquar
 import type { Effort, VendorId } from '@shared/agent'
 import { MOON_PATTERN_ORDER, PATTERNS, moonName, otherSeat, type Finding, type MoonPattern, type MoonsInfo, type Seat } from '@shared/moons'
 import type { PhoneModelChoice } from '@shared/phone'
+import { timeText } from '@shared/when'
 import { endedText } from '@/features/moons/ended'
 import { seatLook, useMoonTheme, type SeatLook } from '@/features/moons/look'
 import { MoonMark } from '@/features/moons/MoonMark'
@@ -88,7 +89,7 @@ function Sheet({ label, title, onClose, children, foot }: { label: string; title
       <div className="scrim" onClick={close} />
       <div className="sheet tall" role="dialog" aria-label={label}>
         <div className="handle" />
-        <h1 className="h-l" style={{ fontSize: 20, margin: '2px 0 8px' }}>
+        <h1 className="h-l" style={{ fontSize: 'var(--fs-xl)', margin: '2px 0 8px' }}>
           {title}
         </h1>
         <div className="mlist">{children}</div>
@@ -346,7 +347,6 @@ export function MoonWho({ sessionId }: { sessionId: string }) {
   )
 }
 
-const clock = (at: number): string => new Date(at).toLocaleTimeString([], { hour: 'numeric', minute: '2-digit' })
 const where = (f: { file?: string; line?: number }): string => (f.file ? `${f.file}${f.line !== undefined ? `:${f.line}` : ''}` : '')
 
 export function MoonsThread({ it, sessionId }: { it: Item<'moonsHand' | 'moonsTalk' | 'moonsPlan' | 'moonsCompare' | 'moonsEnded'>; sessionId: string }) {
@@ -397,7 +397,7 @@ function Bubble({ m, look, name }: { m: MoonsMessage; look: SeatLook; name: bool
               <Check size={11} /> Fixed
             </span>
           )}
-          {clock(m.at)}
+          {timeText(m.at)}
           <CheckCheck size={14} style={{ color: `rgb(${look.color.g})` }} aria-hidden />
         </span>
       </div>

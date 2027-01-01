@@ -82,6 +82,9 @@ export interface EarEvents {
   talk(): void
   /** 16 kHz, one channel, 16 bits. */
   sound(piece: Uint8Array): void
+  /** They have probably finished. What is heard goes on being told, and then either `goesOn` or `finish`. */
+  pauses(): void
+  goesOn(): void
   finish(): void
   /** They tapped the key: they want to write. */
   tap(): void
@@ -283,10 +286,12 @@ export class Ear {
     const samples = new Int16Array(piece.buffer)
     let begins = false
     let ends = false
+    let turns: 'pauses' | 'goes on' | null = null
     for (const at of [0, FRAME]) {
       const now = this.speech.hear(samples.subarray(at, at + FRAME), this.says)
       if (now === 'begins') begins = true
       else if (now === 'ends') ends = true
+      else if (now) turns = now
     }
     this.show(this.speech.level)
     const t = this.talking
@@ -294,6 +299,7 @@ export class Ear {
       t.pieces.push(piece)
       t.heard += PIECE_MS
       if (t.told || performance.now() - t.since >= VOICE_LIMITS.tapMs) this.pass()
+      if (turns && t.told && t.by !== 'key' && !ends) turns === 'pauses' ? this.on.pauses() : this.on.goesOn()
       // The key says when it is over. In free talk, and after a press on the bar, the silence does.
       if ((ends && t.by !== 'key') || t.heard >= VOICE_LIMITS.maxTalkMs) {
         this.speech.reset()

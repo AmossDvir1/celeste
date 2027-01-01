@@ -22,7 +22,7 @@ export function HowLong({
   return (
     <div className="space-y-2">
       <div className="flex items-center gap-3">
-        <label htmlFor={id} className="w-[120px] shrink-0 text-[13px] text-ink-muted">
+        <label htmlFor={id} className="w-[120px] shrink-0 text-sm text-ink-muted">
           {untilStopped ? 'Until I stop it' : `For ${long}`}
         </label>
         <input
@@ -39,7 +39,7 @@ export function HowLong({
         />
       </div>
       {range.until !== undefined && (
-        <label className="flex items-center gap-2 text-[13px] text-ink-muted">
+        <label className="flex items-center gap-2 text-sm text-ink-muted">
           <input type="checkbox" checked={untilStopped} onChange={(e) => onChange({ minutes, untilStopped: e.target.checked })} className="accent-[var(--c-accent)]" />
           Until I stop it
           <span className="text-ink-faint">(ends by itself after 5 minutes with nothing done, or 12 hours)</span>

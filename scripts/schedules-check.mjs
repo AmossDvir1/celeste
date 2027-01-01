@@ -121,7 +121,7 @@ try {
   const card = dialog.getByRole('group', { name: 'What this schedule will do' })
   await card.waitFor({ timeout: 10_000 })
   const cardText = (await card.innerText()).replace(/\s+/g, ' ')
-  check('the dialog draws the card from what a run would do, worded for repeating, with no run started', /Daily at 08:15, Celeste will do this for “Window report”, without asking again/.test(cardText) && /report-/.test(cardText) && (await core(page, 'runs.list', ww.id)).length === 0, cardText)
+  check('the dialog draws the card from what a run would do, worded for repeating, with no run started', /Daily at 0?8:15( AM)?, Celeste will do this for “Window report”, without asking again/.test(cardText) && /report-/.test(cardText) && (await core(page, 'runs.list', ww.id)).length === 0, cardText)
   check('and says when the next ones are, and that Celeste has to be running', (await dialog.innerText()).includes('Next:') && (await dialog.innerText()).includes('Celeste is running'))
   await page.screenshot({ path: join(import.meta.dirname, '.output', 'schedules-dialog.png') })
   await dialog.getByLabel('When', { exact: true }).selectOption('every')
@@ -143,7 +143,7 @@ try {
   const scheduled = page.getByRole('region', { name: 'Scheduled' })
   await scheduled.waitFor({ timeout: 10_000 })
   const rowText = (await scheduled.innerText()).replace(/\s+/g, ' ')
-  check('the home screen lists it with when it runs next, and the workflow’s row has a clock chip', /Window report/.test(rowText) && /Daily at 08:15/.test(rowText) && /Next:/.test(rowText) && (await page.getByRole('list', { name: 'Your workflows' }).innerText()).includes('Daily at 08:15'), rowText)
+  check('the home screen lists it with when it runs next, and the workflow’s row has a clock chip', /Window report/.test(rowText) && /Daily at 0?8:15/.test(rowText) && /Next:/.test(rowText) && (await page.getByRole('list', { name: 'Your workflows' }).innerText()).replace('at 08', 'at 8').includes('Daily at 8:15'), rowText)
   await page.screenshot({ path: join(import.meta.dirname, '.output', 'schedules-list.png') })
 
   const sw = scheduled.getByRole('switch')

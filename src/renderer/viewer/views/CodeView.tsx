@@ -40,7 +40,7 @@ export default function CodeView({ file, data }: ViewProps) {
           onKeyDown={(e) => e.key === 'Enter' && find(e.shiftKey)}
           aria-label="Find in this file"
           placeholder="Find"
-          className="h-8 w-44 rounded-lg border border-edge bg-field px-3 text-[13px] text-ink outline-none placeholder:text-ink-faint focus:border-accent/60"
+          className="h-8 w-44 rounded-lg border border-edge bg-field px-3 text-sm text-ink outline-none placeholder:text-ink-faint focus:border-accent/60"
         />
         <Btn onClick={() => find(false)}>Next</Btn>
         {found === false && <span className="text-warning">Not found</span>}
@@ -49,7 +49,7 @@ export default function CodeView({ file, data }: ViewProps) {
         </Btn>
       </Bar>
       {cut && <Note>Only the first megabyte of this {sizeLabel(file.size)} file is shown.</Note>}
-      <div className="py-2 font-mono text-[12.5px] leading-[1.65]" role="document" aria-label={file.name}>
+      <div className="py-2 font-mono text-sm leading-[1.65]" role="document" aria-label={file.name}>
         {lines.map((line, i) => (
           <div key={i} className="flex">
             <span aria-hidden className="shrink-0 pr-4 pl-4 text-right text-ink-faint select-none" style={{ minWidth: `${width + 3}ch` }}>

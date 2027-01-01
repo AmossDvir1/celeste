@@ -4,7 +4,7 @@
  * how things are named for Gemini, which thing a name means, what is asked about first, the limits, and the sentences the person reads.
  */
 import type { ApprovalMode, AttachmentInfo, Effort, VendorId } from './agent'
-import { isConsequential, MEDIA_KEYS, parseKeys, type ElementInfo, type Rect } from './desktop'
+import { isConsequential, MEDIA_KEYS, parseKeys, type ElementInfo, type NamedThing, type Rect, type WindowHow } from './desktop'
 
 /**
  * How the person talks to it. `free`: it listens all the time, and hears by itself when somebody speaks. `press`: only while a key is held, or after a
@@ -60,9 +60,13 @@ export const VOICE_LIMITS = {
   jobMinutes: 60,
   /** The most steps for one command: presses, fields written in, scrolls and keys. */
   maxClicks: 20,
-  maxTalkMs: 30_000,
+  maxTalkMs: 120_000,
+  /** So long before that they are told how long they can still talk. */
+  talkEndsMs: 20_000,
   /** When nothing of what somebody says on their phone arrives for this long, the line counts as lost, and what they said as not said. */
   talkLostMs: 5_000,
+  /** After "let me check": so long a call may take to come, before it is asked for. */
+  promiseMs: 1_500,
   /** An answer that comes later than this, after the keys were let go or Enter was pressed, is dropped. */
   answerWithinMs: 10_000,
   /** How long the next name is looked for, while a program opens a screen. */
@@ -223,6 +227,17 @@ export type VoiceStep =
   | { do: 'keys'; keys: string; times?: number }
   /** A program by its name, or a site by its address. */
   | { do: 'open'; program?: string; other?: boolean; site?: string }
+  /** Everything that is written in the app in front, also where nothing can be tapped. `up`: what is further up, as in a chat. */
+  /** `all`: down to the end, for what needs every row. */
+  | { do: 'read'; up?: true; all?: true }
+  /** What belongs to the computer or the phone itself, such as the battery or a timer (voice-device.ts). */
+  | { do: 'device'; what: string; value: string }
+  /** One window: of a program, or the one in front. */
+  | { do: 'window'; how: string; program?: string }
+  /** Something on the web, out of sight. `page`: the address of one that was found, to read it. */
+  | { do: 'look'; question: string; page?: string }
+  /** It would say now that something cannot be found or done, and is told what else there is to try. */
+  | { do: 'stuck' }
   /** It is too big for names and clicks: an assistant that sees the window takes over. `text`: the whole wish. */
   | { do: 'hand'; text?: string }
   /** Nothing more is to be done of what they asked for. */
@@ -251,6 +266,10 @@ export type VoiceAnswer = { yes: boolean } | { words: string }
 export type VoiceThing = Pick<ElementInfo, 'id' | 'name'> & {
   on?: boolean
   field?: true
+  /** What is in a field that only shows what fits it, such as an old search. Nothing is told of what is in any other field. */
+  has?: string
+  /** It is a field to search with, whatever it is called. */
+  looks?: boolean
   /** What it belongs to: the tab it is on or, when other things have its name, the row it is in. */
   of?: string
   /** Only for a tab: whether it is the one that is open. */
@@ -336,6 +355,10 @@ export const shownName = (thing: { name: string; of?: string }) => (thing.of ? `
 
 /** The keys that close the tab which is open, whichever that is. */
 export const CLOSES_OPEN = new Set(['ctrl+w', 'ctrl+f4'])
+/** Keys that hide every window. */
+export const HIDES_ALL = new Set(['win+d', 'win+m'])
+/** Whether they want that, and not only one window out of the way. */
+export const wantsAllHidden = (text: string): boolean => /\b(?:all|every\w*|desktop|windows|home ?screen)\b|שולחן|(?<!\p{L})[הו]?כל(?!\p{L})|הכול|חלונות/iu.test(text)
 
 /** The buttons on the tabs of a window, when there is more than one tab. */
 export function onTabs(things: VoiceThing[]): VoiceThing[] {
@@ -407,7 +430,7 @@ export function inCountingOrder<T extends { name: string; x: number; y: number }
 }
 
 const asSent = (t: Labelled) => {
-  const marks = [t.on !== undefined ? `switch, ${t.on ? 'on' : 'off'}` : t.field ? 'text field' : t.tab !== undefined ? `tab${t.tab ? ', open now' : ''}` : '', t.more?.replace(/\s+/g, ' ').trim() ?? ''].filter(Boolean)
+  const marks = [t.on !== undefined ? `switch, ${t.on ? 'on' : 'off'}` : t.field ? `text field${t.has ? `, “${t.has.replace(/[()“”\s]+/g, ' ').trim()}” is in it` : ''}` : t.tab !== undefined ? `tab${t.tab ? ', open now' : ''}` : '', t.more?.replace(/\s+/g, ' ').trim() ?? ''].filter(Boolean)
   return marks.length ? `${t.label} (${marks.join('; ')})` : t.label
 }
 
@@ -424,12 +447,18 @@ export function withoutThinking(name: string): string {
   return name.replace(/<ctrl94>.*?<ctrl95>/gs, '')
 }
 
-const STATE = /\s*\((?:switch\b[^)]*|text field|tab(?:, open now)?)\)\s*$/i
+const STATE = /\s*\((?:switch\b[^)]*|text field\b[^)]*|tab(?:, open now)?)\)\s*$/i
 const HOW = /^(?<how>double|right)[- ]?click (?:on )?(?<name>.+)$/i
 const TURN = [/^(?:turn|switch) (?<turn>on|off) (?<name>.+)$/i, /^(?:turn|switch) (?<name>.+) (?<turn>on|off)$/i]
 
 /** Whether it is "turn on …" or "turn off …". */
 export const turns = (wanted: string) => TURN.some((r) => r.test(wanted.trim()))
+/** Only the name of the thing: without "turn on", "double-click", what it is, whose it is and which of several. */
+export function bareName(wanted: string): string {
+  const text = withoutThinking(wanted).replace(/\s+/g, ' ').trim().replace(STATE, '')
+  const name = TURN.map((r) => r.exec(text)?.groups?.['name']).find(Boolean) ?? HOW.exec(text)?.groups?.['name'] ?? text
+  return name.replace(/\s*\(of “[^”]*”\)\s*$/, '').replace(/\s+#\d+$/, '').trim()
+}
 
 export type VoiceMatch =
   /** `press` is false for a switch that is already as the person wants it. `name` is the thing's own name, which is what `asksFirst` must be given. */
@@ -441,6 +470,9 @@ export type VoiceMatch =
  * Which thing on the screen Gemini means. A name that fits none, or several, is never guessed at. "turn on Bluetooth" sets a switch instead
  * of pressing it, so asking for it twice does no harm; when the state of the thing is not known, it is pressed.
  */
+/** A name without what is only there to divide it: "Name,number, @username" is "Name, number, @username". A sign that says something, as in "Volume +", stays. */
+const undivided = (name: string): string => plain(name).replace(/(?<=[\p{L}\d])[-–](?=\p{L})/gu, ' ').replace(/(?<!\d)[\s,.;:!?…'‘’"“”„׳״()[\]|/\\@_·•]+|[\s,.;:!?…'‘’"“”„׳״()[\]|/\\@_·•]+(?!\d)/gu, '')
+
 export function matchName(wanted: string, things: VoiceThing[]): VoiceMatch {
   const list = labelled(things)
   const text = withoutThinking(wanted).replace(/\s+/g, ' ').trim()
@@ -466,6 +498,12 @@ export function matchName(wanted: string, things: VoiceThing[]): VoiceMatch {
   const clicked = click?.['name']?.replace(STATE, '') ?? ''
   const thing = find(clicked)
   if (thing) return { ok: true, id: thing.id, name: thing.name, press: true, how: click?.['how']?.toLowerCase() === 'right' ? 'right' : 'double' }
+
+  // Written a little differently, and only one can be meant.
+  const loose = undivided(bare)
+  const alike = [...loose].length < 3 ? [] : list.filter((t) => [t.label, ...t.also].some((n) => undivided(n) === loose))
+  const [one] = alike
+  if (one && alike.length === 1) return { ok: true, id: one.id, name: one.name, press: true }
 
   const count = Math.max(...[bare, target, clicked].map((name) => (plain(name) === '' ? 0 : list.filter((t) => plain(t.name) === plain(name)).length)))
   return count > 1 ? { ok: false, reason: 'several', count } : { ok: false, reason: 'missing' }
@@ -552,6 +590,80 @@ export function meansStop(text: string): boolean {
 /** What the model says when it has nothing to say. */
 const NOTHING_SAID = /^\W*(?:(?:all )?done|ok(?:ay)?|finished)\W*$/i
 
+/**
+ * Whether it tells the person that it cannot do or find something. It is asked once more then, before they hear it (section 24 of the plan). Only what it
+ * says of itself, at the beginning: "Dana wrote that she can't come" is an answer. A question at the end is for the person to decide.
+ */
+const GIVES_UP = /^[^“"«:]{0,40}?\b(?:I|we)(?:['’]m| am| was| were|['’]re| are)?(?: \w+ly| also| still| just)? (?:can(?:no|['’])t|could(?: not|n['’]t)|un(?:fortunately )?able|not able|wasn['’]t able|(?:do not|don['’]t) (?:see|have)|did(?: not|n['’]t) find)\b/i
+const GIVES_UP_HE = /^[^“"«:]{0,40}?(?:אני )?(?:לא (?:יכול|מצאתי|ניתן|רוא|מצליח|הצלחתי)|אי אפשר|אין לי (?:אפשרות|גישה|דרך))/
+export const givesUp = (words: string): boolean => !/[?؟]\W*$/.test(words.trim()) && (GIVES_UP.test(words.trim()) || GIVES_UP_HE.test(words.trim()))
+/**
+ * Whether it says that there is none of what they asked about. That can be true, so it is only asked once more when it has not seen all there is: an old
+ * search hides the rest, or it has read a part (section 25 of the plan).
+ */
+const DENIES = /^\W*(?:(?:sorry|unfortunately|sadly|it (?:looks|seems)(?: like| that)?|i (?:see|found)|i['’]m afraid)\W+)?(?:(?:that )?(?:there|you|they|he|she|it|we)(?:['’]\w+)? )?(?:(?:is|are|was|were|has|have|had|got|did|do|does) )?(?:currently |really )?(?:no|none|nothing|nobody|not|isn['’]t|aren['’]t|wasn['’]t|weren['’]t|don['’]t|didn['’]t|doesn['’]t|hasn['’]t|haven['’]t)\b/i
+const DENIES_HE = /^[^\p{L}]*(?:(?:לצערי|מצטער\S*|סליחה|נראה ש|כרגע)[^\p{L}]*)?(?:לא|אין|שום|אף)(?!\p{L})/u
+export const denies = (words: string): boolean => !/[?؟]\W*$/.test(words.trim()) && (DENIES.test(words.trim()) || DENIES_HE.test(words.trim()))
+/** Its first words could still become that. */
+export const mayDeny = (soFar: string): boolean => denies(soFar) || soFar.trim().split(/\s+/).length < 5
+
+/** Its first words could still become that, so its voice waits for the next ones. */
+export const mayGiveUp = (soFar: string): boolean => givesUp(soFar) || (soFar.trim().split(/\s+/).length < 5 && /^\W*(?:I|we|I['’]\w*|sorry|unfortunately|sadly|אני|לצערי|סליחה|מצטער\S*|לא|אין|אי)(?![\p{L}])/iu.test(soFar))
+
+/**
+ * Whether the answer to this needs all of a list, and not only what is on the screen: a summary, what was important this week, how many, the fastest
+ * (section 27 of the plan). It only counts for an answer, so “close all tabs” may be here too. Not what is at the top, such as the latest one, nor what
+ * one place tells, such as how much something was: reading on would only make them wait.
+ */
+const FOR_ALL = /\b(?:summar\w+|sum(?: \w+)? up|recap|overview|go (?:through|over)|all|every|everything|everyone|each|most(?! recent)|least|best|worst|(?:fast|slow|long|short|bigg|high|low|old|cheap)est|how (?:many|often)|average|compare|important|urgent|(?:this|last|past|whole|the) (?:week|month|year))\b/i
+const FOR_ALL_HE = /(?<!\p{L})(?:[ולבמהש]{0,2}(?:סיכום|סכם|סכמי|תסכם|תסכמי|לסכם|תקציר|כל|הכל|הכול|כולם|כולן|כמה(?! (?:זה|זמן|עולה|עלה|עולים|שילמתי))|הכי(?! חדש)|חשוב\S*|דחוף|דחופ\S*|ממוצע|שבוע|השבוע|חודש|החודש)|תעבור על|תעברי על|תשוו?ה|השוו?ה)(?!\p{L})/u
+export const asksForAll = (text: string): boolean => FOR_ALL.test(text) || FOR_ALL_HE.test(text)
+/** Whether it is a question or wants a summary. “Turn off all alarms” is neither, and what is said after that is only that it is done. */
+export const wantsToKnow = (text: string): boolean =>
+  /[?؟]|\b(?:what|which|who|whom|whose|when|where|why|how|summar\w+|sum(?: \w+)? up|recap|overview|compare|average|tell me|is there|are there|did|was|were)\b/i.test(text) ||
+  /(?<!\p{L})(?:[וש]?(?:מה|מי|מתי|איפה|למה|איך|כמה|איזה|איזו|אילו|האם|יש)|\S?סיכום|סכמי?|תסכמי?|לסכם|תקציר|תשוו?ה|השוו?ה|תגידי?|ספרי?|תספרי?|ממוצע)(?!\p{L})/u.test(text)
+
+/** What it can say it is about to do. The second list is also what it says when that is done: "Playing Yesterday". */
+const WILL = 'check|look|see|find|search|open|go|read|get|try|do|take|start|scroll|turn|switch|set|write|type|play|pause|call|close|change|show|sort|pull|bring|fetch|click|tap|press|pass|handle|work|pick|choose|clear|select|add|make|put|run|continue|figure|calculate|compare|count'
+const DOING = 'checking|looking|searching|reading|finding|getting|trying|fetching|pulling|loading|working on|comparing|counting|calculating'
+const DOES = 'opening|playing|turning|switching|setting|going|scrolling|starting|closing|on it|on my way'
+const FIRST = String.raw`^\W*(?:(?:ok(?:ay)?|sure(?: thing)?|al(?:l )?right|got it|right|yes|of course|no problem|great|well|and|now|then|so|first|next)\W+)*`
+const PROMISES = new RegExp(String.raw`${FIRST}(?:(?:let me|let['’]s|(?:i|we)['’]ll|(?:i|we) will|i(?:['’]m| am) (?:going|about) to) (?:(?:just|now|quickly|first|then|also|go and|go ahead and|have a|take a) )*(?:${WILL})\b|(?:i(?:['’]m| am) )?(?:(?:now|just|still) )?(?:${DOING})\b|(?:just |only )?(?:one|a|wait a|give me a|just a) (?:moment|second|sec|minute)\b|hold on\b|hang on\b)`, 'i')
+const PROMISES_FIRST = new RegExp(String.raw`${FIRST}(?:i(?:['’]m| am) )?(?:(?:now|just|still) )?(?:${DOES})\b`, 'i')
+const PROMISES_HE = /^[^\p{L}]*(?:(?:אוקיי|אוקי|בסדר|טוב|בטח|כן|אין בעיה|הבנתי|מעולה|אז|ו?עכשיו|קודם)[^\p{L}]+)*(?:אני )?(?:(?:כבר|עכשיו|רק|מיד) )*(?:בודקת?|מחפשת?|קוראת?|מסתכלת?|מנסה|טוענת?|משווה|אבדוק|אפתח|אחפש|אנסה|אקרא|אסתכל|אכנס|נבדוק|נראה|ניגש(?:ת)?|אגש|אמצא|רגע|שני?יה|דקה|תנ[יו]? לי (?:רגע|שני?יה|לבדוק)|תן לי (?:רגע|שני?יה|לבדוק))(?![\p{L}])/iu
+const PROMISES_FIRST_HE = /^[^\p{L}]*(?:(?:אוקיי|אוקי|בסדר|טוב|בטח|כן|אין בעיה|הבנתי|מעולה|אז|ו?עכשיו|קודם)[^\p{L}]+)*(?:אני )?(?:(?:כבר|עכשיו|רק|מיד) )*(?:פותחת?|נכנסת?|עוברת?|הולכת?|מפעילה?|מנגנת?|מכבה|מדליקה?|סוגרת?|מטפלת?|על זה)(?![\p{L}])/iu
+
+/**
+ * Whether its last sentence only says what it is about to do: "Let me check the battery." When no call comes with that, nobody does it, and the person
+ * would have to say "go on" (section 26 of the plan). `did`: something was done for it already, so "Opening it" can be the end of it.
+ */
+export function promises(words: string, did = false): boolean {
+  const last = withoutThinking(words).trim().split(/(?<=[.!?…؟])\s+/).filter(Boolean).at(-1) ?? ''
+  if (/[?؟]\W*$/.test(last)) return false
+  return PROMISES.test(last) || PROMISES_HE.test(last) || (!did && (PROMISES_FIRST.test(last) || PROMISES_FIRST_HE.test(last)))
+}
+
+const PASS = String.raw`(?:pass|forward|hand|relay|send|give|tell|let|ask|inform|update)`
+const PASSED = String.raw`(?:passed|forwarded|handed|relayed|sent|given|told|informed|updated)`
+const PASSING = String.raw`(?:passing|forwarding|handing|relaying|sending|giving|telling|letting|asking|informing|updating)`
+/** "I'll pass that on", "it will be passed to the assistant", "I'm telling the assistant". */
+const PASSES = new RegExp(String.raw`\b(?:(?:will|['’]ll|going to|let me) (?:\w+ )?(?:${PASS}\b|be (?:\w+ )?${PASSED}\b)|${PASSING}\b)[^.!?]{0,60}?(?:\bassistant\b|\bon to (?:it|him|her|them)\b|\b(?:on|along|over)(?=\W*(?:$|[.,!;])))`, 'i')
+const PASSES_HE = /(?<!\p{L})(?:(?:תועבר|יועבר|יועברו|תימסר|יימסר)(?!\p{L})|(?:מעבירה?|אעביר|נעביר|מוסרת?|אמסור|אומרת?|אגיד|מעדכנת?|אעדכן|מבקשת?|אבקש)(?!\p{L})[^.!?]{0,60}?(?:[להמ]?עוזר\S*|אליו|אליה|הלאה|לו(?!\p{L})|לה(?!\p{L})))/u
+/** "I've passed it on", "the assistant was told". */
+const DID_PASS = new RegExp(String.raw`\b(?:(?:i|we)(?:['’]ve| have)? (?:\w+ )?${PASSED}\b[^.!?]{0,60}?\b(?:assistant|(?:it|that|this|them) (?:on|along|over))|(?:was|been|is) (?:\w+ )?(?:passed|forwarded|handed|relayed) (?:on|along|over|to)|assistant (?:was|has been|is) (?:told|informed|updated))\b`, 'i')
+const DID_PASS_HE = /(?<!\p{L})(?:(?:העברתי|מסרתי|עדכנתי|אמרתי|ביקשתי)(?!\p{L})[^.!?]{0,60}?(?:[להמ]?עוזר\S*|אליו|אליה|הלאה)|(?:הועבר|הועברה|הועברו|נמסר|נמסרה)(?!\p{L}))/u
+
+/**
+ * Whether it says that it passes something on to the assistant. When it has not called anything, nobody does that (section 28 of the plan). `did`: also
+ * when it says that it has done so, which can be the answer to a question about something earlier.
+ */
+export const passesOn = (words: string, did = true): boolean => !/[?؟]\W*$/.test(words.trim()) && (PASSES.test(words) || PASSES_HE.test(words) || (did && (DID_PASS.test(words) || DID_PASS_HE.test(words))))
+
+const STAYS = /\b(?:i(?:['’]m| am)|still|i(?:['’]ll| will)) (?:(?:now|still|just|also) )?(?:continu(?:e|ing)|keep(?:ing)?|carry(?:ing)? on|verify(?:ing)?|mak(?:e|ing) sure|look(?:ing)? into|let you know|get back to you|on it)\b/i
+const STAYS_HE = /(?<!\p{L})(?:(?:ממשיכ[הי]?|ממשיך|אמשיך|נמשיך)(?!\p{L})|(?:מוודאת?|אוודא|מאמתת?)(?!\p{L})|(?:אעדכן|אודיע|אחזור)(?!\p{L}) (?:אותך|לך|אליך))/u
+/** Whether it says that it goes on with something. That is true only while somebody is at work. */
+export const staysOn = (words: string): boolean => !/[?؟]\W*$/.test(words.trim()) && (STAYS.test(words) || STAYS_HE.test(words))
+
 /** Whether its words so far are more than the beginning of "Done": only then its voice is worth hearing. */
 export const worthHearing = (soFar: string): boolean => wordsToShow(soFar) !== undefined && !/^\W*(?:a|al|all|all d\w{0,3}|d|do|don|o|f\w{0,7})\W*$/i.test(soFar)
 
@@ -564,9 +676,44 @@ export function wordsToShow(said: string): string | undefined {
 
 /* ---------- what is asked about first ---------- */
 
-/** A field that looks for something: Enter in it sends nothing to anybody. It knows English words only, so in other languages it is asked about. */
+/** The same words where apps are not in English, for a field that is called nothing else. Other languages are asked about. */
+const SEARCH_ELSEWHERE = /^(?:(?:חיפוש|חפשו?|חפשי|buscar|búsqueda|rechercher?|suchen?|filtern|filtrer|filtrar|cercare?|ricerca|pesquisar|pesquisa|zoeken?|sök|søk|szukaj|поиск|искать|найти|بحث|ابحث)(?!\p{L})|検索|搜索|搜尋|검색)/iu
+const OR = /(?<!\p{L})(?:או|ou|oder|o|u|e|y|et|und|или|и|أو)(?!\p{L})/iu
+const looksElsewhere = (field: string) => SEARCH_ELSEWHERE.test(field.trim()) && field.trim().split(/\s+/).length <= 4 && !OR.test(field)
+/** What is in a field that only shows what fits it hides all the rest, so words from an earlier search matter. The address of a site hides nothing. */
+const NARROWS = /\b(?:search|find|filter)\b/i
+const ADDRESS = /\b(?:address|url|web|google|bing|online)\b/i
+export const narrows = (t: { name: string; looks?: boolean }): boolean => (t.looks === true || NARROWS.test(t.name) || looksElsewhere(t.name)) && !ADDRESS.test(t.name)
+
+/** A field that looks for something: Enter in it sends nothing to anybody. In a language that it does not know, it is asked about. */
 const LOOKS = /\b(search|find|filter|look (?:for|up)|address|url|go to|jump to|play|listen|hear|watch)\b/i
-export const looksForSomething = (field: string): boolean => LOOKS.test(field) && !asksFirst(field, false)
+export const looksForSomething = (field: string): boolean => (LOOKS.test(field) || looksElsewhere(field)) && !asksFirst(field, false)
+/** The same for a thing on the screen: a phone can know it by what the app calls it for itself. */
+export const searches = (t: { name: string; looks?: boolean }): boolean => looksForSomething(t.name) || (t.looks === true && !asksFirst(t.name, false))
+
+/** Words that say what a field is, and not which one. */
+const FIELD_WORDS = new Set(['field', 'text', 'box', 'textbox', 'input', 'bar', 'the', 'a', 'an', 'your', 'enter', 'type', 'write', 'here', 'to', 'in', 'for', 'or', 'and', 'of', 'שדה', 'תיבת', 'טקסט', 'את', 'או'])
+const fieldWords = (name: string): string[] => plain(name).split(/[^\p{L}\p{N}]+/u).filter((w) => w && !FIELD_WORDS.has(w))
+
+/**
+ * The field that was meant by a name that none of them has: Gemini gives names that it guessed, such as "Message" for "Type a message". One field that has
+ * all the words of it, or the other way round. `only`: or the only field there is, as long as nothing is in it. A search is never written where a message
+ * goes, nor the other way round.
+ */
+export function meantField(wanted: string, things: NamedThing[], only: boolean): NamedThing | undefined {
+  const fields = things.filter((t) => t.field)
+  const looks = looksForSomething(wanted)
+  const [first] = fields
+  if (looks && fields.length === 1 && first && searches(first)) return first
+  const same = fields.filter((t) => searches(t) === looks)
+  const words = fieldWords(wanted)
+  const near = same.filter((t) => {
+    const its = fieldWords(t.name)
+    return words.length > 0 && its.length > 0 && (words.every((w) => its.includes(w)) || its.every((w) => words.includes(w)))
+  })
+  if (near.length === 1) return near[0]
+  return only && !near.length && fields.length === 1 && same.length === 1 && !first?.has ? first : undefined
+}
 
 /** Keys that change nothing outside of what is shown, or that the program can take back. All others are asked about. */
 const HARMLESS_KEYS = new Set<string>([...MEDIA_KEYS, 'ctrl+a', 'ctrl+c', 'ctrl+t', 'ctrl+n', 'ctrl+z', 'ctrl+y', 'ctrl+0', 'ctrl++', 'escape', 'tab', 'shift+tab', 'up', 'down', 'left', 'right', 'pageup', 'pagedown', 'home', 'end', 'ctrl+home', 'ctrl+end', 'alt+left', 'alt+right', 'ctrl+f', 'ctrl+l', 'ctrl+tab', 'ctrl+shift+tab', 'f11'])
@@ -600,14 +747,35 @@ const DIALOG_YES = /^(ok|okay|yes|continue)\b/i
 
 /**
  * Whether the bar asks before this is pressed. `name` is what the thing itself is called on the screen, never what Gemini called it.
- * `inDialog`: it is in a window that belongs to the chosen one. A net, not a guarantee: it knows English words only.
+ * `inDialog`: it is in a window that belongs to the chosen one. `tab`: it is one, as Windows says it. A net, not a guarantee: it knows English words only.
  */
-export function asksFirst(name: string, inDialog: boolean): boolean {
+export function asksFirst(name: string, inDialog: boolean, tab = false): boolean {
   const n = name.replace(INVISIBLE, '').trim()
-  return isConsequential(n.slice(0, 200)) || PHONE_WORDS.test(n) || (inDialog && DIALOG_YES.test(n))
+  return isConsequential(n.slice(0, 200), tab) || (tab ? n.search(PHONE_WORDS) === 0 : PHONE_WORDS.test(n)) || (inDialog && DIALOG_YES.test(n))
+}
+
+/** They want to see it in their browser, and not only to know it. "Google it" is no such wish: that is how people say "look it up". */
+const BROWSER = /\b(?:browser|chrome|edge|firefox|safari|opera|site|website|web ?page|tab|online|\w+\.(?:com|org|net|co|io|gov))\b|\bdot com\b|דפדפן|כרום|נקודה קום|(?<!\p{L})(?:ב|ה|ל)?(?:אתר|לשונית)(?!\p{L})/iu
+const SHOWS = /\bshow me\b|(?:^|[,.;] ?|\b(?:and|please|then|you|just|now|ok|okay) )open\b|(?<!\p{L})(?:ת?פתחי?|תראה לי|תראי לי|תציגי?|הצגי?)(?!\p{L})/iu
+/** They want something that is open already. */
+export const bringsUp = (text: string): boolean => /\b(?:to the front|bring (?:up|back)|switch(?: back)? to|go back to|back to)\b|לקדמת|לחזית|(?<!\p{L})(?:ת?חזור|ת?חזרי|ת?עבור|ת?עברי)(?!\p{L})/iu.test(text)
+/** They speak of a site or a browser. */
+export const saysBrowser = (text: string): boolean => BROWSER.test(text)
+export const wantsBrowser = (text: string): boolean => BROWSER.test(text) || SHOWS.test(text)
+
+/** What the address of a search page looks for, or ''. Pictures, maps and the like have to be seen, so those are not meant. */
+export function searchOf(site: string): string {
+  const url = /^https?:\/\//i.test(site) ? site : `https://${site}`
+  if (!URL.canParse(url)) return ''
+  const { hostname, pathname, searchParams: has } = new URL(url)
+  if (!/^(?:www\.)?(?:google\.[a-z.]{2,6}|bing\.com|duckduckgo\.com)$/i.test(hostname) || !/^\/(?:search\/?)?$/.test(pathname)) return ''
+  return has.has('tbm') || has.has('udm') || has.has('ia') ? '' : (has.get('q') ?? '').trim()
 }
 
 /* ---------- what the person reads ---------- */
+
+/** Added wherever it can look something up by itself. */
+const LOOKS_UP = 'What it looks up on the web goes to DuckDuckGo or Bing, and nothing opens for that.'
 
 const short = (s: string) => {
   const t = s.replace(/\s+/g, ' ').trim()
@@ -627,13 +795,13 @@ const spoken = (how: VoiceHow) => (how === 'free' ? 'Whenever somebody speaks ne
 export const VOICE_TEXT = {
   /** What the person agrees to with Start. The quick way: `model` is who takes over what is too big for it. */
   quickConsent: (model: string | null, how: VoiceHow) =>
-    `${how === 'write' ? 'What you write goes to Google' : `${spoken(how)}, and so does what you write`}, with the names of everything that can be clicked in that window (in a mail program also subjects and people’s names). No picture is sent${model ? `, unless you let ${model} take over something big` : ''}. ${FREE_KEY} ${ASKS}`,
+    `${how === 'write' ? 'What you write goes to Google' : `${spoken(how)}, and so does what you write`}, with the names of everything that can be clicked in that window (also what is in a search field, and in a mail program subjects and people’s names). No picture is sent${model ? `, unless you let ${model} take over something big` : ''}. ${FREE_KEY} ${ASKS}`,
   /** A big task. */
   jobConsent: (vendor: string, whole: boolean, how: VoiceHow) =>
     `${how === 'write' ? '' : `${spoken(how)}, and so does what you write and what the assistant says and asks. ${FREE_KEY} `}While it works, ${vendor} gets pictures of ${whole ? 'your main screen, so close what is private' : 'that window and nothing else'}. It clicks, writes and presses keys${whole ? ', and opens programs' : ''}. ${ASKS}`,
   /** The whole computer with a Gemini key: quick things by name, and big ones beside them. */
   bothConsent: (vendor: string, whole: boolean, how: VoiceHow) =>
-    `${how === 'write' ? 'What you write goes to Google' : `${spoken(how)}, and so does what you write`}, with the names of everything that can be clicked in ${whole ? 'the window in front' : 'that window'} (in a mail program also subjects and people’s names) and what the assistant says and asks. ${FREE_KEY} For a big task ${vendor} gets pictures of ${whole ? 'your main screen, so close what is private' : 'that window and nothing else'}. It clicks, writes and presses keys${whole ? ', and opens programs' : ''}. ${ASKS}`,
+    `${how === 'write' ? 'What you write goes to Google' : `${spoken(how)}, and so does what you write`}, with the names of everything that can be clicked in ${whole ? 'the window in front' : 'that window'} (also what is in a search field, and in a mail program subjects and people’s names) and what the assistant says and asks. ${whole ? `${LOOKS_UP} ` : ''}${FREE_KEY} For a big task ${vendor} gets pictures of ${whole ? 'your main screen, so close what is private' : 'that window and nothing else'}. It clicks, writes and presses keys${whole ? ', and opens programs' : ''}. ${ASKS}`,
   how: { free: 'Free talk', press: 'Press to talk', write: 'Only writing' } as Record<VoiceHow, string>,
   /** What the field shows while it is empty. */
   example: 'What should I do in this window?',
@@ -658,14 +826,26 @@ export const VOICE_TEXT = {
   askReplace: (text: string, field: string) => `Replace what is in “${short(field)}” with “${short(text)}”?`,
   askOpen: (name: string) => `Open “${short(name)}”?`,
   opened: (name: string) => `opened ${short(name)}`,
+  /** `name`: the program, or '' for the window in front. */
+  arranged: (how: WindowHow, name: string) => `${{ minimize: 'minimized', maximize: 'maximized', restore: 'restored' }[how]} ${short(name) || 'the window'}`,
+  notArranged: (name: string) => (name ? `No window of “${short(name)}” is open.` : 'That window could not be changed.'),
+  hidesAll: 'That would have hidden every window, so I did not press it.',
   notOpened: (name: string) => `“${short(name)}” could not be opened.`,
   notWorked: (name: string) => `“${short(name)}” did not work.`,
   times: (name: string, times: number) => (times > 1 ? `${name} (${times} times)` : name),
   wrote: (text: string) => `wrote “${short(text)}”`,
+  emptied: (field: string) => `emptied “${short(field)}”`,
   scrolled: (down: boolean) => (down ? 'scrolled down' : 'scrolled up'),
+  reads: (app: string) => (app ? `reading ${short(app)}` : 'reading what is there'),
+  hasRead: (app: string) => (app ? `read ${short(app)}` : 'read what is there'),
+  looks: (words: string) => `looking up “${short(words)}”`,
+  looked: (words: string) => `looked up “${short(words)}”`,
+  notRead: 'I could not read what is on this screen.',
+  notDevice: 'That did not work directly.',
 
   missing: (name: string) => `“${short(name)}” is not on this screen.`,
   several: (name: string, count: number) => `${count === 2 ? 'Two' : count} things are called “${short(name)}”. Say “the first ${short(name)}”.`,
+  notCaught: 'I did not catch that. Say it once more.',
   nothingFits: (heard: string) => (heard.trim() ? `Nothing to press for “${short(heard)}”.` : 'I did not hear anything.'),
   notWaiting: 'It is taking long to finish the last thing. Say it again in a moment.',
   tooMany: `That needs more than ${VOICE_LIMITS.maxClicks} steps, so I stopped. Ask for the rest separately.`,
@@ -706,6 +886,8 @@ export const VOICE_TEXT = {
   admin: 'This program runs as an administrator, and Celeste cannot control those.',
   keysHeld: 'Let go of all the keys, then say it again.',
   noAnswer: 'Google did not answer. Try again.',
+  /** The same after something was done for it already. */
+  noAnswerAfter: 'I did that much, and then Google did not answer. Ask me again for the rest.',
   offline: 'No connection to Google. Try again.',
 
   noMicrophone: 'Celeste cannot hear a microphone. Check Windows Settings, Privacy, Microphone. You can still write.',
@@ -720,10 +902,10 @@ export const VOICE_TEXT = {
   // A phone that is controlled, from the computer or from itself.
   /** What the person agrees to with Start, for a phone. */
   phoneConsent: (how: VoiceHow) =>
-    `${how === 'write' ? 'What you write goes to Google' : `${spoken(how)}, and so does what you write`}, with the names of everything that can be tapped on the phone’s screen (in a chat app also people’s names and the start of messages). No picture is sent. ${FREE_KEY} It taps, writes and opens apps, for 15 minutes at most, and touching the phone stops what it is doing. ${ASKS}`,
+    `${how === 'write' ? 'What you write goes to Google' : `${spoken(how)}, and so does what you write`}, with the names of everything that can be tapped on the phone’s screen (also what is in a search field, and in a chat app people’s names and the start of messages). When it has to look something up in an app, all the text there goes to Google too, and so do the battery, the next alarm and the like when you ask for them. ${LOOKS_UP} No picture is sent. ${FREE_KEY} It taps, writes and opens apps, for 15 minutes at most, and touching the phone stops what it is doing. ${ASKS}`,
   /** The same on the phone itself. */
   hereConsent:
-    `What you say while you hold Talk, and what you write, goes to Google, with the names of everything that can be tapped on this screen (in a chat app also people’s names and the start of messages). No picture is sent. ${FREE_KEY} It taps, writes and opens apps, for 15 minutes at most. It asks before it sends, buys or deletes something.`,
+    `What you say while you hold Talk, and what you write, goes to Google, with the names of everything that can be tapped on this screen (also what is in a search field, and in a chat app people’s names and the start of messages). When it has to look something up in an app, all the text there goes to Google too, and so do the battery, the next alarm and the like when you ask for them. ${LOOKS_UP} No picture is sent. ${FREE_KEY} It taps, writes and opens apps, for 15 minutes at most. It asks before it sends, buys or deletes something.`,
   /** On its bar, before they asked for anything. */
   hereReady: 'Hold Talk and say what to do, or write it. Touch the app to stop what it is doing.',
   phoneAsks: (name: string) => `Look at ${name}: it asks you there.`,
@@ -764,8 +946,8 @@ export const VOICE_TEXT = {
   /** What the person agrees to with Allow on the phone. `quick`: there is a Gemini key, and it is about one window. `talk`: the phone can also be talked to. */
   remoteConsent: (o: { quick: boolean; whole: boolean; model: string | null; vendor: string; talk?: boolean }) =>
     o.quick && o.whole
-      ? `What you write${o.talk ? ', and what you say while you hold the button,' : ''} goes to Google, with the names of everything that can be clicked in the window in front (in a mail program also subjects and people’s names) and what the assistant says and asks. For a big task ${o.vendor} gets pictures of the main screen. It clicks, writes, presses keys and opens programs. ${FREE_KEY}`
+      ? `What you write${o.talk ? ', and what you say while you hold the button,' : ''} goes to Google, with the names of everything that can be clicked in the window in front (also what is in a search field, and in a mail program subjects and people’s names) and what the assistant says and asks. ${LOOKS_UP} For a big task ${o.vendor} gets pictures of the main screen. It clicks, writes, presses keys and opens programs. ${FREE_KEY}`
       : o.quick
-      ? `What you write${o.talk ? ', and what you say while you hold the button,' : ''} goes to Google, with the names of everything that can be clicked in that window (in a mail program also subjects and people’s names). No picture is sent there${o.model ? `, and ${o.model} gets pictures only if you let it take over something big` : ''}. ${FREE_KEY}`
+      ? `What you write${o.talk ? ', and what you say while you hold the button,' : ''} goes to Google, with the names of everything that can be clicked in that window (also what is in a search field, and in a mail program subjects and people’s names). No picture is sent there${o.model ? `, and ${o.model} gets pictures only if you let it take over something big` : ''}. ${FREE_KEY}`
       : `While it works, ${o.vendor} gets pictures of ${o.whole ? 'the main screen' : 'that window and nothing else'}. It clicks, writes and presses keys${o.whole ? ', and opens programs' : ''}.${o.talk ? ` What you say while you hold the button goes to Google, and after that also what the assistant says and asks. ${FREE_KEY}` : ''}`
 } as const

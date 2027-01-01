@@ -4,6 +4,8 @@
  */
 
 import type { VoiceState, VoiceTask, VoiceThing } from './voice'
+import type { DeviceAsk } from './voice-device'
+import type { AppKind } from './voice-skills'
 
 /** Where on the screenshot, in the screenshot's own pixels. */
 export interface Point {
@@ -59,6 +61,8 @@ export interface WindowInfo {
 /** What is under an action: the name of the button or field it would press, and whether the field takes a password. */
 export interface Inspection {
   label?: string
+  /** It is a tab: it shows something else, and does nothing. */
+  tab?: true
   password?: boolean
   /** What is written in a field now, when it is asked for a person who controls a window themself. It stays on this computer. */
   value?: string
@@ -84,7 +88,7 @@ export type ElementsResult =
 export type NamedThing = VoiceThing & Point & { dialog?: true }
 
 /** What can be pressed in the window a person controls, and the middle of it. `closed`: there is no such window any more. */
-export type NamesResult = { ok: true; things: NamedThing[]; middle?: Point; /** With the whole computer: which window that is. */ front?: string; /** What that window is called, often the name of what is open in it. Not for Google. */ title?: string } | { ok: false; closed: boolean; /** It runs as an administrator. */ admin?: true; /** Somebody moved the mouse at the computer while a phone has control, so their window was left in front. */ moved?: true; /** Why, in a sentence for the person. */ why?: string }
+export type NamesResult = { ok: true; things: NamedThing[]; middle?: Point; /** With the whole computer: which window that is. */ front?: string; /** Which kind of app that is, when a phone says so. */ kind?: AppKind; /** The phone hides what is on this page. */ hidden?: true; /** What that window is called, often the name of what is open in it. Not for Google. */ title?: string } | { ok: false; closed: boolean; /** It runs as an administrator. */ admin?: true; /** Somebody moved the mouse at the computer while a phone has control, so their window was left in front. */ moved?: true; /** Why, in a sentence for the person. */ why?: string }
 
 /** One thing that is done for a person who controls a window themself. */
 export type Deed =
@@ -95,8 +99,17 @@ export type Deed =
   /** `asks`: these keys can do something, so the person is asked first. */
   | { do: 'keys'; keys: string; name: string; asks: boolean; times?: number }
   /** A program, or a site in their own browser. Only with the whole computer. */
-  | { do: 'open'; program: string; /** Another window of it than the one in front. */ other?: true }
+  /** `of`: the parts of an address (names.ts). Only a program that this address stands for, and otherwise it is "missing". */
+  | { do: 'open'; program: string; /** Another window of it than the one in front. */ other?: true; of?: string[] }
   | { do: 'open'; site: string }
+  /** One window, of the program or the one in front, and all others stay as they are. Only with the whole computer. */
+  | { do: 'window'; how: WindowHow; program?: string }
+  /** What belongs to the computer or the phone itself. Only with all of it. */
+  | { do: 'device'; ask: DeviceAsk }
+
+/** What can be done with one window. */
+export const WINDOW_HOW = ['minimize', 'maximize', 'restore'] as const
+export type WindowHow = (typeof WINDOW_HOW)[number]
 
 export type ResolveResult = { ok: true; at: Point } | { ok: false; reason: string }
 
@@ -104,7 +117,8 @@ export type ResolveResult = { ok: true; at: Point } | { ok: false; reason: strin
 export type FindResult = { ok: true; at: Point } | { ok: false; reason: string; missing?: true }
 
 /** A program that is installed, found by its name. */
-export type ProgramResult = { ok: true; id: string; name: string } | { ok: false; reason: string }
+/** `near`: there is none with that name, but `reason` has some that sound like it. */
+export type ProgramResult = { ok: true; id: string; name: string } | { ok: false; reason: string; near?: true }
 /**
  * A program was started, and this is the window it showed. For a person it is a click in the taskbar when that has a button for it: then it can be held
  * back as any other click (`moved`, `writing`). `there`: its window was open before, so what is in it is there at once. `same`: it was in front already.
@@ -381,9 +395,14 @@ export function takesCommands(program: string): boolean {
   return COMMANDS.test(program.trim())
 }
 
-/** Whether the name of a button or field is one whose press has a result that cannot be taken back. A net, not a guarantee. */
-export function isConsequential(label: string | undefined): boolean {
-  return !!label && label.length <= 200 && CONSEQUENTIAL.test(label)
+/**
+ * Whether the name of a button or field is one whose press has a result that cannot be taken back. A net, not a guarantee. `tab`: it is a tab, which only
+ * shows something else (“How you pay”). That is asked about too when its name begins with such a word (“Pay now”): some pages call a button a tab.
+ */
+export function isConsequential(label: string | undefined, tab = false): boolean {
+  if (!label || label.length > 200) return false
+  const at = label.trim().search(CONSEQUENTIAL)
+  return tab ? at === 0 : at >= 0
 }
 
 /** Keys that press what has the keyboard (so what has it is checked against the list above). */

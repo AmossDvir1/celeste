@@ -1,4 +1,5 @@
 import { MAX_FAIL_STREAK, describeSpec, nextRun, type ScheduleRow } from '@shared/schedule'
+import { twelveHours } from '@shared/when'
 import type { RunSummary } from '@shared/workflow'
 import type { Store } from '../store'
 import type { WorkflowRunner } from './runner'
@@ -150,7 +151,7 @@ export class Scheduler {
     this.log(paused, 'paused', text)
     this.deps.changed?.()
     const name = this.deps.store.getWorkflow(s.workflowId)?.name ?? 'A workflow'
-    this.deps.notify?.({ kind: 'schedule-paused', scheduleId: s.id, workflowName: name, title: name, text: `${describeSpec(s.spec, s.timezone)}: ${text}` })
+    this.deps.notify?.({ kind: 'schedule-paused', scheduleId: s.id, workflowName: name, title: name, text: `${describeSpec(s.spec, s.timezone, twelveHours())}: ${text}` })
     return paused
   }
 

@@ -141,7 +141,7 @@ export function ReviewDialog({
     <Modal open onOpenChange={(open) => !open && !busy && onClose()} title="Review changes" description="The files the agent changed, with their lines." hideTitle className="h-[min(780px,86vh)] w-[min(1180px,calc(100vw-48px))]">
       <div className="flex h-full min-h-0 flex-col">
         <header className="flex shrink-0 flex-wrap items-center gap-3 border-b border-edge/70 py-3 pr-3 pl-5">
-          <h2 className="text-[16px] font-semibold text-ink">Review changes</h2>
+          <h2 className="text-lg font-semibold text-ink">Review changes</h2>
           {turns.length > 0 && (
             <select
               aria-label="Changes shown"
@@ -150,7 +150,7 @@ export function ReviewDialog({
                 setScope(e.target.value)
                 setSelected(null)
               }}
-              className="h-8 max-w-[360px] min-w-0 rounded-lg border border-edge-strong bg-field px-2 text-[13px] text-ink"
+              className="h-8 max-w-[360px] min-w-0 rounded-lg border border-edge-strong bg-field px-2 text-sm text-ink"
             >
               <option value="all">Everything in this session</option>
               {turns.map((t) => (
@@ -162,7 +162,7 @@ export function ReviewDialog({
           )}
           <span className="flex-1" />
           {data && files.length > 0 && (
-            <span className="text-[13px] text-ink-muted">
+            <span className="text-sm text-ink-muted">
               {files.length}
               {data.more ? `+${data.more}` : ''} {files.length === 1 && !data.more ? 'file' : 'files'} <span className="font-mono">
                 <span className="text-success">+{added}</span> <span className="text-danger">−{removed}</span>
@@ -176,18 +176,18 @@ export function ReviewDialog({
           </IconButton>
         </header>
 
-        {!range && <p className="m-6 text-[14px] text-ink-muted">Nothing has been saved yet. The folder is saved each time you send a message in Develop.</p>}
+        {!range && <p className="m-6 text-base text-ink-muted">Nothing has been saved yet. The folder is saved each time you send a message in Develop.</p>}
         {range && !data && !error && (
-          <p role="status" className="m-6 flex items-center gap-2 text-[13px] text-ink-muted">
+          <p role="status" className="m-6 flex items-center gap-2 text-sm text-ink-muted">
             <Spinner className="h-3.5 w-3.5" /> Looking at the folder…
           </p>
         )}
         {error && (
-          <p role="alert" className="m-6 text-[13px] text-danger">
+          <p role="alert" className="m-6 text-sm text-danger">
             {error}
           </p>
         )}
-        {data && files.length === 0 && <p className="m-6 text-[14px] text-ink-muted">Nothing changed in this part of the session.</p>}
+        {data && files.length === 0 && <p className="m-6 text-base text-ink-muted">Nothing changed in this part of the session.</p>}
 
         {data && files.length > 0 && (
           <div className="grid min-h-0 flex-1 grid-cols-[300px_1fr]">
@@ -210,11 +210,11 @@ export function ReviewDialog({
                         className={cn('flex min-w-0 flex-1 items-center gap-2 py-2 pl-4 text-left', seen && 'opacity-60')}
                       >
                         <Icon className={cn('h-4 w-4 shrink-0', TONE[f.status])} />
-                        <span className="min-w-0 flex-1 truncate font-mono text-[12.5px]">
+                        <span className="min-w-0 flex-1 truncate font-mono text-sm">
                           <span className="text-ink-faint">{dir}</span>
                           <span className="text-ink">{basename(f.path)}</span>
                         </span>
-                        <span className="shrink-0 font-mono text-[11.5px]">
+                        <span className="shrink-0 font-mono text-xs">
                           <span className="text-success">+{f.added}</span> <span className="text-danger">−{f.removed}</span>
                         </span>
                       </button>
@@ -238,9 +238,9 @@ export function ReviewDialog({
             {file && (
               <section aria-label={`Changes to ${file.path}`} className="flex min-h-0 min-w-0 flex-col">
                 <div className="flex shrink-0 flex-wrap items-center gap-2 border-b border-edge/70 px-4 py-2.5">
-                  <span className="selectable min-w-0 flex-1 truncate font-mono text-[13px] text-ink">{file.path}</span>
-                  {file.status === 'added' && <span className="rounded bg-success/15 px-1.5 text-[11px] text-success">new</span>}
-                  {file.status === 'deleted' && <span className="rounded bg-danger/15 px-1.5 text-[11px] text-danger">deleted</span>}
+                  <span className="selectable min-w-0 flex-1 truncate font-mono text-sm text-ink">{file.path}</span>
+                  {file.status === 'added' && <span className="rounded bg-success/15 px-1.5 text-xs text-success">new</span>}
+                  {file.status === 'deleted' && <span className="rounded bg-danger/15 px-1.5 text-xs text-danger">deleted</span>}
                   <Button variant="secondary" size="sm" onClick={() => toggleViewed(file.path)}>
                     <Check className="h-3.5 w-3.5" /> {viewed.has(file.path) ? 'Viewed' : 'Mark viewed'}
                   </Button>
@@ -250,7 +250,7 @@ export function ReviewDialog({
                     </Button>
                   ) : (
                     <span className="flex items-center gap-2" role="group" aria-label="Discard this file’s changes?">
-                      <span className="text-[13px] text-ink-muted">Put it back as it was before {scope === 'all' ? 'the session' : 'this message'}?</span>
+                      <span className="text-sm text-ink-muted">Put it back as it was before {scope === 'all' ? 'the session' : 'this message'}?</span>
                       <Button variant="danger" size="sm" disabled={busy} onClick={() => void discard()}>
                         {busy ? 'Putting back…' : 'Yes, put it back'}
                       </Button>

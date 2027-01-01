@@ -40,6 +40,19 @@ const dwm = koffi.load('dwmapi.dll')
 const CHKRECT = koffi.struct('CHKRECT', { left: 'int32', top: 'int32', right: 'int32', bottom: 'int32' })
 const DwmGetWindowAttribute = dwm.func('int32 __stdcall DwmGetWindowAttribute(intptr h, uint32 attr, _Out_ CHKRECT *out, uint32 size)')
 const SetCursorPos = user32.func('bool __stdcall SetCursorPos(int x, int y)')
+const CHKPOINT = koffi.struct('CHKPOINT', { x: 'int32', y: 'int32' })
+const WindowFromPoint = user32.func('intptr __stdcall WindowFromPoint(CHKPOINT p)')
+const GetWindowThreadProcessId = user32.func('uint32 __stdcall GetWindowThreadProcessId(intptr h, _Out_ uint32 *pid)')
+/** Which program (its process) is in front at a place on the screen. */
+const programAt = (p) => {
+  const pid = [0]
+  GetWindowThreadProcessId(WindowFromPoint({ x: Math.round(p.x), y: Math.round(p.y) }), pid)
+  return pid[0]
+}
+/** Celeste's own process, as it says itself: the one that was started here is only a wrapper around it. */
+let celestePid = 0
+/** Clicks that were left out: another program was in front there, and that is a window of whoever uses this computer. */
+let stray = 0
 /** The visible frame of an Electron app's first window, on the screen, the way Windows reports it. */
 const frameOf = async (electronApp) => {
   const hwnd = Number(await electronApp.evaluate(({ BrowserWindow }) => BrowserWindow.getAllWindows()[0].getNativeWindowHandle().readBigUInt64LE(0).toString()))
@@ -54,6 +67,8 @@ function pressStopKey() {
 
 // --- what the stand-in assistant does, round by round ---
 const tool = (name, input) => ({ type: 'tool_use', name: `mcp__celeste-devices__${name}`, input })
+/** It has the computer for so many seconds. One long wait would be over as soon as the screen stands still. */
+const hold = (seconds) => tool('desktop_do', { steps: Array.from({ length: seconds }, () => ({ do: 'wait', seconds: 1 })), look: 'none' })
 const plan = {
   shotW: 0,
   shotH: 0,
@@ -93,7 +108,8 @@ const rounds = {
     }
     if (s === 3) return [tool('desktop_click', inPicture(plan.field))]
     if (s === 4) return [tool('desktop_type', { text: 'Hello from the assistant' })]
-    if (s === 5) return [tool('desktop_click', inPicture(plan.celeste))]
+    // Celeste refuses only what would land on itself, so with another program in front of it this click would go there.
+    if (s === 5) return programAt(plan.celeste) === celestePid ? [tool('desktop_click', inPicture(plan.celeste))] : (stray++, [tool('desktop_wait', { seconds: 1 })])
     if (s === 6) return [tool('desktop_key', { keys: 'ctrl+alt+esc' })]
     if (s === 7) return [tool('desktop_release_control', {})]
     return [{ type: 'text', text: 'Round work is over.' }]
@@ -136,7 +152,7 @@ const rounds = {
       dims(text)
       return [tool('desktop_click', inPicture(plan.button))]
     }
-    if (s === 3) return [tool('desktop_wait', { seconds: 4 })]
+    if (s === 3) return [hold(4)]
     if (s === 4) return [tool('desktop_click', inPicture(plan.button))]
     if (s === 5) return [tool('desktop_release_control', {})]
     return [{ type: 'text', text: 'Round moved is over.' }]
@@ -161,8 +177,8 @@ const rounds = {
     if (s === 3) return [tool('desktop_release_control', {})]
     return [{ type: 'text', text: 'Pressed it.' }]
   },
-  stopbutton: (s) => (s === 1 ? [tool('desktop_wait', { seconds: 10 })] : [{ type: 'text', text: 'Round stopbutton is over.' }]),
-  hotkey: (s) => (s === 1 ? [tool('desktop_wait', { seconds: 10 })] : [{ type: 'text', text: 'Round hotkey is over.' }])
+  stopbutton: (s) => (s === 1 ? [hold(10)] : [{ type: 'text', text: 'Round stopbutton is over.' }]),
+  hotkey: (s) => (s === 1 ? [hold(10)] : [{ type: 'text', text: 'Round hotkey is over.' }])
 }
 const script = (r) => {
   if (r.last.kind === 'text') {
@@ -206,6 +222,7 @@ try {
     return { w: phys.width, h: phys.height }
   })
   plan.phys = screenInfo
+  celestePid = await app.app.evaluate(() => process.pid)
   if (screenInfo.w < 1800 || screenInfo.h < 800) throw new Error(`The screen is ${screenInfo.w} by ${screenInfo.h}; this check needs at least 1800 by 800 so the windows do not overlap.`)
   target = await electron.launch({ args: [join(import.meta.dirname, 'lib', 'desktop-target.cjs')], env: { ...process.env, TARGET_X: '1000', TARGET_Y: '300' } })
   const tp = await target.firstWindow()
@@ -326,6 +343,14 @@ try {
 
   console.log('\n# Allowed: a real click and real typing, in a window of our own')
   await newChat()
+  // Windows does not always let a program that was just started come to the front.
+  const inFront = (on) =>
+    app.app.evaluate(({ BrowserWindow }, on) => {
+      const w = BrowserWindow.getAllWindows()[0]
+      w.setAlwaysOnTop(on)
+      if (on) w.moveTop()
+    }, on)
+  await inFront(true)
   await send('ROUND:work use the screen')
   await answerCard('Allow')
   const bar = await barWindow()
@@ -336,6 +361,8 @@ try {
     .catch(() => undefined)
   await bar?.screenshot({ path: join(out, 'desktop-bar.png') }).catch(() => undefined)
   await page.getByText('Round work is over.').waitFor({ timeout: 90_000 })
+  await inFront(false)
+  check('no other program was in front of the windows of this check', stray === 0)
   const clicks = await tp.evaluate(() => window.clicks)
   const typed = await tp.evaluate(() => document.getElementById('box').value)
   check('the assistant’s click pressed the button in the other window', clicks === 1, `clicks=${clicks}; ${JSON.stringify(results.filter((r) => r.round === 'work').map((r) => r.text.slice(0, 60)))}`)

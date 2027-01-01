@@ -416,6 +416,47 @@ public class CelesteAccessibilityService extends AccessibilityService {
         return root;
     }
 
+    /** The number of the app window in front, or -1. */
+    int frontWindow() {
+        for (android.view.accessibility.AccessibilityWindowInfo w : getWindows()) {
+            if (w.getType() == android.view.accessibility.AccessibilityWindowInfo.TYPE_APPLICATION && w.isActive()) return w.getId();
+        }
+        return -1;
+    }
+
+    /**
+     * An app is in front, and Android gives nothing of it. For a moment that is so while an app starts. When it stays so, the page is marked as sensitive:
+     * since Android 14 only aids for people with a disability see such pages, and Celeste is none (isAccessibilityTool in celeste_accessibility.xml).
+     */
+    boolean hidden() {
+        return front() == null && frontWindow() >= 0;
+    }
+
+    /** The other windows of apps, the largest first: what is written can be in one of these when the one in front has nothing. */
+    List<AccessibilityNodeInfo> behind() {
+        List<android.view.accessibility.AccessibilityWindowInfo> all = new ArrayList<>();
+        for (android.view.accessibility.AccessibilityWindowInfo w : getWindows()) {
+            if (w.getType() == android.view.accessibility.AccessibilityWindowInfo.TYPE_APPLICATION && !(Build.VERSION.SDK_INT >= 26 && w.isInPictureInPictureMode())) all.add(w);
+        }
+        Rect a = new Rect(), b = new Rect();
+        all.sort((v, w) -> {
+            v.getBoundsInScreen(a);
+            w.getBoundsInScreen(b);
+            return Long.compare((long) b.width() * b.height(), (long) a.width() * a.height());
+        });
+        List<AccessibilityNodeInfo> roots = new ArrayList<>();
+        for (android.view.accessibility.AccessibilityWindowInfo w : all) {
+            AccessibilityNodeInfo r = w.getRoot();
+            if (r != null && !getPackageName().contentEquals(r.getPackageName() == null ? "" : r.getPackageName())) roots.add(r);
+        }
+        return roots;
+    }
+
+    /** Android keeps what it was told of the screen, and that can be older than the screen. */
+    void forgetScreen() {
+        if (Build.VERSION.SDK_INT >= 33) clearCache();
+    }
+
     String foregroundPackage() {
         AccessibilityNodeInfo root = front();
         return root != null && root.getPackageName() != null ? root.getPackageName().toString() : "";

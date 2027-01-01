@@ -26,7 +26,7 @@ export function DevicesPanelSection() {
   return (
     <section aria-label="Devices" className="border-b border-edge px-4 pt-3 pb-4">
       <div className="flex items-center justify-between">
-        <h3 className="text-[13px] font-medium tracking-wide text-ink-muted uppercase">Devices</h3>
+        <h3 className="text-sm font-medium text-ink-muted">Devices</h3>
         <div className="flex gap-1">
           <Button size="sm" variant="ghost" aria-label="Add a device" onClick={() => setAddOpen(true)}>
             <Plus className="h-4 w-4" />
@@ -38,9 +38,9 @@ export function DevicesPanelSection() {
       </div>
 
       {devices.length === 0 ? (
-        <p className="mt-2 text-[13px] text-ink-muted">No devices yet. Add a VM, another computer or an Android phone, and the assistant can look at it or work on it, with your approval.</p>
+        <p className="mt-2 text-sm text-ink-muted">No devices yet. Add a VM, another computer or an Android phone for the assistant to work on.</p>
       ) : !sessionId ? (
-        <p className="mt-2 text-[13px] text-ink-muted">Start or open a chat to attach a device to it.</p>
+        <p className="mt-2 text-sm text-ink-muted">Start or open a chat to attach a device to it.</p>
       ) : (
         <ul className="mt-2 space-y-1">
           {devices.map((d) => {
@@ -51,7 +51,7 @@ export function DevicesPanelSection() {
                 <div className="flex items-center gap-3">
                   <DeviceGlyph kind={d.kind} className="shrink-0 text-ink-muted" />
                   <span className="min-w-0 flex-1 leading-tight">
-                    <span className="block truncate text-[14px] text-ink">{d.name}</span>
+                    <span className="block truncate text-base text-ink">{d.name}</span>
                     <AccessBadge level={d.accessLevel} className="mt-1" />
                   </span>
                   <Switch label={`${d.name} attached to this chat`} checked={on} onCheckedChange={(v) => void attach(sessionId, d.id, v)} />
@@ -73,7 +73,7 @@ export function DevicesPanelSection() {
           })}
         </ul>
       )}
-      <p className="mt-3 text-xs leading-relaxed text-ink-faint">{VENDOR_NOTICE}</p>
+      {devices.length > 0 && <p className="mt-3 text-xs leading-relaxed text-ink-faint">{VENDOR_NOTICE}</p>}
     </section>
   )
 }

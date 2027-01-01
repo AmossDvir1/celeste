@@ -29,10 +29,14 @@ import {
   type OpenResult,
   type ProgramResult,
   type ResolveResult,
-  type WindowInfo
+  type WindowInfo,
+  type WindowHow
 } from '@shared/desktop'
-import { asksFirst, findAgain, looksForSomething, sameName, VOICE_TEXT, type VoiceAnswer, type VoiceQuestion, type VoiceState, type VoiceTask } from '@shared/voice'
+import type { VoiceTime } from '../voice/times'
+import { asksFirst, findAgain, sameName, searches, VOICE_TEXT, type VoiceAnswer, type VoiceQuestion, type VoiceState, type VoiceTask } from '@shared/voice'
+import type { DeviceAsk, DeviceFacts } from '@shared/voice-device'
 import { parseUrl } from '@shared/browser'
+import { timeText } from '@shared/when'
 import type { ExtraTool, ExtraTools, ToolResult } from '../workflows/tools'
 
 /*
@@ -48,6 +52,10 @@ export interface DesktopHost {
   unsupported(): Promise<string | null>
   /** A picture of the screen. Later actions are aimed in its pixels. */
   screenshot(): Promise<DesktopShot>
+  /** Keeps what the screen looks like, just before something is done that has to be waited for. Not every computer can tell when a screen is ready. */
+  mark?(): Promise<void>
+  /** Waits until the screen has changed and stands still, and no longer than this. */
+  settle?(mostMs: number): Promise<{ ms: number; still: boolean }>
   /** Does one action. Refuses it, with the reason, if it would touch one of Celeste's own windows. */
   act(action: DesktopAction): Promise<DesktopResult>
   /** The control bar, the border and the stop key: shown with a state, taken away with null. Fails if they cannot be shown. `last`: words that stay a moment longer. */
@@ -67,11 +75,16 @@ export interface DesktopHost {
   find(name: string): Promise<FindResult>
   /** An installed program by its name. Refused for the never list. */
   /** `other`: another window of it than the one in front. Only for a person. */
-  program(name: string, other?: boolean): Promise<ProgramResult>
+  /** `of`: only a program that an address with these parts stands for (shared/names.ts). */
+  program(name: string, other?: boolean, of?: string[]): Promise<ProgramResult>
+  /** Makes one window small, large or as it was: of a program, or the one in front. Only for a person. */
+  arrange(how: WindowHow, program?: string): Promise<{ ok: true; app: string; same?: true } | { ok: false; reason: string }>
   /** Starts a program that `program` found, and waits for its window. */
   open(id: string): Promise<OpenResult>
   /** Opens an address in the person's own browser, and waits for its window. */
   openAddress(url: string): Promise<OpenResult>
+  /** What belongs to the computer itself, such as its volume. Null: Windows did not say, or could not do it. */
+  device(ask: DeviceAsk): Promise<DeviceFacts | null>
   /** For a person who controls a window themself: what can be pressed in it now. `begins`: a new command, so the window comes to the front first. */
   /** `light`: with the whole computer only the beginning, and nothing is read. */
   names(begins: boolean, light?: boolean): Promise<NamesResult>
@@ -107,10 +120,19 @@ export interface DesktopDeps {
   record(sessionId: string, event: DesktopLogEvent): void
   /** True for a session that is a helper: one mouse and keyboard for the whole computer, so a helper asks the assistant that started it. */
   isHelper?: (sessionId: string) => boolean
+  /** How long something took, for the list of times on this computer. Never a word of what it was. */
+  times?(time: VoiceTime): void
   now?: () => number
   /** Where the assistant is told the control ends, as a clock time. */
   clock?: (ms: number) => string
 }
+
+const REMEMBER = z.array(z.object({ what: z.string().max(30), is: z.string().max(120) })).max(3)
+
+/** A wait that is no longer than this is waited as it is. */
+const SHORT_MS = 1_000
+/** How long a program or a page that was just opened may take until it is shown to the assistant. */
+const OPENS_MS = 6_000
 
 /** What the list of recent times calls it when the person has the computer themself. */
 const REASON = 'You, in your own words'
@@ -162,6 +184,8 @@ export interface Job {
   changed(state: VoiceState): void
   /** What stands over the bar about it. */
   task?(): VoiceTask | null
+  /** The assistant wants something about the person to be kept for the next time. Gives how that went, for the assistant. */
+  remember?(things: { what: string; is: string }[]): string
   /**
    * It is over. `said`: what the assistant said about it. Gives the words that stay on the screen a moment longer, or the person who has the computer
    * back, when they go on: then there is no moment without the bar.
@@ -177,9 +201,13 @@ export type EndedBy = 'person' | 'limit' | 'over' | 'chat' | 'done'
 
 /**
  * How a press for a person went. `text` is for them to read. Of something that was opened: `what` it is called, and whether it was in front already
- * (`same`). `missing`: there is no such program, and `told` says which come near.
+ * (`same`). `moved`: something else is written there now, even if all that can be pressed is the same. `missing`: there is no such program, and `told` says
+ * which come near (`near`).
  */
-export type Pressed = { ok: true; what?: string; there?: true; same?: true } | { ok: false; why: 'ended' | 'writing' | 'stopped' | 'stale'; text: string } | { ok: false; why: 'missing'; text: string; told: string }
+export type Pressed = { ok: true; what?: string; there?: true; same?: true; moved?: true; facts?: DeviceFacts } | { ok: false; why: 'ended' | 'writing' | 'stopped' | 'stale'; text: string } | { ok: false; why: 'missing'; text: string; told: string; near?: true }
+
+/** For Gemini, after names that come near the one it gave. It has heard the person, so it can tell best. */
+export const WHICH = 'When it is clear which of them they mean, open that one. Otherwise ask them in one short sentence, such as “Did you mean …?”.'
 
 interface Grant {
   id: string
@@ -238,7 +266,7 @@ const SHAPES = {
     keys: z.string().optional().describe('What to press, such as “ctrl+s”'),
     direction: z.enum(['up', 'down', 'left', 'right']).optional().describe('Of a scroll'),
     amount: z.number().int().min(1).max(20).optional().describe('Wheel clicks of a scroll, default 3'),
-    seconds: z.number().optional().describe('Of a wait')
+    seconds: z.number().optional().describe('Of a wait: the most. It is over sooner, as soon as the screen has changed and stands still, so give 8 after something that opens or loads')
   })
 }
 
@@ -255,7 +283,14 @@ const TOOLS: (ExtraTool & { shape: z.ZodRawShape })[] = [
     name: 'desktop_release_control',
     title: 'Give the screen, mouse and keyboard back',
     description: 'Ends desktop control. Call it as soon as the task is done.',
-    shape: { said: z.string().max(300).optional().describe('One or two short sentences for the user, who may only be looking at the screen: what is done, and what is not') },
+    shape: {
+      said: z.string().max(300).optional().describe('One or two short sentences for the user, who may only be looking at the screen: what is done, and what is not'),
+      remember: z
+        .array(z.object({ what: z.string().max(30), is: z.string().max(120) }))
+        .max(3)
+        .optional()
+        .describe('Only for a task from the voice screen: what you had to ask the user about themself and that stays true, such as what “me” is among their contacts, exactly as they said it. Never a password, a code or a card number')
+    },
     readOnly: false
   },
   {
@@ -389,7 +424,7 @@ export class DesktopControl implements ExtraTools {
 
   constructor(private readonly deps: DesktopDeps) {
     this.now = deps.now ?? (() => Date.now())
-    this.clock = deps.clock ?? ((ms) => new Date(ms).toLocaleTimeString([], { hour: '2-digit', minute: '2-digit' }))
+    this.clock = deps.clock ?? ((ms) => timeText(ms))
   }
 
   list(): ExtraTool[] {
@@ -920,7 +955,7 @@ export class DesktopControl implements ExtraTools {
         // nothing yet, and neither does opening a menu.
         const harmless = thing.field || how === 'right'
         const is: Inspection = harmless && !deed.still ? {} : await under(thing)
-        const asked = harmless ? undefined : [thing.name, is.label ?? ''].find((name) => asksFirst(name, !!thing.dialog))
+        const asked = harmless ? undefined : [thing.name, is.label ?? ''].find((name) => asksFirst(name, !!thing.dialog, is.tab))
         if (gone()) return ended
         if (asked !== undefined && !(await person.ask(asked, thing.of ? VOICE_TEXT.ask(asked, thing.of) : undefined))) return gone() ? ended : stopped(VOICE_TEXT.saidNo(asked))
         // While they thought about it anything can have moved.
@@ -931,7 +966,7 @@ export class DesktopControl implements ExtraTools {
         const { thing, enter } = deed
         // On one line: a line break would be an Enter that nobody was asked about.
         const text = deed.text.replace(/\s+/g, ' ').trim()
-        const looks = looksForSomething(thing.name)
+        const looks = searches(thing)
         const no = () => (gone() ? ended : stopped(VOICE_TEXT.notWritten(thing.name)))
         if (enter && !looks && !(await person.ask(thing.name, VOICE_TEXT.askWrite(text, thing.name)))) return no()
 
@@ -950,6 +985,8 @@ export class DesktopControl implements ExtraTools {
           const r = await act({ type: 'key', keys: deed.replace || looks ? 'ctrl+a' : 'ctrl+end' }, thing.name)
           if (!r.ok) return r
         }
+        // Only to take away what is in it.
+        if (!text) return field.value === '' ? clicked : act({ type: 'key', keys: 'delete' }, thing.name)
         const typed = await act({ type: 'type', text }, thing.name)
         if (!typed.ok || !enter) return typed
         await this.sleep(60, g.now.signal)
@@ -965,6 +1002,27 @@ export class DesktopControl implements ExtraTools {
         if (deed.asks && !(await person.ask(deed.name))) return gone() ? ended : stopped(VOICE_TEXT.saidNo(deed.name))
         return act({ type: 'key', keys: deed.keys, ...(deed.times ? { times: deed.times } : {}) }, deed.name)
 
+      case 'device': {
+        if (g.scope.kind !== 'screen') return stopped(VOICE_TEXT.notDevice)
+        const facts = await this.deps.host.device(deed.ask).catch(() => null)
+        if (this.grant !== g) return ended
+        if (!facts) return { ok: false, why: 'missing', text: VOICE_TEXT.notDevice, told: `${VOICE_TEXT.notDevice} Go the way through the programs and the settings of this computer instead.` }
+        g.lastAt = this.now()
+        g.actions++
+        return { ok: true, facts }
+      }
+
+      case 'window': {
+        const { how, program = '' } = deed
+        if (g.scope.kind !== 'screen') return stopped(VOICE_TEXT.notArranged(''))
+        const r = await this.deps.host.arrange(how, program).catch((err: unknown) => ({ ok: false as const, reason: err instanceof Error ? err.message : String(err) }))
+        if (this.grant !== g) return ended
+        if (!r.ok) return { ok: false, why: 'missing', text: VOICE_TEXT.notArranged(program), told: r.reason }
+        g.lastAt = this.now()
+        g.actions++
+        return { ok: true, what: r.app, ...(r.same ? { same: true as const } : {}) }
+      }
+
       case 'open': {
         if (g.scope.kind !== 'screen') return stopped(VOICE_TEXT.notOpened('site' in deed ? deed.site : deed.program))
         const { host } = this.deps
@@ -977,9 +1035,9 @@ export class DesktopControl implements ExtraTools {
           name = url.hostname.replace(/^www\./, '')
           open = () => host.openAddress(url.toString())
         } else {
-          const program = await host.program(deed.program, deed.other).catch((err: unknown): ProgramResult => wrong(err))
+          const program = await host.program(deed.program, deed.other, deed.of).catch((err: unknown): ProgramResult => wrong(err))
           if (gone()) return ended
-          if (!program.ok) return { ok: false, why: 'missing', text: VOICE_TEXT.notOpened(deed.program), told: program.reason }
+          if (!program.ok) return { ok: false, why: 'missing', text: VOICE_TEXT.notOpened(deed.program), told: program.near ? `${program.reason} ${WHICH}` : program.reason, ...(program.near ? { near: true as const } : {}) }
           name = program.name
           open = () => host.open(program.id)
           // Whoever has one of these open can change anything, and "Uninstall …" is in the Start menu too.
@@ -1020,11 +1078,13 @@ export class DesktopControl implements ExtraTools {
     const beside = task?.sessionId === sessionId ? task : null
     if (name === 'desktop_release_control') {
       if (!this.active(sessionId)) return ok('You did not have control.')
-      const said = (args as { said?: unknown } | null | undefined)?.said
+      const { said, remember } = (args ?? {}) as { said?: unknown; remember?: unknown }
+      const things = REMEMBER.safeParse(remember)
+      const kept = things.success ? ((beside ?? this.grant)?.job?.remember?.(things.data) ?? '') : ''
       const [why, words] = ['The assistant said it was done.', typeof said === 'string' ? said.slice(0, 300) : undefined]
       if (beside) this.endTask(sessionId, why, 'done', words)
       else this.stop(why, 'done', words)
-      return ok('Control ended. Thank you.')
+      return ok(`Control ended. Thank you.${kept && ` ${kept}`}`)
     }
     if (beside) {
       const held = await this.turnOf(beside)
@@ -1039,8 +1099,9 @@ export class DesktopControl implements ExtraTools {
       const p = parse({ seconds: z.number() }, args)
       if (!p.ok) return p.error
       const seconds = Math.min(Math.max(p.data.seconds, 0.1), DESKTOP_LIMITS.maxWaitSeconds)
-      await this.sleep(seconds * 1000, g.now.signal)
-      return g.stop.signal.aborted ? fail('Control ended while waiting.') : this.grant !== g ? fail(this.gone(g)) : this.touch(g, ok(`Waited ${seconds} seconds.`))
+      const { ms, still } = await this.ready(g, seconds * 1000)
+      if (g.stop.signal.aborted) return fail('Control ended while waiting.')
+      return this.grant !== g ? fail(this.gone(g)) : this.touch(g, ok(still ? `Waited ${(ms / 1000).toFixed(1)} seconds: the screen stands still.` : `Waited ${seconds} seconds.`))
     }
 
     if (name === 'desktop_list_windows') {
@@ -1151,6 +1212,8 @@ export class DesktopControl implements ExtraTools {
       places.set(id, await this.deps.host.resolve(id).catch((err: unknown): ResolveResult => ({ ok: false, reason: err instanceof Error ? err.message : String(err) })))
     }
     let failed = false
+    /** The last thing was a wait, so there is nothing more to wait for. */
+    let waited = false
     for (const [i, s] of steps.entries()) {
       const nth = `${i + 1}. `
       const rest = steps.length - i
@@ -1158,6 +1221,8 @@ export class DesktopControl implements ExtraTools {
         report.push(`The time for one call is up, so the last ${rest === 1 ? 'step was' : `${rest} steps were`} not done. Look at the screen and go on with a new call.`)
         break
       }
+      waited = s.do === 'wait'
+      if (!waited && steps[i + 1]?.do === 'wait') await this.deps.host.mark?.().catch(() => undefined)
       const r = await this.oneStep(g, s, places)
       if (this.grant !== g) return fail([...report, nth + r.text, this.gone(g)].join('\n'))
       report.push(nth + r.text)
@@ -1169,7 +1234,7 @@ export class DesktopControl implements ExtraTools {
     }
     if (look === 'none') return { text: report.join('\n'), isError: failed }
     // The program needs a moment to show what the last step did.
-    await this.sleep(350, g.now.signal)
+    if (!waited) await this.sleep(350, g.now.signal)
     if (this.grant !== g) return fail([...report, this.gone(g)].join('\n'))
     const shot = await this.picture(g)
     const list = look === 'picture' || shot.isError ? null : await this.listed(g)
@@ -1180,8 +1245,8 @@ export class DesktopControl implements ExtraTools {
   private async oneStep(g: Grant, s: z.infer<typeof SHAPES.step>, places: Map<number, ResolveResult>): Promise<ToolResult> {
     if (s.do === 'wait') {
       const seconds = Math.min(Math.max(s.seconds ?? 1, 0.1), DESKTOP_LIMITS.maxWaitSeconds)
-      await this.sleep(seconds * 1000, g.now.signal)
-      return this.touch(g, ok(`Waited ${seconds} seconds.`))
+      const { ms, still } = await this.ready(g, seconds * 1000)
+      return this.touch(g, ok(still ? `Waited ${(ms / 1000).toFixed(1)} seconds: the screen stands still.` : `Waited ${seconds} seconds.`))
     }
     let tool: string
     let args: Record<string, unknown> = {}
@@ -1207,6 +1272,31 @@ export class DesktopControl implements ExtraTools {
     const r = await this.did(g, action)
     const what = s.name !== undefined && s.do !== 'type' && s.do !== 'key' ? ` (“${s.name.slice(0, 60)}”)` : ''
     return r.ok ? ok(`${r.text}${what}`) : fail(r.text + what)
+  }
+
+  /** Waits until the screen stands still, and no longer than this. Where nobody can tell, and for a second or less, all of it is waited. */
+  private async ready(g: Grant, mostMs: number, after: 'wait' | 'program' | 'page' = 'wait'): Promise<{ ms: number; still: boolean }> {
+    const r = await this.stands(g, mostMs)
+    if (mostMs > SHORT_MS) this.deps.times?.({ kind: 'wait', after, most: mostMs, took: r.ms, still: r.still })
+    return r
+  }
+
+  private async stands(g: Grant, mostMs: number): Promise<{ ms: number; still: boolean }> {
+    const began = this.now()
+    const { signal } = g.now
+    if (mostMs > SHORT_MS && this.deps.host.settle && !signal.aborted) {
+      let stop = () => {}
+      const over = new Promise<null>((resolve) => {
+        stop = () => resolve(null)
+        signal.addEventListener('abort', stop, { once: true })
+      })
+      const r = await Promise.race([this.deps.host.settle(mostMs).catch(() => null), over])
+      signal.removeEventListener('abort', stop)
+      if (r) return r
+    }
+    const left = mostMs - (this.now() - began)
+    if (left > 0) await this.sleep(left, signal)
+    return { ms: this.now() - began, still: false }
   }
 
   /** Where the thing with this name is. A screen that has just been opened gets the time to show it. */
@@ -1243,6 +1333,7 @@ export class DesktopControl implements ExtraTools {
       }
     }
     if (g.job && g.job.doing !== `Opening ${program.name}`) this.doing(g.sessionId, `Opening ${program.name}`)
+    await this.deps.host.mark?.().catch(() => undefined)
     const opened = await this.deps.host.open(program.id).catch((err: unknown): OpenResult => ({ ok: false, reason: err instanceof Error ? err.message : String(err) }))
     if (this.grant !== g) return fail(this.gone(g))
     g.lastAt = this.now()
@@ -1250,9 +1341,10 @@ export class DesktopControl implements ExtraTools {
     this.record(g, `Open “${program.name}”`, opened.ok)
     void this.showBar(g).catch(() => undefined)
     if (!opened.ok) return fail(opened.reason)
-    await this.sleep(500, g.now.signal)
+    const { still } = this.deps.host.settle ? await this.ready(g, OPENS_MS, 'program') : await this.ready(g, 500)
+    if (this.grant !== g) return fail(this.gone(g))
     const shot = await this.picture(g)
-    return { ...shot, text: `“${program.name}” is open: window ${opened.window}, “${opened.title}” (${opened.app}). It may still be loading.\n${shot.text}` }
+    return { ...shot, text: `“${program.name}” is open: window ${opened.window}, “${opened.title}” (${opened.app}).${still ? '' : ' It may still be loading.'}\n${shot.text}` }
   }
 
   /** Opens an address in the person's own browser, where they are signed in. */
@@ -1265,6 +1357,7 @@ export class DesktopControl implements ExtraTools {
     if (held) return fail(held)
     const site = url.hostname.replace(/^www\./, '')
     if (g.job && g.job.doing !== `Opening ${site}`) this.doing(g.sessionId, `Opening ${site}`)
+    await this.deps.host.mark?.().catch(() => undefined)
     const opened = await this.deps.host.openAddress(url.toString()).catch((err: unknown): OpenResult => ({ ok: false, reason: err instanceof Error ? err.message : String(err) }))
     if (this.grant !== g) return fail(this.gone(g))
     g.lastAt = this.now()
@@ -1272,9 +1365,10 @@ export class DesktopControl implements ExtraTools {
     this.record(g, `Open ${site} in the browser`, opened.ok)
     void this.showBar(g).catch(() => undefined)
     if (!opened.ok) return fail(opened.reason)
-    await this.sleep(1_200, g.now.signal)
+    const { still } = this.deps.host.settle ? await this.ready(g, OPENS_MS, 'page') : await this.ready(g, 1_200, 'page')
+    if (this.grant !== g) return fail(this.gone(g))
     const shot = await this.picture(g)
-    return { ...shot, text: `${site} is opening in window ${opened.window}, “${opened.title}” (${opened.app}). It may still be loading.\n${shot.text}` }
+    return { ...shot, text: `${site} is ${still ? 'open' : 'opening'} in window ${opened.window}, “${opened.title}” (${opened.app}).${still ? '' : ' It may still be loading.'}\n${shot.text}` }
   }
 
   /** Turns an element number into the point it is at now, so everything after treats it like any other point and checks it the same way. */
@@ -1530,7 +1624,7 @@ export class DesktopControl implements ExtraTools {
         void this.showBar(g).catch(() => undefined)
         return fail('Refused: this looks like a password field. Never type a password or any secret. Ask the user to type it themselves, then carry on.')
       }
-      if (info.label && isConsequential(info.label) && (action.type !== 'click' || action.button === 'left')) {
+      if (info.label && isConsequential(info.label, info.tab) && (action.type !== 'click' || action.button === 'left')) {
         const label = info.label.length > 80 ? `${info.label.slice(0, 80)}…` : info.label
         g.paused = PAUSED_APPROVAL
         // The bar of a big task waits for the question itself.

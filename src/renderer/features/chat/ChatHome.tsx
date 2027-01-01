@@ -28,7 +28,7 @@ const SUGGESTIONS: Record<HomeMode, { icon: typeof Code; text: string }[]> = {
 
 /**
  * The home screen of Chat and Develop, from design/Inner chat design.jpeg:
- * eyebrow, greeting, composer, three suggestions, over the glow arc.
+ * greeting, composer, three suggestions, over the glow arc. (The words over the greeting in the picture stand under the logo.)
  */
 export function ChatHome({
   mode,
@@ -57,14 +57,13 @@ export function ChatHome({
       <div className="relative h-full min-h-0 overflow-hidden">
         <GlowArc />
         <div className="relative z-10 mx-auto flex h-full w-[min(881px,calc(100%-96px))] -translate-x-0.5 flex-col justify-center pt-[102px] pb-6">
-          <div className="text-xs font-medium tracking-[0.22em] text-ink-muted/80 uppercase">Your AI workbench</div>
-          <h1 className="mt-[26px] text-[54px] leading-[1.1] font-bold text-ink">
+          <h1 className="text-4xl leading-[1.1] font-bold text-ink">
             {greeting ?? greetingFor()},{' '}
             <span className="bg-gradient-to-r from-[#f45f9d] via-[#c06ae0] to-[#8f8aff] bg-clip-text text-transparent">
               {userName}.
             </span>
           </h1>
-          <p className="mt-[16px] text-[27.5px] leading-9 font-light text-ink-soft">
+          <p className="mt-[16px] text-2xl leading-9 font-light text-ink-soft">
             {mode === 'develop' ? 'Which project are we working on?' : 'What would you like to work on today?'}
           </p>
 
@@ -91,7 +90,7 @@ export function ChatHome({
                 key={s}
                 type="button"
                 onClick={() => setText(s)}
-                className="group flex h-[50px] items-center gap-3.5 rounded-full border border-edge-strong bg-panel/30 pr-[17px] pl-6 text-[14.5px] text-ink transition-colors hover:border-accent-edge hover:bg-raised/70"
+                className="group flex h-[50px] items-center gap-3.5 rounded-full border border-edge-strong bg-panel/30 pr-[17px] pl-6 text-base text-ink transition-colors hover:border-accent-edge hover:bg-raised/70"
               >
                 <Icon className="h-[18px] w-[18px] text-ink-soft" />
                 {s}

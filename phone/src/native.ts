@@ -174,7 +174,7 @@ export const abilities = {
 
 /** What happened on Celeste's bar over the other apps. `text`: what they wrote, the question they answered, or why it is over. */
 export interface HereEvent {
-  what: 'hold' | 'letGo' | 'drop' | 'sound' | 'yes' | 'no' | 'say' | 'over'
+  what: 'hold' | 'letGo' | 'cancel' | 'drop' | 'sound' | 'yes' | 'no' | 'say' | 'over'
   text?: string
   /** Base64: 16 kHz, one channel, 16 bits. */
   sound?: string

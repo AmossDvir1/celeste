@@ -7,6 +7,17 @@
   --font-sans: 'Outfit Variable', 'Segoe UI', system-ui, sans-serif;
   --font-mono: 'JetBrains Mono Variable', ui-monospace, 'Cascadia Code', Consolas, monospace;
 
+  /* These and no others: Tailwind's own sizes are taken away. A line's height comes from where the text stands. */
+  --text-*: initial;
+  --text-xs: var(--fs-xs);
+  --text-sm: var(--fs-sm);
+  --text-base: var(--fs-base);
+  --text-lg: var(--fs-lg);
+  --text-xl: var(--fs-xl);
+  --text-2xl: var(--fs-2xl);
+  --text-3xl: var(--fs-3xl);
+  --text-4xl: var(--fs-4xl);
+
   --color-canvas: var(--c-canvas);
   --color-panel: var(--c-panel);
   --color-raised: var(--c-raised);
@@ -54,7 +65,7 @@
     background: var(--c-canvas);
     color: var(--c-ink);
     font-family: var(--font-sans);
-    font-size: 14px;
+    font-size: var(--fs-base);
     line-height: 1.5;
     -webkit-font-smoothing: antialiased;
     overflow: hidden;
@@ -126,11 +137,11 @@
   --xy-node-boxshadow-selected: none;
   --xy-edge-stroke: var(--c-accent);
 }
-.react-flow__attribution {
+.react-flow .react-flow__attribution {
   background: transparent;
-  font-size: 10px;
+  font-size: var(--fs-xs);
 }
-.react-flow__attribution a {
+.react-flow .react-flow__attribution a {
   color: var(--c-ink-muted);
 }
 .react-flow__controls {

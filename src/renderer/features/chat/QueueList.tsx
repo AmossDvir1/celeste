@@ -1,7 +1,7 @@
 import { Check, Paperclip, Pencil, Play, Trash2, X, Zap } from 'lucide-react'
 import { heldText, type QueueAction, type QueuedMessage, type QueueState } from '@shared/queue'
 import { IconButton } from '@/components/ui'
-import { clockText } from '@shared/usage'
+import { whenText } from '@shared/when'
 import { cn } from '@/lib/cn'
 
 /** What a waiting message shows: its first words, or what it carries when it has no words. */
@@ -58,7 +58,7 @@ export function QueueList({
     <div className="mb-2 rounded-xl border border-edge bg-raised/50 px-2 py-1.5" role="list" aria-label="Messages waiting">
       {queue.paused && (
         <div className="mb-1 flex flex-wrap items-center gap-2 px-1.5 py-1 text-xs text-ink-soft">
-          <span>{heldText(queue, working, Date.now(), (at) => clockText(at, Date.now()))}</span>
+          <span>{heldText(queue, working, Date.now(), (at) => whenText(at))}</span>
           <button type="button" onClick={() => onAction({ type: 'resume' })} className="inline-flex items-center gap-1 font-medium text-accent-text hover:underline">
             <Play className="h-3 w-3" /> Send {queue.items.length === 1 ? 'it' : 'them'}{queue.waitUntil !== undefined && queue.waitUntil > Date.now() ? ' now' : ''}
           </button>
@@ -71,7 +71,7 @@ export function QueueList({
         const mine = editing?.id === m.id
         return (
           <div key={m.id} role="listitem" className={cn('group flex items-center gap-1.5 rounded-lg px-1.5 py-1', !mine && 'hover:bg-hover')}>
-            <span className="w-4 shrink-0 text-center text-[11px] tabular-nums text-ink-faint">{i + 1}</span>
+            <span className="w-4 shrink-0 text-center text-xs tabular-nums text-ink-faint">{i + 1}</span>
             {mine ? (
               <input
                 autoFocus
@@ -82,10 +82,10 @@ export function QueueList({
                   if (e.key === 'Enter' && !e.nativeEvent.isComposing) commit()
                   if (e.key === 'Escape') finish()
                 }}
-                className="selectable min-w-0 flex-1 rounded-md border border-edge-strong bg-transparent px-2 py-1 text-[13px] text-ink outline-none"
+                className="selectable min-w-0 flex-1 rounded-md border border-edge-strong bg-transparent px-2 py-1 text-sm text-ink outline-none"
               />
             ) : (
-              <span className="flex min-w-0 flex-1 items-center gap-1.5 text-[13px] text-ink" title={m.text}>
+              <span className="flex min-w-0 flex-1 items-center gap-1.5 text-sm text-ink" title={m.text}>
                 <span className="truncate">{label(m)}</span>
                 {m.text.trim() && m.attachments.length + (m.context?.length ?? 0) > 0 && <Paperclip className="h-3 w-3 shrink-0 text-ink-faint" />}
               </span>

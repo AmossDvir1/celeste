@@ -83,7 +83,7 @@ const UserMessage = memo(function UserMessage({
     return (
       <div className="animate-fade-up flex flex-col items-start gap-1">
         <div className="text-xs text-ink-faint">From {parentTitle ?? 'the assistant that started this helper'}</div>
-        <div className="selectable max-w-[78%] rounded-2xl rounded-bl-md border border-accent-edge/60 bg-accent-soft/40 px-4 py-2.5 text-[15px] leading-[1.6] whitespace-pre-wrap text-ink">{item.text}</div>
+        <div className="selectable max-w-[78%] rounded-2xl rounded-bl-md border border-accent-edge/60 bg-accent-soft/40 px-4 py-2.5 text-lg leading-[1.6] whitespace-pre-wrap text-ink">{item.text}</div>
       </div>
     )
   }
@@ -92,7 +92,7 @@ const UserMessage = memo(function UserMessage({
       {item.context && <ContextStrip items={item.context} className="max-w-[78%] justify-end" />}
       {item.attachments.length > 0 && <AttachmentStrip items={item.attachments} className="max-w-[78%] justify-end" />}
       {item.text && (
-        <div className="selectable max-w-[78%] rounded-2xl rounded-br-md border border-edge bg-raised px-4 py-2.5 text-[15px] leading-[1.6] whitespace-pre-wrap text-ink">
+        <div className="selectable max-w-[78%] rounded-2xl rounded-br-md border border-edge bg-raised px-4 py-2.5 text-lg leading-[1.6] whitespace-pre-wrap text-ink">
           {item.text}
         </div>
       )}
@@ -134,7 +134,7 @@ function HelperBanner({ parentId, parentTitle, develop, moonName: moon }: { pare
   const open = useSessions((s) => s.open)
   const exists = useSessions((s) => s.sessions[parentId] !== undefined)
   return (
-    <div role="note" aria-label={moon ? moon : 'Helper'} className="rounded-xl border border-edge bg-field/50 px-3.5 py-2.5 text-[13px] text-ink-muted">
+    <div role="note" aria-label={moon ? moon : 'Helper'} className="rounded-xl border border-edge bg-field/50 px-3.5 py-2.5 text-sm text-ink-muted">
       {moon ? `The ${moon} in` : 'Helper started by the assistant in'}{' '}
       {exists ? (
         <button type="button" onClick={() => open(parentId)} className="font-medium text-ink underline decoration-edge-strong underline-offset-2 hover:text-accent-text">
@@ -195,7 +195,7 @@ const BackgroundNotice = memo(function BackgroundNotice({ item, sessionId, onSto
   }, [output])
 
   return (
-    <div className="max-w-[760px] overflow-hidden rounded-xl border border-edge bg-panel/60 text-[13.5px]">
+    <div className="max-w-[760px] overflow-hidden rounded-xl border border-edge bg-panel/60 text-base">
       <div className="flex items-center gap-2 px-3 py-2" title={item.command}>
         <SquareTerminal className="h-4 w-4 shrink-0 text-ink-muted" />
         <span className="min-w-0 flex-1 truncate text-ink">{running ? `Running in the background: ${item.title}` : item.status === 'stopped' ? `Stopped: ${item.title}` : item.summary || item.title}</span>
@@ -213,7 +213,7 @@ const BackgroundNotice = memo(function BackgroundNotice({ item, sessionId, onSto
         {running ? <Spinner className="h-3.5 w-3.5" /> : item.status === 'completed' ? <Check className="h-3.5 w-3.5 text-success" /> : <X className="h-3.5 w-3.5 text-danger" />}
       </div>
       {showing && (
-        <pre ref={box} aria-label="Output" className="selectable max-h-[260px] overflow-auto border-t border-edge/70 bg-field p-3 font-mono text-[12.5px] leading-[1.6] whitespace-pre-wrap text-ink-muted">
+        <pre ref={box} aria-label="Output" className="selectable max-h-[260px] overflow-auto border-t border-edge/70 bg-field p-3 font-mono text-sm leading-[1.6] whitespace-pre-wrap text-ink-muted">
           {output === null ? 'Reading…' : 'error' in output ? output.error : `${output.truncated ? '[only the end is shown]\n' : ''}${output.text.trimEnd() || '(nothing written yet)'}`}
         </pre>
       )}
@@ -236,7 +236,7 @@ const AssistantMessage = memo(function AssistantMessage({ item, author }: { item
   return (
     <div className="animate-fade-up max-w-[760px]">
       {author && (
-        <div className="mb-1 flex items-center gap-1.5 text-[13px] text-ink-soft">
+        <div className="mb-1 flex items-center gap-1.5 text-sm text-ink-soft">
           <MoonMark role={author.role} second={author.second} size={24} />
           <span className="font-medium">{author.name}</span>
           <span className="text-ink-faint">{author.model}</span>
@@ -264,13 +264,13 @@ function drawsNothing(item: Extract<TimelineItem, { kind: 'assistant' }>): boole
 const ThinkingRow = memo(function ThinkingRow({ item }: { item: ThinkingItem }) {
   const [open, setOpen] = useState(false)
   const done = item.endedAt !== undefined
-  const body = 'mt-1 ml-1 border-l-2 border-edge-strong pl-4 text-[13.5px] leading-[1.65] text-ink-muted italic'
+  const body = 'mt-1 ml-1 border-l-2 border-edge-strong pl-4 text-base leading-[1.65] text-ink-muted italic'
   if (!done) {
     // While it streams only the last lines show, and a click opens all of it. (A long line of thought is a lot to draw for each word.)
     const tail = item.text.length > TAIL ? `…${item.text.slice(-TAIL).trimStart()}` : item.text
     return (
       <div className="max-w-[760px]">
-        <button type="button" aria-expanded={open} onClick={() => setOpen(!open)} className="flex items-center gap-1.5 rounded-md py-0.5 text-[13px] text-ink-muted hover:text-ink">
+        <button type="button" aria-expanded={open} onClick={() => setOpen(!open)} className="flex items-center gap-1.5 rounded-md py-0.5 text-sm text-ink-muted hover:text-ink">
           <ChevronRight className={cn('h-3.5 w-3.5 transition-transform', open && 'rotate-90')} />
           <ShimmerText active>Thinking</ShimmerText>
         </button>
@@ -284,7 +284,7 @@ const ThinkingRow = memo(function ThinkingRow({ item }: { item: ThinkingItem }) 
         type="button"
         aria-expanded={open}
         onClick={() => setOpen(!open)}
-        className="flex items-center gap-1.5 rounded-md py-0.5 text-[13px] text-ink-muted hover:text-ink"
+        className="flex items-center gap-1.5 rounded-md py-0.5 text-sm text-ink-muted hover:text-ink"
       >
         <ChevronRight className={cn('h-3.5 w-3.5 transition-transform', open && 'rotate-90')} />
         Thought for {formatDuration((item.endedAt ?? item.startedAt) - item.startedAt)}
@@ -324,16 +324,16 @@ const ToolCard = memo(function ToolCard({ item, detailed }: { item: ToolItem; de
         className={cn('flex w-full items-center gap-2.5 px-3 py-2 text-left', hasBody && 'hover:bg-hover')}
       >
         <Icon className="h-4 w-4 shrink-0 text-ink-muted" />
-        <span className={cn('min-w-0 flex-1 truncate text-[13.5px]', item.tool === 'shell' && 'font-mono text-[12.5px]')}>{item.title}</span>
+        <span className={cn('min-w-0 flex-1 truncate text-base', item.tool === 'shell' && 'font-mono text-sm')}>{item.title}</span>
         {duration && <span className="shrink-0 text-xs text-ink-faint">{duration}</span>}
         <StatusMark status={item.status} />
         {hasBody && <ChevronRight className={cn('h-4 w-4 shrink-0 text-ink-faint transition-transform', open && 'rotate-90')} />}
       </button>
       {open && hasBody && (
-        <div className="space-y-2 border-t border-edge/70 p-3">
-          {item.diff && item.diff.length > 0 && <DiffList diffs={item.diff} />}
+        <div className="divide-y divide-edge/70 border-t border-edge/70">
+          {item.diff && item.diff.length > 0 && <DiffList diffs={item.diff} inCard />}
           {item.output.trim() && (
-            <pre className="selectable max-h-[260px] overflow-auto rounded-lg bg-field p-3 font-mono text-[12.5px] leading-[1.6] whitespace-pre-wrap text-ink-muted">
+            <pre className="selectable max-h-[260px] overflow-auto bg-field p-3 font-mono text-sm leading-[1.6] whitespace-pre-wrap text-ink-muted">
               {item.status === 'running' && outputLines.length > 8 ? outputLines.slice(-8).join('\n') : item.output.trimEnd()}
             </pre>
           )}
@@ -364,7 +364,7 @@ const ActivityGroup = memo(
           type="button"
           aria-expanded={open}
           onClick={() => setOpen(!open)}
-          className="flex items-center gap-2 rounded-md py-0.5 text-[13px] text-ink-muted hover:text-ink"
+          className="flex items-center gap-2 rounded-md py-0.5 text-sm text-ink-muted hover:text-ink"
         >
           <ChevronRight className={cn('h-3.5 w-3.5 transition-transform', open && 'rotate-90')} />
           {running ? (
@@ -409,21 +409,21 @@ const ApprovalCard = memo(function ApprovalCard({
   if (item.status !== 'pending') {
     const allowed = item.status === 'allowed'
     return (
-      <div className="flex max-w-[760px] items-center gap-2 text-[13px] text-ink-muted">
+      <div className="flex max-w-[760px] items-center gap-2 text-sm text-ink-muted">
         {allowed ? <Check className="h-3.5 w-3.5 text-success" /> : <X className="h-3.5 w-3.5 text-danger" />}
-        {allowed ? 'You allowed' : 'You denied'}: <span className="truncate font-mono text-[12.5px]">{item.title}</span>
+        {allowed ? 'You allowed' : 'You denied'}: <span className="truncate font-mono text-sm">{item.title}</span>
       </div>
     )
   }
   return (
     <div role="group" aria-label="Approval needed" className="animate-fade-up max-w-[760px] rounded-xl border border-accent-edge bg-accent-soft/50 p-4">
-      <div className="flex items-center gap-2 text-[14px] font-medium text-ink">
+      <div className="flex items-center gap-2 text-base font-medium text-ink">
         <ShieldQuestion className="h-[18px] w-[18px] text-accent-text" />
         {onDevice ? (item.title.endsWith('?') ? item.title : `${item.title}?`) : (APPROVAL_TITLE[item.tool] ?? 'Allow this action?')}
       </div>
       <div className="mt-2.5 flex items-start gap-2.5 rounded-lg bg-field px-3 py-2.5">
         <Icon className="mt-0.5 h-4 w-4 shrink-0 text-ink-muted" />
-        <div className="selectable min-w-0 font-mono text-[12.5px] leading-[1.6] break-words whitespace-pre-wrap text-ink">
+        <div className="selectable min-w-0 font-mono text-sm leading-[1.6] break-words whitespace-pre-wrap text-ink">
           {item.detail ?? item.title}
         </div>
       </div>
@@ -471,8 +471,8 @@ const ErrorCard = memo(function ErrorCard({ item, onRetry }: { item: Extract<Tim
     <div role="alert" className="animate-fade-up flex max-w-[760px] items-start gap-3 rounded-xl border border-danger/40 bg-danger/10 p-4">
       <CircleAlert className="mt-0.5 h-[18px] w-[18px] shrink-0 text-danger" />
       <div className="min-w-0 flex-1">
-        <div className="text-[14px] font-medium text-ink">Something went wrong</div>
-        <div className="mt-0.5 text-[13.5px] text-ink-muted">{item.error.message}</div>
+        <div className="text-base font-medium text-ink">Something went wrong</div>
+        <div className="mt-0.5 text-base text-ink-muted">{item.error.message}</div>
         {item.error.retryable && onRetry && (
           <Button variant="secondary" size="sm" className="mt-3" onClick={onRetry}>
             Try again
@@ -485,7 +485,7 @@ const ErrorCard = memo(function ErrorCard({ item, onRetry }: { item: Extract<Tim
 
 export function ActivityLine({ activity }: { activity: NonNullable<Session['activity']> }) {
   return (
-    <div role="status" aria-live="polite" className="flex items-center gap-2.5 text-[14px]">
+    <div role="status" aria-live="polite" className="flex items-center gap-2.5 text-base">
       {activity.working ? (
         <span className="relative flex h-2.5 w-2.5">
           <span className="absolute inline-flex h-full w-full animate-ping rounded-full bg-accent opacity-60" />

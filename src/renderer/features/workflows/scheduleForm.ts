@@ -28,13 +28,6 @@ export const atText = (ms: number): string => {
   return `${d.getFullYear()}-${pad(d.getMonth() + 1)}-${pad(d.getDate())}T${pad(d.getHours())}:${pad(d.getMinutes())}`
 }
 
-/** "Mon 17 Nov, 09:00": when something is, for a line of text. */
-export const atWords = (ms: number): string => {
-  const d = new Date(ms)
-  const day = d.toLocaleDateString('en-GB', { weekday: 'short', day: 'numeric', month: 'short', ...(d.getFullYear() === new Date().getFullYear() ? {} : { year: 'numeric' }) })
-  return `${day.replace(',', '')}, ${pad(d.getHours())}:${pad(d.getMinutes())}`
-}
-
 /** An hour from now, rounded up to the next five minutes: a good first answer for "once". */
 export function soon(now = Date.now()): string {
   return atText(Math.ceil((now + 3_600_000) / 300_000) * 300_000)

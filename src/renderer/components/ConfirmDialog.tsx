@@ -27,7 +27,7 @@ export function ConfirmDialog({
   return (
     <Modal open={open} onOpenChange={(next) => !next && onCancel()} title={title} initialFocus={cancel} className="w-[min(440px,calc(100vw-48px))]">
       <div className="px-6 pt-2 pb-5">
-        <div className="text-[14px] leading-relaxed text-ink-muted">{children}</div>
+        <div className="text-base leading-relaxed text-ink-muted">{children}</div>
         <div className="mt-5 flex justify-end gap-2">
           <Button ref={cancel} variant="ghost" onClick={onCancel}>
             Cancel

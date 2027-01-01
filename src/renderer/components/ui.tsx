@@ -15,9 +15,9 @@ export const VARIANT: Record<Variant, string> = {
   danger: 'border border-danger/40 text-danger hover:bg-danger/10'
 }
 export const SIZE: Record<Size, string> = {
-  sm: 'h-8 gap-1.5 px-3 text-[13px]',
-  md: 'h-9 gap-2 px-4 text-sm',
-  lg: 'h-11 gap-2 px-5 text-[15px]'
+  sm: 'h-8 gap-1.5 px-3 text-sm',
+  md: 'h-9 gap-2 px-4 text-base',
+  lg: 'h-11 gap-2 px-5 text-base'
 }
 
 interface ButtonProps extends ButtonHTMLAttributes<HTMLButtonElement> {
@@ -110,7 +110,7 @@ export function Tip({
 
 export function Kbd({ children }: { children: ReactNode }) {
   return (
-    <kbd className="rounded border border-edge-strong bg-raised px-1.5 py-0.5 font-mono text-[11px] text-ink-muted">
+    <kbd className="rounded border border-edge-strong bg-raised px-1.5 py-0.5 font-mono text-xs text-ink-muted">
       {children}
     </kbd>
   )
@@ -135,7 +135,7 @@ export function Badge({
   return (
     <span
       className={cn(
-        'inline-flex items-center gap-1 rounded-full border px-2 py-0.5 text-[11px] leading-4 font-medium',
+        'inline-flex items-center gap-1 rounded-full border px-2 py-0.5 text-xs leading-4 font-medium',
         tones[tone],
         className
       )}
@@ -192,7 +192,7 @@ export function Checkbox({
   label: string
 }) {
   return (
-    <label className="inline-flex cursor-pointer items-center gap-2 text-sm text-ink-muted">
+    <label className="inline-flex cursor-pointer items-center gap-2 text-base text-ink-muted">
       <button
         type="button"
         role="checkbox"
@@ -231,7 +231,7 @@ export function Segmented<T extends string>({
           aria-checked={value === o.value}
           onClick={() => onChange(o.value)}
           className={cn(
-            'inline-flex h-8 items-center gap-1.5 rounded-md px-3 text-[13px] font-medium whitespace-nowrap transition-colors',
+            'inline-flex h-8 items-center gap-1.5 rounded-md px-3 text-sm font-medium whitespace-nowrap transition-colors',
             value === o.value ? 'bg-accent-soft text-accent-text' : 'text-ink-muted hover:text-ink'
           )}
         >
@@ -251,7 +251,7 @@ export const TextInput = forwardRef<HTMLInputElement, InputHTMLAttributes<HTMLIn
     <input
       ref={ref}
       className={cn(
-        'h-10 w-full rounded-control border border-edge bg-field px-3 text-sm text-ink placeholder:text-ink-faint',
+        'h-10 w-full rounded-control border border-edge bg-field px-3 text-base text-ink placeholder:text-ink-faint',
         'transition-colors focus:border-accent-edge focus:outline-none',
         className
       )}
@@ -284,12 +284,12 @@ export function SearchInput({
         onChange={(e) => onChange(e.target.value)}
         placeholder={placeholder}
         aria-label={placeholder}
-        className="min-w-0 flex-1 bg-transparent text-[13px] text-ink outline-none placeholder:text-ink-faint"
+        className="min-w-0 flex-1 bg-transparent text-sm text-ink outline-none placeholder:text-ink-faint"
       />
     </label>
   )
 }
 
 export function SectionLabel({ children, className }: { children: ReactNode; className?: string }) {
-  return <div className={cn('px-2 text-[13px] font-medium text-ink-muted', className)}>{children}</div>
+  return <div className={cn('px-2 text-sm font-medium text-ink-muted', className)}>{children}</div>
 }

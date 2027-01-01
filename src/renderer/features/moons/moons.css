@@ -78,7 +78,7 @@
   align-items: center;
   gap: 14px;
   min-width: 0;
-  font-size: 13.5px;
+  font-size: var(--fs-base);
 }
 .moons-cap-label {
   min-width: 0;
@@ -104,7 +104,7 @@
   margin: 0 0 0 auto;
   padding: 0;
   list-style: none;
-  font-size: 12.5px;
+  font-size: var(--fs-sm);
   color: var(--c-ink-faint);
 }
 .moons-track li {
@@ -143,7 +143,7 @@
   gap: 10px;
   min-width: 0;
   padding: 6px 14px;
-  font-size: 13px;
+  font-size: var(--fs-sm);
 }
 .moons-line-dots {
   display: inline-flex;
@@ -201,7 +201,7 @@
   border-radius: 17px;
   background: color-mix(in srgb, var(--c) 24%, var(--c-raised));
   color: var(--c-ink);
-  font-size: 14px;
+  font-size: var(--fs-base);
   line-height: 1.42;
   animation: moons-pop 0.34s cubic-bezier(0.2, 1.35, 0.4, 1) both;
 }
@@ -242,14 +242,14 @@
   overflow: hidden;
   border-radius: 9px;
   background: color-mix(in srgb, var(--c) 16%, var(--c-panel));
-  font: 400 12px/1.5 var(--font-mono);
+  font: 400 var(--fs-xs)/1.5 var(--font-mono);
   text-overflow: ellipsis;
   white-space: nowrap;
 }
 .moons-qt small {
   display: block;
   color: var(--c-ink-muted);
-  font: 400 11.5px var(--font-sans);
+  font: 400 var(--fs-xs) var(--font-sans);
 }
 .moons-dots {
   display: flex;
@@ -299,14 +299,14 @@
   inset: 0;
   padding: 11px 14px;
   color: var(--c-ink-soft);
-  font: 400 12px/18px var(--font-mono);
+  font: 400 var(--fs-xs)/18px var(--font-mono);
 }
 .moons-f {
   display: flex;
   gap: 8px;
   margin-bottom: 3px;
   color: var(--c-ink-muted);
-  font: 500 12px/18px var(--font-sans);
+  font: 500 var(--fs-xs)/18px var(--font-sans);
   white-space: nowrap;
 }
 .moons-f em {
@@ -476,7 +476,7 @@
   border-radius: 9px;
   background: var(--c);
   color: var(--c-panel);
-  font: 500 11.5px/17px var(--font-sans);
+  font: 500 var(--fs-xs)/17px var(--font-sans);
   white-space: nowrap;
   animation: moons-fade 0.4s ease-out var(--delay) both;
 }
@@ -513,7 +513,7 @@
   position: absolute;
   overflow: hidden;
   color: var(--c-ink-muted);
-  font: 400 12px/17px var(--font-sans);
+  font: 400 var(--fs-xs)/17px var(--font-sans);
   text-align: center;
   text-overflow: ellipsis;
   white-space: nowrap;
@@ -548,7 +548,7 @@
   gap: 10px;
   margin-top: 5px;
   color: var(--c-ink);
-  font: 400 13.5px/19px var(--font-sans);
+  font: 400 var(--fs-base)/19px var(--font-sans);
   animation: moons-fade 0.4s ease-out var(--delay) both;
 }
 .moons-step i {
@@ -572,7 +572,7 @@
   gap: 9px;
   height: 100%;
   color: var(--c-ink);
-  font: 400 14px/20px var(--font-sans);
+  font: 400 var(--fs-base)/20px var(--font-sans);
 }
 .moons-ask > span {
   display: -webkit-box;
@@ -584,7 +584,7 @@
   display: block;
   overflow: hidden;
   color: var(--c-ink-muted);
-  font: 400 12.5px var(--font-mono);
+  font: 400 var(--fs-sm) var(--font-mono);
   text-overflow: ellipsis;
   white-space: nowrap;
 }
@@ -599,7 +599,7 @@
   background: var(--c-raised);
   color: var(--c-ink);
   font: inherit;
-  font-size: 13px;
+  font-size: var(--fs-sm);
   cursor: pointer;
 }
 .moons-btn:hover {
@@ -626,19 +626,19 @@
 }
 .moons-sum b {
   color: var(--c-ink);
-  font-size: 25px;
+  font-size: var(--fs-2xl);
   font-weight: 300;
   line-height: 1.2;
 }
 .moons-sum span {
   color: var(--c-ink-muted);
-  font-size: 13.5px;
+  font-size: var(--fs-base);
 }
 .moons-row {
   margin-top: 5px;
   overflow: hidden;
   color: var(--c-ink);
-  font: 400 13px/19px var(--font-sans);
+  font: 400 var(--fs-sm)/19px var(--font-sans);
   text-overflow: ellipsis;
   white-space: nowrap;
   animation: moons-fade 0.4s ease-out var(--delay) both;
@@ -653,14 +653,14 @@
   padding: 9px 12px;
 }
 .moons-touch .moons-bb {
-  font-size: 14.5px;
+  font-size: var(--fs-base);
 }
 .moons-touch .moons-cap {
   bottom: 8px;
-  font-size: 13px;
+  font-size: var(--fs-sm);
 }
 .moons-touch .moons-sum b {
-  font-size: 19px;
+  font-size: var(--fs-xl);
   font-weight: 400;
 }
 /* The number both found is between the moons already. */
@@ -677,7 +677,7 @@
   min-height: 38px;
   padding: 5px 16px;
   border-radius: 19px;
-  font-size: 14px;
+  font-size: var(--fs-base);
 }
 .moons-track.dots {
   gap: 7px;

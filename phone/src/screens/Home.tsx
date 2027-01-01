@@ -1,15 +1,17 @@
 import { useEffect, useLayoutEffect, useMemo, useRef, useState, type ReactNode } from 'react'
 import { createPortal } from 'react-dom'
-import { AlarmClock, AppWindow, Bell, CalendarClock, CalendarDays, ChevronRight, Hand, Code2, Images, Laptop, MapPin, MessageSquare, Monitor, Moon, Pencil, Phone, Pin, PinOff, Play, Plus, Search, ShieldOff, Smartphone, Sparkles, Sun, Trash2, Unplug, Wifi, Workflow } from 'lucide-react'
+import { AlarmClock, AppWindow, Bell, CalendarClock, CalendarDays, ChevronRight, Hand, Code2, Images, MapPin, MessageSquare, Monitor, Moon, Pencil, Phone, Pin, PinOff, Play, Plus, Search, ShieldOff, Smartphone, Sparkles, Sun, Trash2, Unplug, Wifi, Workflow } from 'lucide-react'
 import type { Session } from '@/stores/types'
 import { abilities, appVersion, notificationsAllowed, type AbilityState } from '../native'
 import { PATTERNS } from '@shared/moons'
 import type { PhoneWorkflow } from '@shared/phone'
+import { shortWhen, twelveHours, whenText } from '@shared/when'
+import { describeSpec } from '@shared/schedule'
 import { NeverAppsSheet } from '../NeverApps'
 import { RunSheet, StartSheet } from '../WorkflowSheets'
 import { MoonsDots, moonsDoing, moonsParent } from '../Moons'
 import { askNotifications, useApp, type Tab } from '../store'
-import { Arc, Logo, Shimmer, buzz, greeting, rise, when } from '../ui'
+import { Arc, Logo, Shimmer, buzz, greeting, rise } from '../ui'
 import { DeleteSheet } from './Chat'
 import { RemoteRow } from './Remote'
 
@@ -203,9 +205,6 @@ function Chats() {
   return (
     <>
       <div className="hero">
-        <div className="overline above" {...rise(0)}>
-          Celeste on {boot?.computer ?? useApp.getState().pairing?.computer.name}
-        </div>
         <h1 className="greet above" {...rise(1)}>
           {greeting()}, <span className="grad">{boot?.userName || 'there'}.</span>
         </h1>
@@ -305,7 +304,7 @@ function ChatRow({ s, pinned, i, onOpen, onHold }: { s: Session; pinned: boolean
         <div className="top">
           {pinned && <Pin size={12} className="pin-ic" role="img" aria-label="Pinned" />}
           <span className="title">{s.title || 'New chat'}</span>
-          <span className="time">{when(s.updatedAt)}</span>
+          <span className="time">{shortWhen(s.updatedAt)}</span>
         </div>
         <Preview s={s} />
       </div>
@@ -376,7 +375,7 @@ function RenameSheet({ session, onClose }: { session: Session; onClose: () => vo
       <div className="scrim" onClick={onClose} />
       <div className="sheet" role="dialog" aria-label="Rename chat">
         <div className="handle" />
-        <h1 className="h-l" style={{ fontSize: 20 }}>
+        <h1 className="h-l" style={{ fontSize: 'var(--fs-xl)' }}>
           Rename chat
         </h1>
         <input className="field" style={{ marginTop: 16 }} autoFocus maxLength={200} value={value} aria-label="Chat name" onChange={(e) => setValue(e.target.value)} onKeyDown={(e) => { if (e.key === 'Enter' && clean) save() }} />
@@ -448,12 +447,12 @@ function Runs() {
   return (
     <>
       <div className="hero">
-        <div className="overline above" {...rise(0)}>
-          Run on {computer}
-        </div>
         <h1 className="bigtitle above" {...rise(1)}>
           Workflows
         </h1>
+        <p className="small muted above" style={{ margin: 0 }}>
+          They run on {computer}.
+        </p>
       </div>
       {workflows && workflows.length > 0 && (
         <>
@@ -485,16 +484,16 @@ function Runs() {
             {schedules.map((s) => {
               // Switching on is only for one that is paused by the person; one whose workflow changed, or that failed, is looked at on the computer.
               const needsComputer = s.pausedReason === 'edited' || s.pausedReason === 'failures'
-              const note = needsComputer ? (s.pausedReason === 'edited' ? 'Changed: approve it again on the computer' : 'Failed 3 times: look at it on the computer') : s.pausedReason === 'all' ? 'Paused: all' : s.enabled && s.nextRunAt ? `Next: ${when(s.nextRunAt)}` : 'Off'
+              const note = needsComputer ? (s.pausedReason === 'edited' ? 'Changed: approve it again on the computer' : 'Failed 3 times: look at it on the computer') : s.pausedReason === 'all' ? 'Paused: all' : s.enabled && s.nextRunAt ? `Next: ${whenText(s.nextRunAt)}` : 'Off'
               return (
-                <button key={s.id} role="listitem" className="row tap" style={{ width: '100%', textAlign: 'left' }} disabled={!online || (needsComputer && !s.enabled)} aria-pressed={s.enabled} aria-label={`${s.workflowName}, ${s.describe}`} onClick={() => void setSchedule(s.id, !s.enabled)}>
+                <button key={s.id} role="listitem" className="row tap" style={{ width: '100%', textAlign: 'left' }} disabled={!online || (needsComputer && !s.enabled)} aria-pressed={s.enabled} aria-label={`${s.workflowName}, ${describeSpec(s.spec, s.timezone, twelveHours())}`} onClick={() => void setSchedule(s.id, !s.enabled)}>
                   <span className={`ibox${needsComputer ? ' accent' : ''}`}>
                     <CalendarClock size={18} />
                   </span>
                   <div className="grow">
                     <div className="t">{s.workflowName}</div>
                     <div className="s">
-                      {s.describe} · {note}
+                      {describeSpec(s.spec, s.timezone, twelveHours())} · {note}
                     </div>
                   </div>
                   <span className={`switch${s.enabled ? ' on' : ''}`} />
@@ -520,7 +519,7 @@ function Runs() {
               </span>
               <div className="grow">
                 <div className="t">{r.workflowName}</div>
-                <div className="s">{r.status === 'running' ? <Shimmer>Running</Shimmer> : label[r.status]} · {when(r.startedAt)}</div>
+                <div className="s">{r.status === 'running' ? <Shimmer>Running</Shimmer> : label[r.status]} · {shortWhen(r.startedAt)}</div>
               </div>
             </button>
           ))}
@@ -737,9 +736,6 @@ function ThisPhone() {
   return (
     <>
       <div className="hero">
-        <div className="overline above" {...rise(0)}>
-          Celeste for Android
-        </div>
         <h1 className="bigtitle above" {...rise(1)}>
           This phone
         </h1>
@@ -749,10 +745,14 @@ function ThisPhone() {
           <Monitor size={24} />
         </span>
         <div className="grow">
-          <div style={{ fontWeight: 600, fontSize: 17 }}>{pairing.computer.name}</div>
+          <div style={{ fontWeight: 600, fontSize: 'var(--fs-lg)' }}>{pairing.computer.name}</div>
           <div className="small muted" style={{ display: 'flex', alignItems: 'center', gap: 7 }}>
             <span className={`dot live${online ? '' : ' off'}`} />
-            {online ? `Connected · Celeste ${boot?.version ?? pairing.computer.version}` : linkState === 'connecting' ? 'Connecting…' : 'Not connected'}
+            {online ? (route === 'direct' ? 'Connected directly, away from home' : route === 'relay' ? 'Connected through the relay' : 'Connected') : linkState === 'connecting' ? 'Connecting…' : 'Not connected'}
+          </div>
+          <div className="small faint">
+            Celeste {boot?.version ?? pairing.computer.version}
+            {route === 'direct' || route === 'relay' ? '' : ` · ${pairing.base.replace(/^https?:\/\//, '')}`}
           </div>
         </div>
       </div>
@@ -824,17 +824,7 @@ function ThisPhone() {
         ))}
       </div>
 
-      <div className="section-title">Computer</div>
-      <div className="card" style={{ margin: '0 16px' }}>
-        <div className="row">
-          <span className="ibox">
-            <Laptop size={18} />
-          </span>
-          <div className="grow">
-            <div className="t">{pairing.computer.name}</div>
-            <div className="s">{route === 'direct' ? 'Away from home, directly' : route === 'relay' ? 'Away from home, through the relay' : pairing.base.replace(/^https?:\/\//, '')}</div>
-          </div>
-        </div>
+      <div className="card" style={{ margin: '24px 16px 0' }}>
         <button className="row tap" style={{ width: '100%', textAlign: 'left', color: 'var(--c-danger)' }} onClick={() => (sure ? useApp.getState().forget() : setSure(true))}>
           <span className="ibox" style={{ color: 'var(--c-danger)' }}>
             <Unplug size={18} />
@@ -843,7 +833,7 @@ function ThisPhone() {
         </button>
       </div>
       <p className="small faint" style={{ margin: '14px 20px 28px' }}>
-        Everything between this phone and {pairing.computer.name} is encrypted end to end, with nothing in between. Away from home the phone can’t reach the computer yet.
+        Everything between this phone and the computer is encrypted end to end.
       </p>
     </>
   )

@@ -122,7 +122,7 @@ export function ChangesPanel() {
         <span className="flex items-center gap-2">
           Changes
           {shown && shown.length > 0 && (
-            <span className="font-mono text-[12px] font-normal">
+            <span className="font-mono text-xs font-normal">
               <span className="text-success">+{added}</span> <span className="text-danger">−{removed}</span>
             </span>
           )}
@@ -160,20 +160,20 @@ export function ChangesPanel() {
       {session?.status !== 'idle' && first && <p className="mb-2 text-xs text-ink-faint">The list is read again when the answer ends.</p>}
 
       {error && (
-        <p role="alert" className="text-[13px] text-danger">
+        <p role="alert" className="text-sm text-danger">
           {error}
         </p>
       )}
       {loading && (
-        <p role="status" className="flex items-center gap-2 px-1 py-2 text-[13px] text-ink-muted">
+        <p role="status" className="flex items-center gap-2 px-1 py-2 text-sm text-ink-muted">
           <Spinner className="h-3.5 w-3.5" /> Looking at the folder…
         </p>
       )}
       {!loading && !error && (!shown || shown.length === 0) && (
         <div className="flex h-full flex-col items-center justify-center gap-2 px-6 text-center">
           <FileDiff className="h-8 w-8 text-ink-faint" />
-          <div className="text-[14px] text-ink">No changes</div>
-          <div className="text-[13px] text-ink-muted">{first ? 'The project folder is the same as before this session began.' : 'Files the agent edits show up here with a diff you can review.'}</div>
+          <div className="text-base text-ink">No changes</div>
+          <div className="text-sm text-ink-muted">{first ? 'The project folder is the same as before this session began.' : 'Files the agent edits show up here with a diff you can review.'}</div>
         </div>
       )}
       {shown &&
@@ -229,12 +229,12 @@ function AgentCommands() {
       {ran.length === 0 ? (
         <div className="flex h-full flex-col items-center justify-center gap-2 px-6 text-center">
           <SquareTerminal className="h-8 w-8 text-ink-faint" />
-          <div className="text-[14px] text-ink">No commands yet</div>
-          <div className="text-[13px] text-ink-muted">Commands the agent runs show up here with their output.</div>
+          <div className="text-base text-ink">No commands yet</div>
+          <div className="text-sm text-ink-muted">Commands the agent runs show up here with their output.</div>
         </div>
       ) : (
         <>
-          <div ref={scroller} onScroll={onScroll} aria-label="Terminal output" className="selectable h-full overflow-auto p-4 font-mono text-[12.5px] leading-[1.65] text-ink-muted">
+          <div ref={scroller} onScroll={onScroll} aria-label="Terminal output" className="selectable h-full overflow-auto p-4 font-mono text-sm leading-[1.65] text-ink-muted">
             {ran.map((t) =>
               t.kind === 'tool' ? (
                 <div key={t.id} className="mb-3">
@@ -250,7 +250,7 @@ function AgentCommands() {
             <button
               type="button"
               onClick={() => setFollowing(true)}
-              className="absolute right-4 bottom-4 flex h-8 items-center gap-1.5 rounded-full border border-edge-strong bg-panel px-3 text-[12.5px] text-ink shadow-pop hover:bg-raised"
+              className="absolute right-4 bottom-4 flex h-8 items-center gap-1.5 rounded-full border border-edge-strong bg-panel px-3 text-sm text-ink shadow-pop hover:bg-raised"
             >
               <ArrowDown className="h-3.5 w-3.5" /> Jump to latest
             </button>
@@ -272,7 +272,7 @@ export function TerminalPanel() {
       type="button"
       aria-pressed={view === id}
       onClick={() => setView(id)}
-      className={cn('h-8 rounded-md px-2.5 text-[13px] transition-colors', view === id ? 'bg-hover text-ink' : 'text-ink-muted hover:text-ink')}
+      className={cn('h-8 rounded-md px-2.5 text-sm transition-colors', view === id ? 'bg-hover text-ink' : 'text-ink-muted hover:text-ink')}
     >
       {label}
     </button>
@@ -297,8 +297,8 @@ export function TerminalPanel() {
       ) : (
         <div className="flex h-full flex-col items-center justify-center gap-2 px-6 text-center">
           <SquareTerminal className="h-8 w-8 text-ink-faint" />
-          <div className="text-[14px] text-ink">No session yet</div>
-          <div className="text-[13px] text-ink-muted">Start a session, and the terminal opens in its project folder.</div>
+          <div className="text-base text-ink">No session yet</div>
+          <div className="text-sm text-ink-muted">Start a session, and the terminal opens in its project folder.</div>
         </div>
       )}
     </PanelCard>

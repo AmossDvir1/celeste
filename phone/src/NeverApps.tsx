@@ -43,10 +43,7 @@ export function NeverAppsSheet({ onClose }: { onClose: (count: number) => void }
       <div className="scrim" onClick={close} />
       <div className="sheet tall" role="dialog" aria-label="Apps Celeste never uses">
         <div className="handle" />
-        <div className="overline" style={{ fontSize: 10 }}>
-          Never list
-        </div>
-        <h1 className="h-l" style={{ fontSize: 20, margin: '2px 0 4px' }}>
+        <h1 className="h-l" style={{ fontSize: 'var(--fs-xl)', margin: '2px 0 4px' }}>
           Apps Celeste never uses
         </h1>
         <p className="small muted" style={{ margin: '0 0 12px' }}>

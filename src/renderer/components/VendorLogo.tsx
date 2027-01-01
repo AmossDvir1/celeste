@@ -71,7 +71,7 @@ export function VendorLogo({ id, className }: { id: VendorId; className?: string
 export function VendorTile({ id, className, logoClassName }: { id: VendorId; className?: string; logoClassName?: string }) {
   return (
     <span
-      className={cn('flex h-11 w-11 shrink-0 items-center justify-center rounded-xl border border-edge bg-raised text-ink', className)}
+      className={cn('flex h-11 w-11 shrink-0 items-center justify-center rounded-xl bg-raised text-ink', className)}
       aria-hidden
     >
       <VendorLogo id={id} className={cn('h-6 w-6', logoClassName)} />

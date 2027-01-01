@@ -63,6 +63,8 @@ export interface AppSettings {
   /** How the person talks to voice control, and whether it answers aloud. Chosen where it is used, and not in Settings. */
   voiceHow: VoiceHow
   voiceAloud: boolean
+  /** What they told an assistant about themself there, such as which contact “me” is. Shown on the Voice screen, where it can be removed. */
+  voiceKnows: { what: string; is: string }[]
   defaults: { model: string; approval: ApprovalMode }
 }
 export type SettingsPatch = Partial<Omit<AppSettings, 'defaults'>> & { defaults?: Partial<AppSettings['defaults']> }

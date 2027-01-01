@@ -1,6 +1,7 @@
 import { memo, useState } from 'react'
 import { Check, CheckCheck, ChevronRight, CircleAlert, X } from 'lucide-react'
 import type { Finding, MoonPattern } from '@shared/moons'
+import { timeText } from '@shared/when'
 import { cn } from '@/lib/cn'
 import type { MoonsMessage, TimelineItem } from '@/stores/types'
 import { endedText } from './ended'
@@ -19,7 +20,7 @@ export const MoonsHandLine = memo(function MoonsHandLine({ item, pattern }: { it
   const from = seatLook(pattern, item.from, theme)
   const to = seatLook(pattern, item.to, theme)
   return (
-    <div className="animate-fade-up flex max-w-[760px] items-center gap-3 text-[12.5px] text-ink-faint">
+    <div className="animate-fade-up flex max-w-[760px] items-center gap-3 text-sm text-ink-faint">
       <span className="shrink-0">
         <span className="font-medium text-ink-muted">{from.name}</span> hands {item.what} to <span className="font-medium text-ink-muted">{to.name}</span>
       </span>
@@ -32,7 +33,6 @@ export const MoonsHandLine = memo(function MoonsHandLine({ item, pattern }: { it
 
 /* ---------- the conversation block ---------- */
 
-const clock = (at: number): string => new Date(at).toLocaleTimeString([], { hour: 'numeric', minute: '2-digit' })
 
 const oneLine = (text: string): string => text.replace(/\s+/g, ' ').trim()
 
@@ -43,27 +43,27 @@ function Bubble({ message, pattern, names }: { message: MoonsMessage; pattern: M
   const where = message.file ? `${message.file}${message.line !== undefined ? `:${message.line}` : ''}` : undefined
   return (
     <div className={cn('flex flex-col gap-0.5', right ? 'items-end' : 'items-start')}>
-      {names && <span className="px-1 text-[11.5px] text-ink-faint">{look.name}</span>}
+      {names && <span className="px-1 text-xs text-ink-faint">{look.name}</span>}
       <div
-        className={cn('selectable max-w-[min(430px,86%)] rounded-[17px] px-3.5 py-2 text-[14px] leading-[1.45] text-ink', right ? 'rounded-br-[4px]' : 'rounded-bl-[4px]')}
+        className={cn('selectable max-w-[min(430px,86%)] rounded-[17px] px-3.5 py-2 text-base leading-[1.45] text-ink', right ? 'rounded-br-[4px]' : 'rounded-bl-[4px]')}
         style={{ background: bubbleColor(look.color.g) }}
       >
         <span className="sr-only">{look.name}: </span>
         {(where || message.code) && (
-          <span className="-mx-1 mt-px mb-1.5 block overflow-hidden rounded-[9px] bg-panel/70 px-2.5 py-1 font-mono text-[12px] leading-normal text-ellipsis whitespace-nowrap">
-            {where && <small className="block font-sans text-[11.5px] text-ink-muted">{where}</small>}
+          <span className="-mx-1 mt-px mb-1.5 block overflow-hidden rounded-[9px] bg-panel/70 px-2.5 py-1 font-mono text-xs leading-normal text-ellipsis whitespace-nowrap">
+            {where && <small className="block font-sans text-xs text-ink-muted">{where}</small>}
             {message.code}
           </span>
         )}
         <span className="whitespace-pre-wrap">{message.text}</span>
-        <span className="mt-0.5 flex items-center justify-end gap-1.5 text-[11px] leading-[18px] text-ink-faint">
+        <span className="mt-0.5 flex items-center justify-end gap-1.5 text-xs leading-[18px] text-ink-faint">
           {message.fixed && (
             <span className="inline-flex items-center gap-1 rounded-full bg-success/20 px-2 font-medium text-success">
               <Check className="h-3 w-3" aria-hidden />
               Fixed
             </span>
           )}
-          {clock(message.at)}
+          {timeText(message.at)}
           <CheckCheck className="h-3.5 w-3.5" style={{ color: `rgb(${look.color.g})` }} aria-hidden />
         </span>
       </div>
@@ -87,7 +87,7 @@ export const MoonsTalk = memo(function MoonsTalk({ item, pattern, live }: { item
   const count = item.messages.length
   return (
     <div role="group" aria-label={`${a.name} and ${b.name} talking`} className="animate-fade-up flex max-w-[760px] flex-col gap-2 rounded-2xl border border-edge bg-panel/50 px-4 pt-2.5 pb-3">
-      <button type="button" aria-expanded={open} onClick={() => setTouched(!open)} className="flex w-full min-w-0 items-center gap-2.5 rounded-md py-0.5 text-left text-[13px] text-ink-muted hover:text-ink">
+      <button type="button" aria-expanded={open} onClick={() => setTouched(!open)} className="flex w-full min-w-0 items-center gap-2.5 rounded-md py-0.5 text-left text-sm text-ink-muted hover:text-ink">
         <ChevronRight className={cn('h-3.5 w-3.5 shrink-0 transition-transform', open && 'rotate-90')} aria-hidden />
         <span className="flex shrink-0 items-center">
           <MoonMark role={a.role} second={a.second} size={22} />
@@ -119,18 +119,18 @@ export const MoonsPlanCard = memo(function MoonsPlanCard({ item, pattern }: { it
   const planner = seatLook(pattern, 0, theme)
   return (
     <div role="group" aria-label="The plan" className="animate-fade-up max-w-[760px] rounded-xl border p-4" style={{ borderColor: `rgba(${planner.color.g},.45)`, background: bubbleColor(planner.color.g) }}>
-      <div className="flex items-center gap-2 text-[14px] font-medium text-ink">
+      <div className="flex items-center gap-2 text-base font-medium text-ink">
         <MoonMark role={planner.role} second={planner.second} size={22} />
         The plan
       </div>
-      {item.say && <p className="selectable mt-2 text-[14px] leading-[1.5] text-ink">{item.say}</p>}
-      <ol className="selectable mt-2 list-decimal space-y-1 pl-5 text-[14px] leading-[1.5] text-ink marker:text-ink-muted">
+      {item.say && <p className="selectable mt-2 text-base leading-[1.5] text-ink">{item.say}</p>}
+      <ol className="selectable mt-2 list-decimal space-y-1 pl-5 text-base leading-[1.5] text-ink marker:text-ink-muted">
         {item.steps.map((step, i) => (
           <li key={i}>{step}</li>
         ))}
       </ol>
       {item.agreed && (
-        <div className="mt-3 flex items-center gap-1.5 text-[13px] font-medium text-success">
+        <div className="mt-3 flex items-center gap-1.5 text-sm font-medium text-success">
           <Check className="h-3.5 w-3.5" aria-hidden />
           You agreed
         </div>
@@ -152,12 +152,12 @@ function FindingRow({ finding, marks, also }: { finding: Finding; marks: { g: st
           <span key={m.name} className="h-2.5 w-2.5 rounded-full" style={{ background: `rgb(${m.g})` }} />
         ))}
       </span>
-      <span className="selectable min-w-0 text-[14px] leading-[1.5] text-ink">
+      <span className="selectable min-w-0 text-base leading-[1.5] text-ink">
         <span className="sr-only">{marks.map((m) => m.name).join(' and ')}: </span>
-        {where && <span className="mr-1.5 font-mono text-[12px] text-ink-muted">{where}</span>}
+        {where && <span className="mr-1.5 font-mono text-xs text-ink-muted">{where}</span>}
         {finding.text}
-        {finding.code && <span className="mt-0.5 block truncate rounded-md bg-panel/70 px-2 py-0.5 font-mono text-[12px] text-ink-muted">{finding.code}</span>}
-        {also && <span className="mt-0.5 block text-[13px] text-ink-muted">{also}</span>}
+        {finding.code && <span className="mt-0.5 block truncate rounded-md bg-panel/70 px-2 py-0.5 font-mono text-xs text-ink-muted">{finding.code}</span>}
+        {also && <span className="mt-0.5 block text-sm text-ink-muted">{also}</span>}
       </span>
     </li>
   )
@@ -169,10 +169,10 @@ export const MoonsCompareCard = memo(function MoonsCompareCard({ item, pattern }
   const b = seatLook(pattern, 1, theme)
   const ma = { g: a.color.g, name: a.name }
   const mb = { g: b.color.g, name: b.name }
-  const heading = 'text-[11.5px] font-medium tracking-wide text-ink-faint uppercase'
+  const heading = 'text-sm font-medium text-ink-muted'
   return (
     <div role="group" aria-label="What the two reviews found" className="animate-fade-up max-w-[760px] space-y-3 rounded-xl border border-edge bg-panel/50 p-4">
-      {item.both.length + item.first.length + item.second.length === 0 && <p className="text-[14px] text-ink-muted">Neither found anything.</p>}
+      {item.both.length + item.first.length + item.second.length === 0 && <p className="text-base text-ink-muted">Neither found anything.</p>}
       {item.both.length > 0 && (
         <section aria-label="Found by both">
           <h3 className={heading}>Found by both</h3>
@@ -214,12 +214,12 @@ export const MoonsEndedLine = memo(function MoonsEndedLine({ item }: { item: Ite
   const bad = item.why === 'failed' || item.why === 'unread'
   const Icon = bad ? CircleAlert : item.why === 'stopped' || item.why === 'declined' ? X : Check
   return (
-    <div role="note" className="flex max-w-[760px] flex-col items-center gap-0.5 text-center text-[13px] text-ink-muted">
+    <div role="note" className="flex max-w-[760px] flex-col items-center gap-0.5 text-center text-sm text-ink-muted">
       <span className="flex items-center gap-1.5">
         <Icon className={cn('h-3.5 w-3.5 shrink-0', bad ? 'text-danger' : 'text-ink-faint')} aria-hidden />
         {text}
       </span>
-      {item.why === 'failed' && item.note && <span className="text-[12.5px] text-ink-faint">{item.note}</span>}
+      {item.why === 'failed' && item.note && <span className="text-sm text-ink-faint">{item.note}</span>}
     </div>
   )
 })

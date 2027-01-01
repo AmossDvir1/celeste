@@ -19,7 +19,7 @@ export type Step =
    * Talks for this long, and these are the words. `sound`: so many milliseconds of a real tone, in pieces, instead of three bytes that nobody can hear.
    * `along`: the words come with the sound, as Google mostly sends them, and not when it has finished.
    */
-  | { talk: number; say?: string; sound?: number; along?: boolean }
+  | { talk: number; say?: string; sound?: number; along?: boolean; /** Google closes the answer only so much later, when it would have been heard. */ holds?: number; /** It says that all was said, and so much later it does its next step in the same turn. `mid`: it does that while it still speaks. */ goes?: number; mid?: boolean; /** So many more pieces of its voice come only after that. */ rest?: number }
   /** Ends its turn without a word, as it does when somebody was not talking to it. */
   | 'nothing'
   /** Never answers. */
@@ -154,8 +154,17 @@ export async function startGemini(o: StandInOptions): Promise<StandInGemini> {
         if (step.along) words()
         later(step.talk, () => {
           if (!step.along) words()
+          const rest = () => {
+            for (let i = 0; i < (step.rest ?? 0); i++) say({ serverContent: { modelTurn: { parts: [{ inlineData: { mimeType: 'audio/pcm;rate=24000', data: 'AAAA' } }] } } })
+          }
+          if (step.goes !== undefined) {
+            if (!step.mid) say({ serverContent: { generationComplete: true } })
+            return later(step.goes, () => (next(), later(15, rest)))
+          }
           say({ serverContent: { generationComplete: true } })
-          ends()
+          rest()
+          if (step.holds) later(step.holds, ends)
+          else ends()
         })
       })
     }

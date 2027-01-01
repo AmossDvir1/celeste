@@ -3,6 +3,7 @@ import { z } from 'zod'
 import {
   blockedKeys,
   DESKTOP_HOTKEY,
+  DESKTOP_LIMITS,
   describeScope,
   inScope,
   neverMatches,
@@ -28,13 +29,19 @@ import {
   type ProgramResult,
   type Rect,
   type ResolveResult,
-  type WindowInfo
+  type WindowInfo,
+  WINDOW_HOW,
+  type WindowHow
 } from '@shared/desktop'
+import { isOfSite } from '@shared/names'
 import { freePoint, fullNames, inCountingOrder, matchName, VOICE_TEXT, withOwners, withoutDoubles } from '@shared/voice'
 import { ControlBar } from './bar'
 import { createWindowsDriver, sleep, type InputDriver } from './driver'
 import { toScreen, type ShotGeometry } from './geometry'
 import { Programs } from './programs'
+import { GLANCE, settle } from './settle'
+import { DEVICE_PAGES, type DeviceAsk, type DeviceFacts } from '@shared/voice-device'
+import { deviceFacts, SETTINGS_PAGES, windowsDevice } from './device'
 import { capture, displayOf, type Redaction } from './screen'
 import { Ear } from '../voice/ear'
 import { VoiceBar } from './voice-bar'
@@ -91,6 +98,7 @@ const lastWords = z.object({ last: words, well: z.boolean().optional() })
 const namesArg = z.object({ begins: z.boolean(), light: z.literal(true).optional() })
 const fieldArg = z.object({ back: z.boolean(), leave: z.boolean().optional() })
 const earArg = z.object({ how: z.enum(['free', 'press', 'write']), muted: z.boolean(), can: z.boolean() })
+const settleArg = z.object({ mostMs: z.number().min(0).max(DESKTOP_LIMITS.maxWaitSeconds * 1000) })
 const windowsArg = z.object({ never: z.array(z.string().max(100)).max(50) })
 const watchArg = z.object({
   phoneId: z.string().min(1).max(40),
@@ -103,7 +111,8 @@ const focusArg = z.object({ id: z.number().int() })
 const elementsArg = z.object({ window: z.number().int().optional() })
 const resolveArg = z.object({ id: z.number().int() })
 const findArg = z.object({ name: z.string().min(1).max(200) })
-const programArg = z.object({ name: z.string().min(1).max(100), other: z.literal(true).optional() })
+const programArg = z.object({ name: z.string().min(1).max(100), other: z.literal(true).optional(), of: z.array(z.string().max(63)).min(1).max(10).optional() })
+const arrangeArg = z.object({ how: z.enum(WINDOW_HOW), program: z.string().min(1).max(100).optional() })
 const openArg = z.object({ id: z.string().min(1).max(1000) })
 const addressArg = z.object({ url: z.string().min(1).max(2100).regex(/^https?:\/\//i) })
 
@@ -113,8 +122,19 @@ const OPEN_MS = 20_000
 const OPEN_AGAIN_MS = 3_000
 /** The same for an address in their browser. */
 const ADDRESS_MS = 12_000
+const deviceArg = z.discriminatedUnion('what', [
+  z.object({ what: z.enum(['battery', 'storage', 'time']) }),
+  z.object({ what: z.literal('volume'), to: z.number().min(0).max(100).optional() }),
+  z.object({ what: z.literal('settings'), to: z.enum(DEVICE_PAGES) })
+])
+/** A page of the Settings app: so long until its window is there, and so long for another page in the same window. */
+const SETTINGS_MS = 4_000
+const SETTINGS_AGAIN_MS = 500
 /** How long a window that is there already gets to come to the front after a click in the taskbar. */
 const FRONT_MS = 900
+const ARRANGE_MS = 1_500
+/** The name of the program, where most put it in their title. */
+const lastPart = (title: string) => (title.split(/ [-–—|] /).at(-1) ?? '').trim()
 const squeezed = (s: string) => s.toLowerCase().replace(/[®™©]/g, '').replace(/[^\p{L}\p{N}]/gu, '')
 const isBrowser = (app: string) => /^(msedge|chrome|firefox|brave|opera|vivaldi|arc|chromium|librewolf|waterfox|zen|floorp|duckduckgo|iexplore)/i.test(app)
 
@@ -155,6 +175,7 @@ export class DesktopService {
   private ownBar = false
   /** The buttons of the taskbar as they were read last. Whether one is still in its place is asked before it is clicked. */
   private taskbar: { name: string; at: Point }[] = []
+  private settingsWindow: number | undefined
   private readingTaskbar: ReturnType<typeof setTimeout> | undefined
   /** All of it is asked for from a phone. Whoever moves the mouse here is somebody else, and nobody writes or talks here. */
   private remote = false
@@ -206,13 +227,15 @@ export class DesktopService {
   private active = false
   /** Stop was pressed, or the computer locked, and Core has not taken the bar away yet: nothing is pressed or heard any more. */
   private halted = false
+  /** What the screen looked like before the last thing that was done, for `settle`. */
+  private before: { id: number; area: Rect | null; seen: Uint8Array | null } | null = null
   /** The person's window was in front since their command began, and when something was pressed last. */
   private wasInFront = false
   private actedAt = 0
   private readonly protectNew = (_event: unknown, win: BrowserWindow) => this.protect(win, true)
 
   constructor(
-    private readonly core: { stop(why: string): void; extend(): void; resume(): void; voice(what: 'opened' | 'closed' | 'went' | 'write' | 'yes' | 'no' | 'talk' | 'sound' | 'finish' | 'mute' | 'how' | 'deaf' | 'stopTask', value?: string | Uint8Array): void; show?(sessionId: string): void }
+    private readonly core: { stop(why: string): void; extend(): void; resume(): void; voice(what: 'opened' | 'closed' | 'went' | 'write' | 'yes' | 'no' | 'talk' | 'sound' | 'pauses' | 'goesOn' | 'finish' | 'mute' | 'how' | 'deaf' | 'stopTask', value?: string | Uint8Array): void; show?(sessionId: string): void }
   ) {
     this.voiceBar = new VoiceBar({
       onStop: () => this.stopNow('You pressed Stop.'),
@@ -250,6 +273,8 @@ export class DesktopService {
       {
         talk: () => core.voice('talk'),
         sound: (piece) => core.voice('sound', piece),
+        pauses: () => core.voice('pauses'),
+        goesOn: () => core.voice('goesOn'),
         finish: () => core.voice('finish'),
         tap: () => void this.openField(),
         mute: () => core.voice('mute'),
@@ -285,6 +310,14 @@ export class DesktopService {
         return powerMonitor.getSystemIdleState(60) === 'locked'
       case 'screenshot':
         return this.screenshot()
+      case 'mark':
+        this.mark()
+        return null
+      case 'settle': {
+        const parsed = settleArg.safeParse(arg)
+        if (!parsed.success) throw new Error('The request was not valid.')
+        return this.settle(parsed.data.mostMs)
+      }
       case 'windows': {
         const parsed = windowsArg.safeParse(arg)
         if (!parsed.success) throw new Error('The request was not valid.')
@@ -313,7 +346,12 @@ export class DesktopService {
       case 'program': {
         const parsed = programArg.safeParse(arg)
         if (!parsed.success) throw new Error('The request was not valid.')
-        return this.program(parsed.data.name, parsed.data.other)
+        return this.program(parsed.data.name, parsed.data.other, parsed.data.of)
+      }
+      case 'arrange': {
+        const parsed = arrangeArg.safeParse(arg)
+        if (!parsed.success) throw new Error('The request was not valid.')
+        return this.arrange(parsed.data.how, parsed.data.program)
       }
       case 'open': {
         const parsed = openArg.safeParse(arg)
@@ -324,6 +362,11 @@ export class DesktopService {
         const parsed = addressArg.safeParse(arg)
         if (!parsed.success) throw new Error('The request was not valid.')
         return this.openAddress(parsed.data.url)
+      }
+      case 'device': {
+        const parsed = deviceArg.safeParse(arg)
+        if (!parsed.success) throw new Error('The request was not valid.')
+        return this.device(parsed.data as DeviceAsk)
       }
       case 'inspect': {
         const parsed = action.safeParse(arg)
@@ -695,7 +738,7 @@ export class DesktopService {
         // What is behind another window cannot be pressed. The bar goes out of the way by itself.
         const over = api.idAt(at)
         if (over !== w.id && !bars.includes(over)) continue
-        things.push({ id: 0, name, ...at, bounds: e.bounds, role: e.role, ...(e.on === undefined ? {} : { on: e.on }), ...(e.open === undefined ? {} : { tab: e.open }), ...(e.field ? { field: true as const } : {}), ...(w.id === w.ownerId ? {} : { dialog: true as const }) })
+        things.push({ id: 0, name, ...at, bounds: e.bounds, role: e.role, ...(e.on === undefined ? {} : { on: e.on }), ...(e.open === undefined ? {} : { tab: e.open }), ...(e.field ? { field: true as const } : {}), ...(e.has ? { has: e.has } : {}), ...(w.id === w.ownerId ? {} : { dialog: true as const }) })
       }
     }
     const b = windows.length ? named(windows).bounds : null
@@ -779,6 +822,37 @@ export class DesktopService {
     }
     this.geometry = result.geometry
     return result.shot
+  }
+
+  private glance(area: Rect | null): Uint8Array | null {
+    try {
+      return this.windowsApi().glance(area, GLANCE.width, GLANCE.height)
+    } catch {
+      return null
+    }
+  }
+
+  /** The window in front, and where it is. Null for the whole screen, when that is one of Celeste's own or none at all. */
+  private front(): { id: number; area: Rect | null } {
+    const w = this.windowsApi().foreground()
+    return w && w.pid !== process.pid && w.bounds.width > 1 && w.bounds.height > 1 ? { id: w.id, area: w.bounds } : { id: 0, area: null }
+  }
+
+  /** Keeps what the screen looks like, just before something is done that it has to wait for. */
+  private mark(): void {
+    if (!this.active) return
+    const { id, area } = this.front()
+    this.before = { id, area, seen: this.glance(area) }
+  }
+
+  /** Waits until the screen stands still (settle.ts). It looks at the window in front only, so that something that moves beside it does not matter. */
+  private async settle(mostMs: number): Promise<{ ms: number; still: boolean }> {
+    const was = this.before
+    this.before = null
+    const now = this.front()
+    const same = !!was && was.id === now.id
+    const area = same ? was.area : now.area
+    return settle({ look: () => this.glance(area), now: () => performance.now(), sleep, over: () => !this.active }, mostMs, same ? was.seen : null, !!was && !same)
   }
 
   /** The windows the assistant may be told about: not Celeste's, not on the never list, and inside the scope when control is on. */
@@ -898,7 +972,7 @@ export class DesktopService {
         const at = freePoint(e.bounds, places)
         const over = api.idAt(at)
         if (over !== w.id && !bars.includes(over)) continue
-        things.push({ id: 0, name: e.name, ...at, bounds: e.bounds, role: e.role, ...(e.on === undefined ? {} : { on: e.on }), ...(e.open === undefined ? {} : { tab: e.open }), ...(e.field ? { field: true as const } : {}) })
+        things.push({ id: 0, name: e.name, ...at, bounds: e.bounds, role: e.role, ...(e.on === undefined ? {} : { on: e.on }), ...(e.open === undefined ? {} : { tab: e.open }), ...(e.field ? { field: true as const } : {}), ...(e.has ? { has: e.has } : {}) })
       }
     }
     const list = inCountingOrder(withOwners(withoutDoubles(things), all)).map((t, i) => ({ ...t, id: i + 1 }))
@@ -918,8 +992,9 @@ export class DesktopService {
 
   // --- opening programs ------------------------------------------------------------------------------
 
-  private async program(name: string, other = false): Promise<ProgramResult> {
+  private async program(name: string, other = false, of?: string[]): Promise<ProgramResult> {
     if (!this.active || this.scope.kind !== 'screen') return { ok: false, reason: 'Programs can only be opened while you may use the whole screen.' }
+    if (of) return this.ofSite(of)
     // One that is open is there at once, without a look at what is installed. What takes commands is asked about by its real name.
     const there = this.byPerson && !takesCommands(name) ? this.windowOf(name) : undefined
     if (there && !takesCommands(there.app)) {
@@ -933,6 +1008,46 @@ export class DesktopService {
     if (titled) return { ok: true, id: `window:${titled.id}`, name }
     if (found.ok && neverMatches(this.never, { app: found.name.toLowerCase(), title: found.name })) return { ok: false, reason: 'That program is on the list of programs that are never controlled (Settings, Desktop control).' }
     return found
+  }
+
+  /** The program that an address stands for: one that is open, or one that is installed. Nothing that only sounds like it. */
+  private async ofSite(parts: string[]): Promise<ProgramResult> {
+    const open = this.byPerson ? this.windowsApi().list().find((w) => !!w.title && w.id === w.ownerId && !isBrowser(w.app) && !takesCommands(w.app) && this.allowed(w) && (isOfSite(w.app, parts) || isOfSite(lastPart(w.title), parts))) : undefined
+    if (open) return { ok: true, id: `window:${open.id}`, name: isOfSite(lastPart(open.title), parts) ? lastPart(open.title) : open.app }
+    const found = await this.programs.ofSite(parts)
+    return found.ok && neverMatches(this.never, { app: found.name.toLowerCase(), title: found.name }) ? { ok: false, reason: 'That program is on the list of programs that are never controlled (Settings, Desktop control).' } : found
+  }
+
+  /** Makes one window small, large or as it was. Windows does that at once, whatever is in front of it, and no other window changes. */
+  private async arrange(how: WindowHow, program = ''): Promise<{ ok: true; app: string; same?: true } | { ok: false; reason: string }> {
+    if (!this.on || this.scope.kind !== 'screen') return OFF
+    const api = this.windowsApi()
+    const now = api.foreground()
+    let w = program ? (this.windowOf(program) ?? this.windowTitled(program)) : (now && (api.byId(now.ownerId) ?? now))
+    if (!w && program) {
+      // "Edge" is called Microsoft Edge in its title.
+      const found = await this.programs.find(program)
+      if (found.ok) w = this.windowOf(found.name)
+      if (!this.on) return OFF
+    }
+    if (!w || (!program && !w.title)) return { ok: false, reason: program ? `No window of “${program}” is open. These are: ${[...new Set(api.list().filter((x) => !!x.title && this.allowed(x)).map((x) => x.app))].slice(0, 12).join(', ')}.` : 'No window is in front.' }
+    if (!this.allowed(w)) return { ok: false, reason: 'That window may not be changed.' }
+    const id = w.ownerId || w.id
+    const app = program || w.app
+    const was = api.shown(id)
+    // One that was large before it was made small is large again.
+    const is = () => {
+      const state = api.shown(id)
+      return how === 'minimize' ? state === 'small' : how === 'maximize' ? state === 'large' : state === 'normal' || (!!state && state !== was && state !== 'small')
+    }
+    if (is()) return { ok: true, app, same: true }
+    api.arrange(id, how)
+    for (const until = Date.now() + ARRANGE_MS; Date.now() < until; ) {
+      await sleep(30)
+      if (is()) return { ok: true, app }
+      if (!this.on) return OFF
+    }
+    return { ok: false, reason: 'That window did not change. It may be one that cannot.' }
   }
 
   /** Starts it and waits for its window, or for the window it had already. */
@@ -992,7 +1107,7 @@ export class DesktopService {
       .find((w) => {
         if (!w.title || !this.allowed(w)) return false
         const app = squeezed(w.app)
-        return app === want || (want.length > 3 && (app.startsWith(want) || want.endsWith(app))) || squeezed(w.title.split(/ [-–—|] /).at(-1) ?? '') === want
+        return app === want || (want.length > 3 && (app.startsWith(want) || want.endsWith(app))) || squeezed(lastPart(w.title)) === want
       })
   }
 
@@ -1091,6 +1206,28 @@ export class DesktopService {
       return { ok: true, window: last.id, title: last.title || win.title, app: last.app }
     }
     return { ok: false, reason: 'The address was opened, but no window of a browser was seen. Look at the screen.' }
+  }
+
+  /** What belongs to the computer itself. A page of the settings is a window, and is there when this comes back. */
+  private async device(ask: DeviceAsk): Promise<DeviceFacts | null> {
+    if (!this.on || this.scope.kind !== 'screen') return null
+    if (ask.what !== 'settings') return deviceFacts(ask, windowsDevice)
+    const api = this.windowsApi()
+    const before = api.foreground()?.id
+    await shell.openExternal(`ms-settings:${SETTINGS_PAGES[ask.to]}`)
+    const began = Date.now()
+    while (Date.now() - began < SETTINGS_MS) {
+      await sleep(50)
+      if (!this.on) return null
+      const now = api.foreground()?.id
+      if (now && now !== before) {
+        this.settingsWindow = now
+        break
+      }
+      // It was in front already, and only shows another page.
+      if (now && now === this.settingsWindow && Date.now() - began > SETTINGS_AGAIN_MS) break
+    }
+    return {}
   }
 
   /** What is under an action: for a click, the name of the button; for typing and for Enter and Space, the field that has the keyboard. */

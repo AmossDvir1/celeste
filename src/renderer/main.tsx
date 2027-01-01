@@ -23,11 +23,11 @@ function StartupError({ message }: { message: string }) {
     <div className="flex h-screen w-screen items-center justify-center bg-canvas p-8 text-ink">
       <div className="max-w-md text-center">
         <h1 className="text-xl font-semibold">Celeste could not start</h1>
-        <p className="mt-3 text-[15px] text-ink-muted">Its storage did not respond, so nothing was changed. {message}</p>
+        <p className="mt-3 text-lg text-ink-muted">Its storage did not respond, so nothing was changed. {message}</p>
         <button
           type="button"
           onClick={() => window.location.reload()}
-          className="mt-6 h-10 rounded-lg bg-accent-fill px-5 text-[14px] font-medium text-accent-ink hover:brightness-110"
+          className="mt-6 h-10 rounded-lg bg-accent-fill px-5 text-base font-medium text-accent-ink hover:brightness-110"
         >
           Try again
         </button>

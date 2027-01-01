@@ -36,26 +36,26 @@ export function ActionList({ actions }: { actions: PlannedAction[] }) {
           const Icon = KIND_ICON[a.kind]
           return (
             <li key={i} className="rounded-lg bg-field px-3 py-2.5">
-              <div className="flex items-center gap-2 text-[12px] text-ink-muted">
+              <div className="flex items-center gap-2 text-xs text-ink-muted">
                 <Icon className="h-3.5 w-3.5" /> {a.nodeName} · {KIND_LABEL[a.kind]}
                 {a.where && <span> · on {a.where}</span>}
               </div>
-              <div className="selectable mt-1 font-mono text-[12.5px] leading-[1.6] break-words whitespace-pre-wrap text-ink">{a.text}</div>
+              <div className="selectable mt-1 font-mono text-sm leading-[1.6] break-words whitespace-pre-wrap text-ink">{a.text}</div>
             </li>
           )
         })}
       </ol>
-      <p className="mt-2.5 text-xs text-ink-muted">Where a command uses the result of an earlier step, it is shown as {'{{ }}'} and filled in when it runs.</p>
+      {actions.some((a) => a.text.includes('{{')) && <p className="mt-2.5 text-xs text-ink-muted">{'{{ }}'} is the result of an earlier step, filled in when it runs.</p>}
     </>
   )
 }
 
 /** The card shown before anything happens: everything the run will do, to allow or refuse as a whole. */
-function ApprovalCard({ runId, requestId, actions }: { runId: string; requestId: string; actions: PlannedAction[] }) {
+function ApprovalCard({ runId, requestId, actions, inCard }: { runId: string; requestId: string; actions: PlannedAction[]; inCard: boolean }) {
   const approve = useRuns((s) => s.approve)
   return (
-    <div role="group" aria-label="Approval needed" className="animate-fade-up rounded-xl border border-accent-edge bg-accent-soft/50 p-4">
-      <div className="flex items-center gap-2 text-[14px] font-medium text-ink">
+    <div role="group" aria-label="Approval needed" className={askBox(inCard)}>
+      <div className="flex items-center gap-2 text-base font-medium text-ink">
         <ShieldQuestion className="h-[18px] w-[18px] text-accent-text" /> Allow this run to do the following?
       </div>
       <ActionList actions={actions} />
@@ -71,20 +71,25 @@ function ApprovalCard({ runId, requestId, actions }: { runId: string; requestId:
   )
 }
 
-/** Whatever the run is waiting for the person to answer: the card before it starts, a request from the assistant, or its question. */
-export function WaitingCards({ runId, view }: { runId: string; view: RunView }) {
+const askBox = (inCard: boolean) => cn('animate-fade-up', !inCard && 'rounded-xl border border-accent-edge bg-accent-soft/50 p-4')
+
+/**
+ * Whatever the run is waiting for the person to answer: the card before it starts, a request from the assistant, or its question.
+ * `inCard`: the card around it is the one that stands out, so this draws no box of its own.
+ */
+export function WaitingCards({ runId, view, inCard = false }: { runId: string; view: RunView; inCard?: boolean }) {
   const approve = useRuns((s) => s.approve)
   const answer = useRuns((s) => s.answer)
   const w = view.waiting
-  if (!w) return view.declined ? <p className="text-[13px] text-ink-muted">You did not allow this run, so nothing was done.</p> : null
-  if (w.kind === 'approval') return <ApprovalCard runId={runId} requestId={w.requestId} actions={w.actions} />
+  if (!w) return view.declined ? <p className="text-sm text-ink-muted">You did not allow this run, so nothing was done.</p> : null
+  if (w.kind === 'approval') return <ApprovalCard runId={runId} requestId={w.requestId} actions={w.actions} inCard={inCard} />
   if (w.kind === 'agent-approval') {
     return (
-      <div role="group" aria-label="The assistant asks" className="animate-fade-up rounded-xl border border-accent-edge bg-accent-soft/50 p-4">
-        <div className="flex items-center gap-2 text-[14px] font-medium text-ink">
+      <div role="group" aria-label="The assistant asks" className={askBox(inCard)}>
+        <div className="flex items-center gap-2 text-base font-medium text-ink">
           <ShieldQuestion className="h-[18px] w-[18px] text-accent-text" /> {w.title}?
         </div>
-        {w.detail && <div className="selectable mt-2.5 rounded-lg bg-field px-3 py-2.5 font-mono text-[12.5px] break-words whitespace-pre-wrap text-ink">{w.detail}</div>}
+        {w.detail && <div className="selectable mt-2.5 rounded-lg bg-field px-3 py-2.5 font-mono text-sm break-words whitespace-pre-wrap text-ink">{w.detail}</div>}
         <div className="mt-3 flex gap-2">
           <Button variant="primary" size="sm" autoFocus onClick={() => void approve(runId, w.requestId, true)}>
             Allow
@@ -96,7 +101,7 @@ export function WaitingCards({ runId, view }: { runId: string; view: RunView }) 
       </div>
     )
   }
-  return <AskUserCard item={{ kind: 'ask', id: w.requestId, requestId: w.requestId, questions: w.questions, status: 'pending' }} onAnswer={(answers) => void answer(runId, w.requestId, answers)} />
+  return <AskUserCard inCard={inCard} item={{ kind: 'ask', id: w.requestId, requestId: w.requestId, questions: w.questions, status: 'pending' }} onAnswer={(answers) => void answer(runId, w.requestId, answers)} />
 }
 
 /** The steps in the order they run, named from a workflow's definition; a step from an older version shows by its id. */
@@ -121,7 +126,7 @@ export function useDefinition(workflowId: string): WorkflowDefinition | undefine
 
 export function StepRows({ steps, view, open, onToggle, focusNode }: { steps: { id: string; name: string }[]; view: RunView; open: Record<string, boolean>; onToggle: (id: string) => void; focusNode?: string | null }) {
   return (
-    <ol aria-label="Steps" className="divide-y divide-edge/70 overflow-hidden rounded-xl border border-edge">
+    <ol aria-label="Steps" className="-mx-2 divide-y divide-edge/70">
       {steps.map(({ id, name }) => {
         const n = view.nodes[id]
         const body = n?.state === 'failed' || n?.state === 'skipped' ? n.error : n?.output
@@ -134,12 +139,12 @@ export function StepRows({ steps, view, open, onToggle, focusNode }: { steps: { 
               aria-expanded={expandable ? expanded : undefined}
               disabled={!expandable}
               onClick={() => onToggle(id)}
-              className="flex w-full items-center gap-3 px-3.5 py-2.5 text-left disabled:cursor-default"
+              className="flex w-full items-center gap-3 px-2 py-2.5 text-left disabled:cursor-default"
             >
               <StateIcon n={n} />
               <span className="min-w-0 flex-1">
-                <span className="block truncate text-[13.5px] text-ink">{name}</span>
-                <span className="block text-[12px] text-ink-muted">
+                <span className="block truncate text-base text-ink">{name}</span>
+                <span className="block text-xs text-ink-muted">
                   {WORD[n?.state ?? 'pending']}
                   {n && n.attempt > 1 ? `, try ${n.attempt}` : ''}
                   {n?.retrying ? `. Trying again: ${n.retrying}` : ''}
@@ -148,7 +153,7 @@ export function StepRows({ steps, view, open, onToggle, focusNode }: { steps: { 
               {expandable && <ChevronRight className={cn('h-4 w-4 text-ink-muted transition-transform', expanded && 'rotate-90')} />}
             </button>
             {expanded && body && (
-              <pre className={cn('selectable mx-3.5 mb-3 max-h-64 overflow-auto rounded-lg bg-field p-3 font-mono text-[12px] leading-[1.6] break-words whitespace-pre-wrap', n?.state === 'failed' ? 'text-danger' : 'text-ink-muted')}>
+              <pre className={cn('selectable mx-2 mb-3 max-h-64 overflow-auto rounded-lg bg-field p-3 font-mono text-xs leading-[1.6] break-words whitespace-pre-wrap', n?.state === 'failed' ? 'text-danger' : 'text-ink-muted')}>
                 {body.length > 6000 ? `${body.slice(0, 6000)}\n[cut: ${body.length - 6000} more characters]` : body}
               </pre>
             )}

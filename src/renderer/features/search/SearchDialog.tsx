@@ -118,7 +118,7 @@ export function SearchDialog() {
               choose(results[idx])
             }
           }}
-          className="h-14 min-w-0 flex-1 bg-transparent text-[16px] text-ink outline-none placeholder:text-ink-faint"
+          className="h-14 min-w-0 flex-1 bg-transparent text-lg text-ink outline-none placeholder:text-ink-faint"
         />
       </div>
       <ul id="search-results" role="listbox" aria-label="Results" className="max-h-[360px] overflow-y-auto p-2">
@@ -132,18 +132,18 @@ export function SearchDialog() {
               aria-selected={i === idx}
               onMouseMove={() => setIdx(i)}
               onClick={() => choose(r)}
-              className={cn('flex cursor-pointer items-center gap-3 rounded-lg px-3 py-2.5 text-[14px]', i === idx ? 'bg-select' : '')}
+              className={cn('flex cursor-pointer items-center gap-3 rounded-lg px-3 py-2.5 text-base', i === idx ? 'bg-select' : '')}
             >
               <Icon className="h-4 w-4 shrink-0 text-ink-muted" />
               <span className="min-w-0 flex-1">
                 <span className="block truncate text-ink">{r.label}</span>
-                {r.snippet && <span className="block truncate text-[12px] text-ink-faint">{r.snippet}</span>}
+                {r.snippet && <span className="block truncate text-xs text-ink-faint">{r.snippet}</span>}
               </span>
               <span className="shrink-0 text-xs text-ink-faint">{name}</span>
             </li>
           )
         })}
-        {results.length === 0 && <li className="px-3 py-8 text-center text-[14px] text-ink-faint">Nothing matches “{q}”</li>}
+        {results.length === 0 && <li className="px-3 py-8 text-center text-base text-ink-faint">Nothing matches “{q}”</li>}
       </ul>
     </Modal>
   )

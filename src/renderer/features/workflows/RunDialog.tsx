@@ -49,7 +49,7 @@ export function RunDialog({ workflowId, name, inputs, onClose }: { workflowId: s
         <FolderField ref={first} folder={folder} onChange={setFolder} />
 
         {problem && (
-          <p role="alert" className="text-[13px] text-danger">
+          <p role="alert" className="text-sm text-danger">
             {problem}
           </p>
         )}
@@ -61,7 +61,7 @@ export function RunDialog({ workflowId, name, inputs, onClose }: { workflowId: s
             <Play className="h-4 w-4" /> Run
           </Button>
         </div>
-        <p className="text-xs text-ink-faint">You will see everything it is going to do before anything happens.</p>
+        <p className="text-xs text-ink-faint">You see everything it will do before it starts.</p>
       </form>
     </Modal>
   )

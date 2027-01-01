@@ -54,7 +54,7 @@ export class CoreProcess {
   start(): void {
     const child = utilityProcess.fork(join(__dirname, 'core.js'), [], {
       serviceName: 'Celeste Core',
-      env: { ...process.env, CELESTE_DATA_DIR: app.getPath('userData'), CELESTE_VERSION: app.getVersion() }
+      env: { ...process.env, CELESTE_DATA_DIR: app.getPath('userData'), CELESTE_VERSION: app.getVersion(), CELESTE_DEV: app.isPackaged ? '' : '1' }
     })
     this.child = child
 

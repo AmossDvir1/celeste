@@ -35,11 +35,11 @@ export function ChartBlock({ source }: { source: string }) {
       <div className="h-[260px]">
         <canvas ref={canvas} role="img" aria-label={spec.summary ?? spec.title ?? 'Chart'} />
       </div>
-      {spec.summary && <figcaption className="mt-2 text-center text-[12.5px] text-ink-muted">{spec.summary}</figcaption>}
-      <details className="mt-2 text-[12.5px] text-ink-muted" data-ok={ok}>
+      {spec.summary && <figcaption className="mt-2 text-center text-sm text-ink-muted">{spec.summary}</figcaption>}
+      <details className="mt-2 text-sm text-ink-muted" data-ok={ok}>
         <summary className="cursor-pointer select-none hover:text-ink">Show the numbers</summary>
         <div className="mt-1.5 overflow-x-auto">
-          <table className="w-full border-collapse text-[12.5px]">
+          <table className="w-full border-collapse text-sm">
             <thead>
               <tr className="text-left text-ink-muted">
                 <th className="border-b border-edge px-2 py-1 font-medium" />

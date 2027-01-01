@@ -87,7 +87,7 @@ const PAGE = `<!doctype html><html lang="en"><head><meta charset="utf-8">
   <button id="away" class="round" aria-label="Close" hidden><svg viewBox="0 0 24 24" aria-hidden="true"><path d="M6 6l12 12M18 6L6 18"/></svg></button>
 </div>
 <script>
-  const T = ${JSON.stringify({ first: VOICE_TEXT.example, whole: VOICE_TEXT.whole, next: VOICE_TEXT.next, more: VOICE_TEXT.more, listening: VOICE_TEXT.listening, how: VOICE_TEXT.how, max: VOICE_LIMITS.maxWritten })}
+  const T = ${JSON.stringify({ first: VOICE_TEXT.example, whole: VOICE_TEXT.whole, next: VOICE_TEXT.next, more: VOICE_TEXT.more, listening: VOICE_TEXT.listening, how: VOICE_TEXT.how, max: VOICE_LIMITS.maxWritten, talk: VOICE_LIMITS.maxTalkMs, ends: VOICE_LIMITS.talkEndsMs })}
   const $ = (id) => document.getElementById(id)
   const root = document.documentElement, card = $('card'), field = $('field')
   const send = (what, value) => window.celesteBar.send(what, value)
@@ -95,11 +95,13 @@ const PAGE = `<!doctype html><html lang="en"><head><meta charset="utf-8">
   const star = (${makeStar.toString()})($('star'), 'ready', { shader: ${JSON.stringify(STAR_SHADER)}, light: () => root.classList.contains('light'), calm: () => still.matches })
   star.run()
   field.maxLength = T.max; field.placeholder = T.first
-  let until = 0, over = false, now = { rest: true }, writing = false, job = false, talk = null
+  let until = 0, talks = 0, over = false, now = { rest: true }, writing = false, job = false, talk = null
   window.celesteBar.onLevel((level) => { $('mic').style.setProperty('--level', level); star.hear(level) })
   const tick = () => {
     const s = Math.max(0, Math.round((until - Date.now()) / 1000))
-    $('left').textContent = over ? '' : s > 7200 ? 'until you stop it' : Math.floor(s / 60) + ':' + String(s % 60).padStart(2, '0') + ' left'
+    // The last seconds in which they can go on talking: in the place of the time, so nothing moves.
+    const rest = now.listens ? talks + T.talk - Date.now() : Infinity
+    $('left').textContent = over ? '' : rest <= T.ends ? Math.max(1, Math.ceil(rest / 1000)) + ' s to talk' : s > 7200 ? 'until you stop it' : Math.floor(s / 60) + ':' + String(s % 60).padStart(2, '0') + ' left'
     $('more').hidden = over || now.phone || s > 300 || now.asks || !!now.go
   }
   setInterval(tick, 1000)
@@ -128,6 +130,7 @@ const PAGE = `<!doctype html><html lang="en"><head><meta charset="utf-8">
     tick()
   }
   const say = (s) => {
+    if (s.listens && !now.listens) talks = Date.now()
     now = s
     $('line').textContent = s.line || ''
     $('line').title = s.line || ''

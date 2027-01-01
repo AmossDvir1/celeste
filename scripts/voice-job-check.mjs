@@ -53,6 +53,8 @@ const TASKS = {
 const tool = (name, input) => ({ type: 'tool_use', name: `mcp__celeste-devices__${name}`, input })
 const all = (doing, steps, more = {}) => [tool('desktop_do', { doing, steps, ...more })]
 const click = (name) => ({ do: 'click', name })
+/** It has the computer for so many seconds. One long wait would be over as soon as the screen stands still. */
+const hold = (seconds) => tool('desktop_do', { steps: Array.from({ length: seconds }, () => ({ do: 'wait', seconds: 1 })), look: 'none' })
 const question = { questions: [{ question: 'Which team should hear about it?', header: 'Team', multiSelect: false, options: [{ label: 'Design', description: 'Four people' }, { label: 'Sales', description: 'Two people' }] }] }
 const rounds = {
   look: [
@@ -61,7 +63,7 @@ const rounds = {
     () => [tool('web_read', { url: `${web.url}/hours` })],
     () => [tool('web_read', { url: 'http://192.168.1.1/' })],
     () => [tool('web_search', { query: 'city museum tickets' })],
-    () => [tool('desktop_wait', { seconds: 5 })],
+    () => [hold(5)],
     () => [tool('desktop_release_control', { said: 'It is open until ten tonight, so your plan fits.' })],
     () => [{ type: 'text', text: 'Open until ten, so the plan fits.' }]
   ],
@@ -69,13 +71,13 @@ const rounds = {
     () => [tool('desktop_screenshot', {})],
     // What is in front now is somebody else's window, so it goes to the right one first.
     () => [tool('desktop_focus_window', { id: seen.target })],
-    () => all('Step 1 of 3: turning off dark mode', [click('Settings'), click('Display'), click('Dark mode')]),
+    () => all('Step 1 of 3: turning off dark mode', [click('Settings'), click('Display'), click('Dark mode'), { do: 'wait', seconds: 6 }]),
     () => all('Step 2 of 3: writing it down', [click('Notes'), { do: 'type', text: 'Dark mode is off' }]),
     () => [tool('desktop_open', { name: 'Calculator' })],
     () => [{ type: 'tool_use', name: 'AskUserQuestion', input: question }],
     () => [tool('desktop_focus_window', { id: seen.target })],
     () => all('Step 3 of 3: telling the team', [click('Back'), { do: 'wait', seconds: 0.6 }, click('Back'), { do: 'wait', seconds: 0.6 }, click('Mail'), click('Send')]),
-    () => [tool('desktop_wait', { seconds: 9 })],
+    () => [hold(9)],
     () => [tool('desktop_release_control', { said: 'Dark mode is off, it is written down, and Design knows.' })],
     () => [{ type: 'text', text: 'I switched dark mode off, wrote it down and told Design.' }]
   ],
@@ -83,7 +85,7 @@ const rounds = {
   chat: [
     () => [tool('desktop_open', { name: 'Calculator' })],
     () => all('Having a look around', [click('Settings')], { look: 'both' }),
-    () => [tool('desktop_wait', { seconds: 10 })],
+    () => [hold(10)],
     () => [{ type: 'text', text: 'This must never be said.' }]
   ],
   big: [
@@ -223,7 +225,11 @@ try {
     check('several clicks from one call, each on a screen that the one before opened', await until(async () => same((await log()).slice(0, 3), ['Settings', 'Display', 'Dark mode off'])), await log())
     check('it had a picture of the screen before that, and one after', result('whole', 1)?.picture === true && (await until(() => result('whole', 3)))?.picture === true)
     check('it writes in a field', await until(async () => (await notes()) === 'Dark mode is off'), await notes())
+    const waited = /Waited ([\d.]+) seconds: the screen stands still/.exec(result('whole', 3)?.text ?? '')
+    check('a wait of 6 seconds is over as soon as the screen stands still', !!waited && Number(waited[1]) < 4.6, result('whole', 3)?.text)
+    if (waited) console.log(`      it took ${waited[1]} s`)
     const opened = await until(() => result('whole', 5), 30_000)
+    console.log(`      ${opened?.text.split('\n')[0]}`)
     calculator = Number(/window (\d+)/.exec(opened?.text ?? '')?.[1] ?? 0)
     if (before.includes(calculator)) calculator = 0
     check('it opens a program that is installed, and sees its window', opened?.isError === false && opened.picture && /^“Calculator” is open/.test(opened.text), opened?.text)
@@ -258,16 +264,18 @@ try {
     check('the assistant was told while it worked', await until(() => /and nobody else/.test(asked())))
     const first = await until(async () => ((await now()).state?.kind === 'done' ? await now() : null))
     check('and it waits for the next wish, with the cursor in the field', first?.on === true && (await until(() => front() === [...mine][0], 4000)), [first, frontName(), `the target is ${seen.target}, the calculator ${calculator}`])
-    check('the session is stored under Voice', same((await sessions()).map((s) => s.mode), ['voice']), await sessions())
+    // What was looked up before this, when all parts run in one go, has a session of its own.
+    const others = only ? 0 : 1
+    check('the session is stored under Voice', same((await sessions()).map((s) => s.mode), Array(others + 1).fill('voice')), await sessions())
     await type(TASKS.next)
     press(ENTER)
-    check('the next one goes to the same session', (await says(/^There you go\.$/, 20_000)) && (await sessions()).length === 1 && result('next', 0)?.text.includes(TASKS.next), [await star.line(), (await sessions()).length])
+    check('the next one goes to the same session', (await says(/^There you go\.$/, 20_000)) && (await sessions()).length === others + 1 && result('next', 0)?.text.includes(TASKS.next), [await star.line(), (await sessions()).length])
     await star.press('#show')
     check('Show opens the chat, with what was done there', (await until(async () => !(await celeste()))) && (await until(async () => (await page.getByText('I switched dark mode off, wrote it down and told Design.').count()) > 0)))
     const chatText = await page.locator('body').innerText()
     check('the chat has the person’s words, and not what else the assistant was told', chatText.includes(TASKS.whole) && !/How to go about it/.test(chatText) && /How to go about it/.test(asked()))
     check('no card asked for the computer', !/Let the assistant (control|use)/.test(chatText))
-    check('the session is open in Voice, and in its list', (await page.getByRole('button', { name: 'Voice', exact: true }).getAttribute('aria-current')) === 'page' && (await page.locator('[data-session-row]').count()) === 1)
+    check('the session is open in Voice, and in its list', (await page.getByRole('button', { name: 'Voice', exact: true }).getAttribute('aria-current')) === 'page' && (await page.locator('[data-session-row]').count()) === others + 1)
     await page.screenshot({ path: join(out, 'voice-job-list.png') })
     await page.getByRole('button', { name: 'Chat', exact: true }).click()
     check('and not among the chats', (await page.locator('[data-session-row]').count()) === 0)

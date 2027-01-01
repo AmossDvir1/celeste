@@ -1,4 +1,5 @@
 import { useEffect, useState } from 'react'
+import { dayText } from '@shared/when'
 import { Folder, FileText } from 'lucide-react'
 import { Bar, Message, Note } from '../ui'
 import { sizeLabel } from '../lib/text'
@@ -28,7 +29,7 @@ export default function ZipView({ file, data }: ViewProps) {
           name: f.name,
           dir: f.dir,
           size: (f as unknown as { _data?: { uncompressedSize?: number } })._data?.uncompressedSize ?? 0,
-          date: f.date ? f.date.toLocaleDateString([], { dateStyle: 'medium' }) : ''
+          date: f.date ? dayText(f.date.getTime()) : ''
         }))
         if (live) setEntries(list.sort((a, b) => a.name.localeCompare(b.name)))
       } catch (e) {
@@ -51,7 +52,7 @@ export default function ZipView({ file, data }: ViewProps) {
         </span>
       </Bar>
       {entries.length > MAX && <Note>Only the first {MAX.toLocaleString()} entries are listed.</Note>}
-      <ul className="font-mono text-[12.5px]">
+      <ul className="font-mono text-sm">
         {entries.slice(0, MAX).map((e) => (
           <li key={e.name} className="flex items-center gap-3 border-b border-edge/50 px-4 py-1.5">
             {e.dir ? <Folder aria-hidden className="h-3.5 w-3.5 shrink-0 text-ink-faint" /> : <FileText aria-hidden className="h-3.5 w-3.5 shrink-0 text-ink-faint" />}

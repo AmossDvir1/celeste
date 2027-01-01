@@ -1,5 +1,5 @@
 import { describe, expect, it } from 'vitest'
-import { afterClosing, cleanUserAgent, displayUrl, isInsideAddress, isInsideHost, isLocalHost, isLocalUrl, isOpenable, isWindowKey, originOf, resolveAddress, type KeyInput } from './browser'
+import { afterClosing, bytesOf, cleanUserAgent, firstBytes, displayUrl, isInsideAddress, isInsideHost, isLocalHost, isLocalUrl, isOpenable, isWindowKey, originOf, resolveAddress, type KeyInput } from './browser'
 
 const key = (k: string, mods: Partial<KeyInput> = {}): KeyInput => ({ key: k, control: false, shift: false, alt: false, meta: false, ...mods })
 
@@ -148,6 +148,20 @@ describe('addressFor and a path on this computer', () => {
       expect(localPath(text), text).toBeNull()
       expect(addressFor(text), text).toBeNull()
     }
+  })
+})
+
+describe('as much of a page as fits', () => {
+  it('counts bytes and not letters, so Hebrew takes half as many letters', () => {
+    expect(firstBytes('short', 100)).toBe('short')
+    expect(firstBytes('a'.repeat(200), 100)).toHaveLength(100)
+    const hebrew = firstBytes('שלום '.repeat(100), 101)
+    expect(bytesOf(hebrew)).toBeLessThanOrEqual(101)
+    expect(hebrew).toMatch(/^[שלום ]+$/)
+  })
+  it('ends with a whole line when there is one near', () => {
+    expect(firstBytes(`${'x'.repeat(95)}\n${'y'.repeat(50)}`, 100)).toBe('x'.repeat(95))
+    expect(firstBytes(`x\n${'y'.repeat(200)}`, 100)).toHaveLength(100)
   })
 })
 

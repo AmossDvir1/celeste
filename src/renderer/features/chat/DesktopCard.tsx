@@ -19,7 +19,7 @@ export function DesktopCard({ item }: { item: Extract<TimelineItem, { kind: 'des
   const minutes = Math.max(1, Math.round((item.until - Date.now()) / 60_000))
   return (
     <div role="group" aria-label={phone ? 'Phone control' : 'Desktop control'} className={cn('animate-fade-up max-w-[760px] rounded-xl border p-4', live ? 'border-warning/50 bg-warning/10' : 'border-edge bg-field')}>
-      <div className="flex items-center gap-2 text-[14px] font-medium text-ink">
+      <div className="flex items-center gap-2 text-base font-medium text-ink">
         <Icon className={cn('h-[18px] w-[18px]', live ? 'text-warning' : 'text-ink-muted')} />
         {phone
           ? live
@@ -31,9 +31,9 @@ export function DesktopCard({ item }: { item: Extract<TimelineItem, { kind: 'des
             ? 'The assistant is controlling this computer'
             : 'The assistant controlled this computer'}
       </div>
-      <div className="mt-1 text-[13px] text-ink-muted">{item.reason}</div>
+      <div className="mt-1 text-sm text-ink-muted">{item.reason}</div>
       {item.actions.length > 0 && (
-        <ul className="mt-2.5 space-y-1 font-mono text-[12.5px]">
+        <ul className="mt-2.5 space-y-1 font-mono text-sm">
           {hidden > 0 && <li className="text-ink-faint">… {hidden} earlier {hidden === 1 ? 'action' : 'actions'}</li>}
           {shown.map((a, i) => (
             <li key={i} className="flex items-start gap-2 text-ink">
@@ -43,7 +43,7 @@ export function DesktopCard({ item }: { item: Extract<TimelineItem, { kind: 'des
           ))}
         </ul>
       )}
-      <div className="mt-2.5 text-[12.5px] text-ink-faint">
+      <div className="mt-2.5 text-sm text-ink-faint">
         {item.ended
           ? `Ended: ${item.ended.why} ${item.ended.actions} ${item.ended.actions === 1 ? 'action' : 'actions'} in all.`
           : live

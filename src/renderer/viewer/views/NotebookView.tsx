@@ -28,16 +28,16 @@ export default function NotebookView({ file, data }: ViewProps) {
       <div className="mx-auto max-w-[900px] space-y-4 px-6 py-6">
         {notebook.cells.map((cell, i) =>
           cell.kind === 'markdown' ? (
-            <div key={i} className="text-[15px] text-ink-soft">
+            <div key={i} className="text-lg text-ink-soft">
               <Md source={cell.source} />
             </div>
           ) : (
             <div key={i} className="overflow-hidden rounded-xl border border-edge">
               <div className="flex">
-                <span aria-hidden className="w-14 shrink-0 bg-field px-2 py-2 text-right font-mono text-[11.5px] text-ink-faint select-none">
+                <span aria-hidden className="w-14 shrink-0 bg-field px-2 py-2 text-right font-mono text-xs text-ink-faint select-none">
                   {cell.kind === 'code' ? `[${cell.count ?? ' '}]` : 'raw'}
                 </span>
-                <pre className="min-w-0 flex-1 overflow-x-auto bg-field/60 px-3 py-2 font-mono text-[12.5px] leading-[1.6]">{cell.source || ' '}</pre>
+                <pre className="min-w-0 flex-1 overflow-x-auto bg-field/60 px-3 py-2 font-mono text-sm leading-[1.6]">{cell.source || ' '}</pre>
               </div>
               {cell.outputs.map((o, j) =>
                 o.kind === 'image' ? (
@@ -45,7 +45,7 @@ export default function NotebookView({ file, data }: ViewProps) {
                     <img src={`data:${o.mime};base64,${o.data}`} alt="Output of the cell above" className="max-w-full" />
                   </div>
                 ) : (
-                  <pre key={j} className={cn('overflow-x-auto border-t border-edge px-3 py-2 font-mono text-[12.5px] leading-[1.6] whitespace-pre-wrap', o.error ? 'bg-danger/10 text-danger' : 'text-ink-soft')}>
+                  <pre key={j} className={cn('overflow-x-auto border-t border-edge px-3 py-2 font-mono text-sm leading-[1.6] whitespace-pre-wrap', o.error ? 'bg-danger/10 text-danger' : 'text-ink-soft')}>
                     {o.text}
                   </pre>
                 )

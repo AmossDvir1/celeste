@@ -12,8 +12,8 @@ function CodeBlock({ code, lang }: { code: string; lang?: string }) {
   const [copied, setCopied] = useState(false)
   return (
     <div className="group/code my-3 overflow-hidden rounded-xl border border-edge bg-field">
-      <div className="flex h-8 items-center justify-between border-b border-edge/70 px-3 text-[11px] text-ink-faint">
-        <span className="font-mono uppercase">{lang ?? 'text'}</span>
+      <div className="flex h-8 items-center justify-between border-b border-edge/70 px-3 text-xs text-ink-faint">
+        <span className="font-mono">{lang ?? 'text'}</span>
         <button
           type="button"
           onClick={() => {
@@ -27,7 +27,7 @@ function CodeBlock({ code, lang }: { code: string; lang?: string }) {
           {copied ? 'Copied' : 'Copy'}
         </button>
       </div>
-      <pre className="overflow-x-auto p-3 font-mono text-[12.5px] leading-[1.6] text-ink">{code}</pre>
+      <pre className="overflow-x-auto p-3 font-mono text-sm leading-[1.6] text-ink">{code}</pre>
     </div>
   )
 }
@@ -44,7 +44,7 @@ function ReplyImage({ src, alt, title }: { src: string; alt: string; title?: str
     return (
       <button
         type="button"
-        className="inline-flex max-w-full items-center gap-2 rounded-lg border border-edge px-3 py-2 text-sm text-ink-muted hover:bg-hover"
+        className="inline-flex max-w-full items-center gap-2 rounded-lg border border-edge px-3 py-2 text-base text-ink-muted hover:bg-hover"
         title={src}
         onClick={(e) => {
           e.preventDefault()
@@ -92,9 +92,9 @@ function ReplyImage({ src, alt, title }: { src: string; alt: string; title?: str
 
 const components: Components = {
   img: ({ src, alt, title }) => typeof src === 'string' ? <ReplyImage key={src} src={src} alt={alt ?? ''} title={title} /> : <>{alt}</>,
-  h1: ({ children }) => <h1 className="mt-5 mb-2 text-xl font-semibold text-ink first:mt-0">{children}</h1>,
-  h2: ({ children }) => <h2 className="mt-5 mb-2 text-[17px] font-semibold text-ink first:mt-0">{children}</h2>,
-  h3: ({ children }) => <h3 className="mt-4 mb-1.5 text-[15px] font-semibold text-ink first:mt-0">{children}</h3>,
+  h1: ({ children }) => <h1 className="mt-5 mb-2 text-xl font-bold text-ink first:mt-0">{children}</h1>,
+  h2: ({ children }) => <h2 className="mt-5 mb-2 text-xl font-semibold text-ink first:mt-0">{children}</h2>,
+  h3: ({ children }) => <h3 className="mt-4 mb-1.5 text-lg font-semibold text-ink first:mt-0">{children}</h3>,
   p: ({ children }) => <p className="my-2.5 first:mt-0 last:mb-0">{children}</p>,
   ul: ({ children }) => <ul className="my-2.5 list-disc space-y-1 pl-5 marker:text-ink-faint">{children}</ul>,
   ol: ({ children }) => <ol className="my-2.5 list-decimal space-y-1 pl-5 marker:text-ink-faint">{children}</ol>,
@@ -120,7 +120,7 @@ const components: Components = {
   hr: () => <hr className="my-5 border-edge" />,
   table: ({ children }) => (
     <div className="my-3 overflow-x-auto rounded-xl border border-edge">
-      <table className="w-full border-collapse text-[13.5px]">{children}</table>
+      <table className="w-full border-collapse text-base">{children}</table>
     </div>
   ),
   thead: ({ children }) => <thead className="bg-raised/70 text-left text-ink-muted">{children}</thead>,
@@ -131,7 +131,7 @@ const components: Components = {
     const lang = /language-(\w+)/.exec(className ?? '')?.[1]
     const text = String(children).replace(/\n$/, '')
     if (!lang && !text.includes('\n')) {
-      return <code className="rounded-md bg-raised px-1.5 py-0.5 font-mono text-[0.88em] text-ink">{children as ReactNode}</code>
+      return <code className="rounded-md bg-raised px-1.5 py-0.5 font-mono text-[0.875em] text-ink">{children as ReactNode}</code>
     }
     // A diagram, a chart or a list of steps is drawn; any other block is code.
     const kind = visualKind(lang)
@@ -161,7 +161,7 @@ export const Markdown = memo(function Markdown({ children }: { children: string 
   const images = useMemo(() => ({ sites, allow: (origin: string) => setSites((prev) => new Set(prev).add(origin)) }), [sites])
   return (
     <ImageSites.Provider value={images}>
-      <div className="selectable text-[15px] leading-[1.7] text-ink">
+      <div className="selectable text-lg leading-[1.7] text-ink">
         {pieces.map((p, i) => (
           <Piece key={i} text={p} first={i === 0} />
         ))}

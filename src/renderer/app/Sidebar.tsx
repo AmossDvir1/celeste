@@ -19,7 +19,8 @@ import {
 import type { SessionMode } from '@shared/agent'
 import { SIDEBAR_WIDTH } from '@shared/defaults'
 import { cn } from '@/lib/cn'
-import { basename, formatDay, formatTime, sameDay } from '@/lib/format'
+import { sameDay, shortWhen } from '@shared/when'
+import { basename } from '@/lib/format'
 import { ConfirmDialog } from '@/components/ConfirmDialog'
 import { Menu } from '@/components/menu'
 import { Button, IconButton, SearchInput, SectionLabel } from '@/components/ui'
@@ -84,7 +85,7 @@ const SessionRow = memo(function SessionRow({ session, active, nested = false }:
   const Icon = session.mode === 'develop' ? Code : session.mode === 'voice' ? StarIcon : MessageSquare
   const waiting = needsYou(session)
   const working = session.status === 'working'
-  const stamp = sameDay(session.updatedAt, Date.now()) ? formatTime(session.updatedAt) : formatDay(session.updatedAt)
+  const stamp = shortWhen(session.updatedAt)
 
   return (
     <div data-session-row={session.id} data-helper-row={nested ? '' : undefined} className={cn('group relative', nested && 'ml-5')}>
@@ -104,7 +105,7 @@ const SessionRow = memo(function SessionRow({ session, active, nested = false }:
             onChange={(e) => setDraft(e.target.value)}
             onBlur={() => setEditing(false)}
             onKeyDown={(e) => e.key === 'Escape' && setEditing(false)}
-            className="h-9 w-full rounded-lg border border-accent-edge bg-field px-2.5 text-[13px] text-ink outline-none"
+            className="h-9 w-full rounded-lg border border-accent-edge bg-field px-2.5 text-sm text-ink outline-none"
           />
         </form>
       ) : (
@@ -133,10 +134,10 @@ const SessionRow = memo(function SessionRow({ session, active, nested = false }:
           </span>
           <span className="min-w-0 flex-1 leading-tight">
             <span className="flex min-w-0 items-center gap-1.5">
-              <span className={cn('min-w-0 truncate text-ink', nested ? 'text-[12px]' : 'text-[13px]')}>{session.title}</span>
+              <span className={cn('min-w-0 truncate text-ink', nested ? 'text-xs' : 'text-sm')}>{session.title}</span>
               {pinned && <Pin role="img" aria-label="Pinned" className="h-3 w-3 shrink-0 text-ink-faint" />}
             </span>
-            <span className="block text-[11px] text-ink-faint">
+            <span className="block text-xs text-ink-faint">
               {waiting ? <span className="text-accent-text">Needs you</span> : working ? <span className="text-accent-text">Working…</span> : stamp}
             </span>
           </span>
@@ -203,7 +204,7 @@ function ShowMore({ open, onToggle }: { open: boolean; onToggle: () => void }) {
     <button
       type="button"
       onClick={onToggle}
-      className="flex w-full items-center gap-2 rounded-lg px-3 py-2 text-[13px] text-ink-muted hover:bg-hover hover:text-ink"
+      className="flex w-full items-center gap-2 rounded-lg px-3 py-2 text-sm text-ink-muted hover:bg-hover hover:text-ink"
     >
       <ChevronDown className={cn('h-4 w-4 transition-transform', open && 'rotate-180')} />
       {open ? 'Show less' : 'Show more'}
@@ -224,7 +225,7 @@ function HelperRows({ helpers, moonId, activeId, open, onToggle }: { helpers: Se
         type="button"
         aria-expanded={open}
         onClick={() => onToggle(!open)}
-        className="ml-5 flex items-center gap-1 rounded-md px-2 py-0.5 text-[11px] text-ink-faint hover:bg-hover hover:text-ink-muted"
+        className="ml-5 flex items-center gap-1 rounded-md px-2 py-0.5 text-xs text-ink-faint hover:bg-hover hover:text-ink-muted"
       >
         <ChevronRight className={cn('h-3 w-3 transition-transform', open && 'rotate-90')} />
         {label}
@@ -308,7 +309,7 @@ function ChatList({ mode, query, limit }: { mode: SessionMode; query: string; li
   })
 
   if (list.length === 0) {
-    return <div className="px-3 py-6 text-center text-[13px] text-ink-faint">{query ? 'No matches' : 'Nothing here yet'}</div>
+    return <div className="px-3 py-6 text-center text-sm text-ink-faint">{query ? 'No matches' : 'Nothing here yet'}</div>
   }
 
   const visible = expanded || query ? rest : rest.slice(0, limit)
@@ -335,7 +336,7 @@ function ChatList({ mode, query, limit }: { mode: SessionMode; query: string; li
         {pinnedSection}
         {[...byProject.entries()].map(([cwd, items]) => (
           <section key={cwd} className="mb-2">
-            <div className="flex items-center gap-2 px-2 pt-2 pb-1 text-[13px] font-medium text-ink-muted" title={cwd}>
+            <div className="flex items-center gap-2 px-2 pt-2 pb-1 text-sm font-medium text-ink-muted" title={cwd}>
               <Folder className="h-4 w-4 shrink-0" />
               <span className="truncate">{basename(cwd)}</span>
             </div>
@@ -378,14 +379,14 @@ function WorkflowsSection() {
       <SearchInput value={query} onChange={setQuery} placeholder="Search workflows…" className="mt-2 h-10" />
       <div className="mt-1 min-h-0 flex-1 overflow-y-auto pr-1">
         <SectionLabel className="pt-2 pb-1">My workflows</SectionLabel>
-        {shown.length === 0 && <div className="px-3 py-4 text-center text-[13px] text-ink-faint">{query ? 'No matches' : 'None yet'}</div>}
+        {shown.length === 0 && <div className="px-3 py-4 text-center text-sm text-ink-faint">{query ? 'No matches' : 'None yet'}</div>}
         {shown.map((w) => (
           <button
             key={w.id}
             type="button"
             onClick={() => void open(w.id)}
             aria-current={w.id === openId ? 'true' : undefined}
-            className={cn('flex h-9 w-full items-center gap-2.5 rounded-lg px-2.5 text-left text-[13.5px] transition-colors hover:bg-hover', w.id === openId ? 'bg-select text-ink' : 'text-ink-soft')}
+            className={cn('flex h-9 w-full items-center gap-2.5 rounded-lg px-2.5 text-left text-base transition-colors hover:bg-hover', w.id === openId ? 'bg-select text-ink' : 'text-ink-soft')}
           >
             <Workflow className="h-4 w-4 shrink-0 text-ink-muted" />
             <span className="truncate">{w.name}</span>
@@ -510,7 +511,7 @@ export function Sidebar() {
           aria-haspopup="dialog"
           aria-expanded={settingsOpen}
           className={cn(
-            'flex h-10 w-full items-center gap-3 rounded-lg px-3 text-[14px] transition-colors hover:bg-hover hover:text-ink',
+            'flex h-10 w-full items-center gap-3 rounded-lg px-3 text-base transition-colors hover:bg-hover hover:text-ink',
             settingsOpen ? 'bg-select text-ink' : 'text-ink-muted'
           )}
         >

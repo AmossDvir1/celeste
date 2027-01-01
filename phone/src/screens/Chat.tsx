@@ -35,7 +35,7 @@ import type { AskAnswers, ContextRef, FileDiff, Question, ToolKind } from '@shar
 import { openFenceBody, visualKind } from '@/features/visuals/spec'
 import { Picture } from '../Pictures'
 import { canSteer, heldText, type QueueAction, type QueueState, type SendMode } from '@shared/queue'
-import { clockText } from '@shared/usage'
+import { whenText } from '@shared/when'
 import { describeDuration } from '@shared/desktop'
 import { likeNewest, type PhoneModelChoice, type PhoneNewSession, type PhoneProject } from '@shared/phone'
 import type { TimelineItem } from '@/stores/types'
@@ -230,8 +230,8 @@ export function Head({ title, sub, onBack, onDelete, live, extra }: { title: str
       <div className="ttl">
         <div className="a">{title}</div>
         <div className="b">
-          <span className={`dot live${live ? '' : ' off'}`} style={{ width: 6, height: 6 }} />
-          {sub}
+          <span className={`dot live${live ? '' : ' off'}`} style={{ width: 6, height: 6, flex: 'none' }} />
+          <span className="sub">{sub}</span>
         </div>
       </div>
       {extra}
@@ -251,7 +251,7 @@ export function DeleteSheet({ title, onCancel, onDelete }: { title: string; onCa
       <div className="scrim" onClick={onCancel} />
       <div className="sheet" role="dialog" aria-label="Delete this chat?">
         <div className="handle" />
-        <h1 className="h-l" style={{ fontSize: 20 }}>
+        <h1 className="h-l" style={{ fontSize: 'var(--fs-xl)' }}>
           Delete “{title}”?
         </h1>
         <div className="reason">It is removed from this computer and your phone. You can undo it for a few seconds.</div>
@@ -710,7 +710,7 @@ function Ask({ it, sessionId }: { it: Extract<TimelineItem, { kind: 'ask' }>; se
     <div className="approval pending ask">
       {it.questions.map((q) => (
         <div key={q.question}>
-          <div className="overline" style={{ fontSize: 10 }}>
+          <div className="small muted">
             {q.header}
           </div>
           <div className="q">{q.question}</div>
@@ -930,7 +930,7 @@ function QueueBar({ sessionId, queue, working }: { sessionId: string; queue: Que
     <div className="qbar" role="list" aria-label="Messages waiting">
       {queue.paused && (
         <div className="qpaused">
-          <span>{heldText(queue, working, Date.now(), (at) => clockText(at, Date.now()))}</span>
+          <span>{heldText(queue, working, Date.now(), (at) => whenText(at))}</span>
           <button type="button" onClick={() => act({ type: 'resume' })}>
             Send {queue.items.length === 1 ? 'it' : 'them'}{queue.waitUntil !== undefined && queue.waitUntil > Date.now() ? ' now' : ''}
           </button>
@@ -1037,9 +1037,6 @@ export function NewChat() {
       <div className="content">
         <div className="newchat">
           <Arc soft />
-          <div className="overline above" {...rise(0)}>
-            Your AI workbench
-          </div>
           <h1 className="greet above" {...rise(1)}>
             {greeting()}, <span className="grad">{boot?.userName || 'there'}.</span>
           </h1>

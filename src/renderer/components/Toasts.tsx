@@ -120,7 +120,7 @@ export function Toasts() {
                 data-testid="toast"
                 data-toast-card={t.id}
                 style={{ transform, transformOrigin: 'bottom center', opacity: !open && depth >= PEEK ? 0 : 1 }}
-                className="pointer-events-auto relative flex max-w-full items-center gap-3 rounded-xl border border-accent/70 bg-raised-2 py-2 pr-2 pl-4 text-sm text-ink shadow-pop transition-[transform,opacity] duration-300 ease-out"
+                className="pointer-events-auto relative flex max-w-full items-center gap-3 rounded-xl border border-accent/70 bg-raised-2 py-2 pr-2 pl-4 text-base text-ink shadow-pop transition-[transform,opacity] duration-300 ease-out"
               >
                 {/* Behind the newest only an edge shows; the words wait until it is spread out. */}
                 <div aria-hidden={behind || undefined} className={cn('flex min-w-0 items-center gap-3 transition-opacity duration-200', behind && 'opacity-0')}>

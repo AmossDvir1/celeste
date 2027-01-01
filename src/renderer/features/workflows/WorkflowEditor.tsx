@@ -10,7 +10,7 @@ import { Badge, Button, IconButton, TextInput } from '@/components/ui'
 import { insertStep, makeStep, orderedNodes, STEP_WIDTH, type NewStep } from '@shared/workflow-edit'
 import { foldRun, stateOf } from '@shared/workflow-run'
 import type { RunSummary, StartNode } from '@shared/workflow'
-import { formatDay, formatTime, sameDay } from '@/lib/format'
+import { whenText } from '@shared/when'
 import { useRuns } from '@/stores/runs'
 import { isDirty, problemsOf, useWorkflows } from '@/stores/workflows'
 import { NodeDetails } from './NodeDetails'
@@ -159,7 +159,7 @@ function RunHistory({ id, onClose }: { id: string; onClose: () => void }) {
   return (
     <Modal open onOpenChange={(next) => !next && onClose()} title="Run history" className="w-[min(520px,calc(100vw-48px))]">
       <div className="px-6 pt-2 pb-5">
-        {list && list.length === 0 && <p className="text-[13px] text-ink-muted">This workflow has not been run yet.</p>}
+        {list && list.length === 0 && <p className="text-sm text-ink-muted">This workflow has not been run yet.</p>}
         <ul aria-label="Runs" className="mt-1 max-h-[50vh] divide-y divide-edge/70 overflow-y-auto rounded-xl border border-edge">
           {(list ?? []).map((r) => (
             <li key={r.id}>
@@ -171,11 +171,11 @@ function RunHistory({ id, onClose }: { id: string; onClose: () => void }) {
                 }}
                 className="flex w-full items-center gap-3 px-4 py-2.5 text-left hover:bg-hover"
               >
-                <span className="flex-1 text-[14px] text-ink">
+                <span className="flex-1 text-base text-ink">
                   {STATUS[r.status] ?? r.status}
-                  <span className="ml-2 text-[12.5px] text-ink-muted">version {r.version}{r.startedBy === 'schedule' ? ', scheduled' : ''}</span>
+                  <span className="ml-2 text-sm text-ink-muted">version {r.version}{r.startedBy === 'schedule' ? ', scheduled' : ''}</span>
                 </span>
-                <span className="text-[12.5px] text-ink-muted">{sameDay(r.startedAt, Date.now()) ? formatTime(r.startedAt) : `${formatDay(r.startedAt)}, ${formatTime(r.startedAt)}`}</span>
+                <span className="text-sm text-ink-muted">{whenText(r.startedAt)}</span>
               </button>
             </li>
           ))}
@@ -199,15 +199,15 @@ function Versions({ id, current, onClose }: { id: string; current: number; onClo
   return (
     <Modal open onOpenChange={(next) => !next && onClose()} title="Versions" className="w-[min(460px,calc(100vw-48px))]">
       <div className="px-6 pt-2 pb-5">
-        <p className="text-[13px] text-ink-muted">Every change to the steps is saved as a new version. Restoring one puts its steps on the canvas; save to keep them as the newest version.</p>
+        <p className="text-sm text-ink-muted">Restoring a version puts its steps on the canvas. Save to keep them.</p>
         <ul aria-label="Saved versions" className="mt-3 divide-y divide-edge/70 rounded-xl border border-edge">
           {(list ?? []).map((v) => (
             <li key={v.version} className="flex items-center gap-3 px-4 py-2.5">
-              <span className="flex-1 text-[14px] text-ink">
+              <span className="flex-1 text-base text-ink">
                 Version {v.version}
                 {v.version === current && <span className="ml-2 text-xs text-ink-faint">newest</span>}
               </span>
-              <span className="text-[12.5px] text-ink-muted">{new Date(v.createdAt).toLocaleString()}</span>
+              <span className="text-sm text-ink-muted">{whenText(v.createdAt)}</span>
               <Button
                 variant="secondary"
                 size="sm"
@@ -277,18 +277,18 @@ export function WorkflowEditor() {
                 aria-label="Workflow name"
                 value={draft.name}
                 onChange={(e) => setName(e.target.value)}
-                className="h-9 max-w-[420px] border-transparent bg-transparent px-1 text-[22px] font-semibold hover:border-edge focus:border-accent-edge"
+                className="h-9 max-w-[420px] border-transparent bg-transparent px-1 text-xl font-semibold hover:border-edge focus:border-accent-edge"
               />
               {draft.version > 0 && <Badge>{`v${draft.version}`}</Badge>}
               {assistantMay && <Badge tone="accent">Assistant may run this</Badge>}
-              {dirty && <span className="text-xs text-accent-text">Unsaved changes</span>}
+              {dirty && <span className="text-xs whitespace-nowrap text-accent-text">Unsaved changes</span>}
             </div>
             <TextInput
               aria-label="Workflow description"
               placeholder="What does this workflow do?"
               value={draft.description}
               onChange={(e) => setDescription(e.target.value)}
-              className="h-8 border-transparent bg-transparent px-1 text-[13px] text-ink-muted hover:border-edge focus:border-accent-edge"
+              className="h-8 border-transparent bg-transparent px-1 text-sm text-ink-muted hover:border-edge focus:border-accent-edge"
             />
           </div>
           <div className="flex shrink-0 flex-wrap items-center gap-2">
@@ -372,7 +372,7 @@ export function WorkflowEditor() {
         </header>
 
         {problems.length > 0 && (
-          <div role="status" className="mx-1 mb-2 rounded-lg border border-edge bg-field px-3 py-2 text-[12.5px] text-ink-muted">
+          <div role="status" className="mx-1 mb-2 rounded-lg border border-edge bg-field px-3 py-2 text-sm text-ink-muted">
             <span className="text-ink">To save: </span>
             {problems[0]}
             {problems.length > 1 && ` (and ${problems.length - 1} more)`}

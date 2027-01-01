@@ -44,12 +44,12 @@ function NeedsYou({ sessions }: { sessions: Session[] }) {
           <div key={s.id} className="rounded-xl border border-accent-edge bg-accent-soft/40 p-3">
             <div className="flex items-center gap-2">
               <span className="h-2 w-2 shrink-0 rounded-full bg-accent" aria-hidden />
-              <span className="min-w-0 flex-1 truncate text-[13.5px] font-medium text-ink">{s.title}</span>
+              <span className="min-w-0 flex-1 truncate text-base font-medium text-ink">{s.title}</span>
               <button type="button" onClick={() => open(s)} className="shrink-0 text-xs text-accent-text hover:underline">
                 Open
               </button>
             </div>
-            <p className="mt-1 text-[13px] text-ink-soft">{ask ? ask.title : 'Waiting for you.'}</p>
+            <p className="mt-1 text-sm text-ink-soft">{ask ? ask.title : 'Waiting for you.'}</p>
             {ask && (
               <div className="mt-2 flex gap-2">
                 <Button variant="primary" onClick={() => respond(s.id, ask.requestId, true)}>
@@ -74,8 +74,8 @@ export function Row({ s, label }: { s: Session; label?: string }) {
     <li>
       <button type="button" onClick={() => open(s)} className="group flex w-full items-center gap-2.5 rounded-lg px-2.5 py-2 text-left hover:bg-hover">
         <span className="min-w-0 flex-1">
-          {label && <span className="block text-[11px] tracking-wide text-ink-faint uppercase">{label}</span>}
-          <span className="block truncate text-[14px] text-ink">{s.title}</span>
+          {label && <span className="block text-xs text-ink-faint">{label}</span>}
+          <span className="block truncate text-base text-ink">{s.title}</span>
         </span>
         {waiting ? <span className="shrink-0 text-xs text-accent-text">Needs you</span> : working ? <span className="shrink-0 text-xs text-accent-text">Working…</span> : null}
         <ChevronRight className="h-4 w-4 shrink-0 text-ink-faint" />
@@ -115,7 +115,7 @@ export function CompactHome({ mode }: { mode: SessionMode }) {
   return (
     <div className="flex h-full min-h-0 flex-col overflow-y-auto px-3 py-3">
       <div className="space-y-3">
-        <h1 className="flex items-center gap-2 text-[17px] font-semibold text-ink">
+        <h1 className="flex items-center gap-2 text-lg font-semibold text-ink">
           <Icon className="h-[18px] w-[18px] text-accent-text" />
           {greetingFor()}, {userName}.
         </h1>
@@ -140,7 +140,7 @@ export function CompactHome({ mode }: { mode: SessionMode }) {
       </div>
 
       <section aria-label={mode === 'develop' ? 'Recent sessions' : 'Recent chats'} className={cn('mt-5 min-h-0', mine.length === 0 && 'hidden')}>
-        <h2 className="px-2.5 pb-1 text-[11px] font-medium tracking-wide text-ink-faint uppercase">{mode === 'develop' ? 'Recent sessions' : 'Recent chats'}</h2>
+        <h2 className="px-2.5 pb-1 text-sm font-medium text-ink-muted">{mode === 'develop' ? 'Recent sessions' : 'Recent chats'}</h2>
         <ul>
           {last && <Row s={last} label="Continue" />}
           {rest.map((s) => (

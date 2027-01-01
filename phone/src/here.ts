@@ -105,6 +105,9 @@ class OnThisPhone {
         return this.talk.hold(asked)
       case 'letGo':
         return this.talk.letGo()
+      // Their finger has slid off the button before they let go.
+      case 'cancel':
+        return this.talk.cancel()
       case 'drop':
         return this.talk.drop('That was interrupted, and nothing was done with it. Say it again.')
       case 'yes':

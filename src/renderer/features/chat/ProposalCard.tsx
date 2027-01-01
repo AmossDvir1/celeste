@@ -32,16 +32,16 @@ export const ProposalCard = memo(function ProposalCard({
   if (item.status !== 'pending') {
     const done = item.status === 'allowed'
     return (
-      <div className="flex max-w-[760px] items-center gap-2 text-[13px] text-ink-muted">
+      <div className="flex max-w-[760px] items-center gap-2 text-sm text-ink-muted">
         {done ? <Check className="h-3.5 w-3.5 text-success" /> : <X className="h-3.5 w-3.5 text-danger" />}
-        {done ? (proposal.kind === 'workflow' ? (proposal.edit ? 'You saved the changes to' : 'You saved') : 'You installed') : item.status === 'retried' ? 'You asked for another try' : 'You denied'}: <span className="truncate font-mono text-[12.5px]">{name}</span>
+        {done ? (proposal.kind === 'workflow' ? (proposal.edit ? 'You saved the changes to' : 'You saved') : 'You installed') : item.status === 'retried' ? 'You asked for another try' : 'You denied'}: <span className="truncate font-mono text-sm">{name}</span>
       </div>
     )
   }
   const heading = proposal.kind === 'workflow' ? (proposal.edit ? 'Save these changes?' : 'Save this workflow?') : 'Install this plugin?'
   return (
     <div role="group" aria-label={heading} className="animate-fade-up max-w-[760px] rounded-xl border border-accent-edge bg-accent-soft/50 p-4">
-      <div className="flex items-center gap-2 text-[14px] font-medium text-ink">
+      <div className="flex items-center gap-2 text-base font-medium text-ink">
         <ShieldQuestion className="h-[18px] w-[18px] text-accent-text" />
         {heading}
       </div>
@@ -59,12 +59,12 @@ function WorkflowBody({ proposal, item, onAnswer }: { proposal: WorkflowProposal
   return (
     <>
       <div className="mt-2.5 rounded-lg bg-field px-3 py-2.5">
-        <div className="flex items-center gap-2 text-[13.5px] font-medium text-ink">
+        <div className="flex items-center gap-2 text-base font-medium text-ink">
           <Workflow className="h-4 w-4 shrink-0 text-ink-muted" />
           <span className="selectable min-w-0 break-words">{payload.name}</span>
         </div>
-        {payload.description && <div className="selectable mt-1 text-[13px] text-ink-muted">{payload.description}</div>}
-        <ol className="mt-2 list-decimal space-y-1 pl-5 text-[13px] text-ink" aria-label="Steps">
+        {payload.description && <div className="selectable mt-1 text-sm text-ink-muted">{payload.description}</div>}
+        <ol className="mt-2 list-decimal space-y-1 pl-5 text-sm text-ink" aria-label="Steps">
           {payload.steps.map((s, i) => (
             <li key={i} className="selectable break-words">
               <span className="font-medium">{s.name}</span>
@@ -73,12 +73,12 @@ function WorkflowBody({ proposal, item, onAnswer }: { proposal: WorkflowProposal
           ))}
         </ol>
         {payload.inputs.length > 0 && (
-          <div className="selectable mt-2 text-[13px] text-ink-muted">
+          <div className="selectable mt-2 text-sm text-ink-muted">
             Asks for: {payload.inputs.map((i) => `${i.name} (${i.type}${i.required ? ', required' : ''})`).join(', ')}
           </div>
         )}
         {payload.notes.length > 0 && (
-          <ul className="selectable mt-2 list-disc space-y-0.5 pl-5 text-[12.5px] text-ink-muted">
+          <ul className="selectable mt-2 list-disc space-y-0.5 pl-5 text-sm text-ink-muted">
             {payload.notes.map((n, i) => (
               <li key={i}>{n}</li>
             ))}
@@ -87,7 +87,7 @@ function WorkflowBody({ proposal, item, onAnswer }: { proposal: WorkflowProposal
       </div>
       {changing && (
         <div className="mt-3 space-y-2">
-          <label htmlFor={`again-${item.requestId}`} className="text-[13px] text-ink-muted">
+          <label htmlFor={`again-${item.requestId}`} className="text-sm text-ink-muted">
             What should be different?
           </label>
           <textarea
@@ -97,7 +97,7 @@ function WorkflowBody({ proposal, item, onAnswer }: { proposal: WorkflowProposal
             rows={3}
             autoFocus
             onChange={(e) => setWords(e.target.value)}
-            className="w-full resize-y rounded-control border border-edge bg-field px-3 py-2 text-sm text-ink placeholder:text-ink-faint focus:border-accent-edge focus:outline-none"
+            className="w-full resize-y rounded-control border border-edge bg-field px-3 py-2 text-base text-ink placeholder:text-ink-faint focus:border-accent-edge focus:outline-none"
           />
         </div>
       )}
@@ -158,22 +158,22 @@ function PluginBody({ proposal, item, onAnswer }: { proposal: PluginProposal; it
   return (
     <>
       <div className="mt-2.5 space-y-2 rounded-lg bg-field px-3 py-2.5">
-        <div className="flex items-center gap-2 text-[13.5px] font-medium text-ink">
+        <div className="flex items-center gap-2 text-base font-medium text-ink">
           <Plug className="h-4 w-4 shrink-0 text-ink-muted" />
           <span className="selectable min-w-0 break-words">{server.name}</span>
         </div>
         <div>
-          <div className="text-[12px] text-ink-muted">{server.type === 'stdio' ? 'It runs this program on this computer, with your rights:' : 'It connects to this address:'}</div>
-          <div className="selectable mt-1 font-mono text-[12.5px] leading-[1.6] break-words whitespace-pre-wrap text-ink">{commandLine(server)}</div>
+          <div className="text-xs text-ink-muted">{server.type === 'stdio' ? 'It runs this program on this computer, with your rights:' : 'It connects to this address:'}</div>
+          <div className="selectable mt-1 font-mono text-sm leading-[1.6] break-words whitespace-pre-wrap text-ink">{commandLine(server)}</div>
         </div>
-        {source && <div className="selectable text-[12.5px] text-ink-muted">The assistant says it came from: {source}</div>}
+        {source && <div className="selectable text-sm text-ink-muted">The assistant says it came from: {source}</div>}
       </div>
       {asked.length > 0 && (
         <div className="mt-3 space-y-2">
-          <div className="text-[13px] text-ink-muted">It needs these secrets. They are stored encrypted on this computer and the assistant never sees them.</div>
+          <div className="text-sm text-ink-muted">It needs these secrets. They are stored encrypted on this computer and the assistant never sees them.</div>
           {asked.map((a) => (
             <div key={`${a.kind}-${a.name}`} className="flex items-center gap-3">
-              <label htmlFor={`secret-${item.requestId}-${a.kind}-${a.name}`} className="w-[38%] shrink-0 truncate font-mono text-[12.5px] text-ink">
+              <label htmlFor={`secret-${item.requestId}-${a.kind}-${a.name}`} className="w-[38%] shrink-0 truncate font-mono text-sm text-ink">
                 {a.name}
               </label>
               <TextInput
@@ -189,7 +189,7 @@ function PluginBody({ proposal, item, onAnswer }: { proposal: PluginProposal; it
         </div>
       )}
       {problem && (
-        <div role="alert" className="mt-2 text-[13px] text-danger">
+        <div role="alert" className="mt-2 text-sm text-danger">
           {problem}
         </div>
       )}
@@ -200,7 +200,7 @@ function PluginBody({ proposal, item, onAnswer }: { proposal: PluginProposal; it
         <Button variant="ghost" size="sm" disabled={busy} onClick={() => onAnswer(item.requestId, false)}>
           Deny
         </Button>
-        <span className="text-[12px] text-ink-faint">It is installed switched off, tested, and switched on only if the test passes.</span>
+        <span className="text-xs text-ink-faint">It is installed switched off, tested, and switched on only if the test passes.</span>
       </div>
     </>
   )

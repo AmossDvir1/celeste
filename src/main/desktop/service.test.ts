@@ -41,7 +41,7 @@ const s = vi.hoisted(() => {
     driverFails: false,
     cursor: { x: 0, y: 0 },
     // What Windows says: the windows topmost first, who has the keyboard, and what is under a click or in the field with the keyboard.
-    win: { list: [] as Rec[], fg: null as Rec | null, fields: [{}] as { label?: string; password?: boolean }[], fieldCalls: 0, element: {} as { label?: string; password?: boolean }, elements: [] as { role: string; name: string; bounds: Rect; password?: boolean; on?: boolean }[], byWindow: {} as Record<number, unknown[]>, focusOk: true, focused: 0, admins: [] as number[] },
+    win: { list: [] as Rec[], fg: null as Rec | null, fields: [{}] as { label?: string; password?: boolean }[], fieldCalls: 0, element: {} as { label?: string; password?: boolean }, elements: [] as { role: string; name: string; bounds: Rect; password?: boolean; on?: boolean }[], byWindow: {} as Record<number, unknown[]>, focusOk: true, focused: 0, admins: [] as number[], shown: {} as Record<number, string>, stuck: false },
     /** Happens between two pieces of a text that is being typed. */
     typing: () => undefined as void,
     voiceBar: { state: null as unknown, last: undefined as string | undefined, keyboard: false, takes: true, dodged: [] as unknown[], reached: [] as unknown[], arrived: 0, well: undefined as boolean | undefined, on: undefined as unknown as VoiceBarHandlers, empty: true, talk: null as unknown, levels: [] as number[] },
@@ -186,6 +186,9 @@ vi.mock('./programs', () => ({
       const found = s.programs.list.find((p) => p.name === name)
       return found ? { ok: true, ...found } : { ok: false, reason: 'No such program.' }
     }
+    async ofSite() {
+      return { ok: false, reason: 'No such program.' }
+    }
     name(id: string) {
       return s.programs.list.find((p) => p.id === id)?.name
     }
@@ -216,6 +219,11 @@ vi.mock('./windows', () => ({
       if (s.win.byWindow[id]) s.calls.push(`focus ${id}`)
       return s.win.focusOk
     },
+    arrange: (id: number, how: string) => {
+      s.calls.push(`${how} ${id}`)
+      if (!s.win.stuck) s.win.shown[id] = { minimize: 'small', maximize: 'large', restore: 'normal' }[how] as string
+    },
+    shown: (id: number) => s.win.shown[id] ?? 'normal',
     aboveUs: (pid: number) => s.win.admins.includes(pid),
     focusedField: () => s.win.fields[Math.min(s.win.fieldCalls++, s.win.fields.length - 1)] ?? {},
     elementAt: () => s.win.element,
@@ -311,7 +319,7 @@ beforeEach(() => {
   extended = 0
   s.captures = []
   s.cursor = { x: 0, y: 0 }
-  s.win = { list: [], fg: null, fields: [{}], fieldCalls: 0, element: {}, elements: [], byWindow: {}, focusOk: true, focused: 0, admins: [] }
+  s.win = { list: [], fg: null, fields: [{}], fieldCalls: 0, element: {}, elements: [], byWindow: {}, focusOk: true, focused: 0, admins: [], shown: {}, stuck: false }
   s.typing = () => undefined
   s.voiceBar = { ...s.voiceBar, state: null, last: undefined, keyboard: false, takes: true, dodged: [], reached: [], arrived: 0, well: undefined, empty: true, talk: null, levels: [] }
   s.ear = { ...s.ear, windows: [], how: [], why: null, played: [], hushed: 0, pressed: 0, closed: 0 }
@@ -1415,6 +1423,25 @@ describe('a big task that the person gave to an assistant', () => {
     expect(s.links.opened).toEqual(['https://mail.example.com/', 'https://calendar.example.com/', 'https://example.com/'])
   }, 15_000)
 
+  it('opens a page of the settings and waits for its window, also when that is in front already', async () => {
+    s.links.onOpen = () => {
+      s.win.list = [rec(81, 'Settings', 'ApplicationFrameHost', { x: 0, y: 0, width: 900, height: 700 }), ...s.win.list.filter((w) => w.id !== 81)]
+      s.win.fg = s.win.list[0] ?? null
+    }
+    expect(await call('device', { what: 'settings', to: 'wifi' })).toEqual({})
+    const at = Date.now()
+    expect(await call('device', { what: 'settings', to: 'display' })).toEqual({})
+    expect(Date.now() - at).toBeLessThan(1_500)
+    expect(s.links.opened).toEqual(['ms-settings:network-wifi', 'ms-settings:display'])
+    expect(await call('device', { what: 'time' })).toEqual({ at: expect.stringMatching(/^\d{4}-/) })
+    // Only what is known: it can never become an address of somebody else's choice.
+    await expect(call('device', { what: 'settings', to: 'wifi&run=x' })).rejects.toThrow()
+    await expect(call('device', { what: 'volume', to: 500 })).rejects.toThrow()
+    await call('bar', null)
+    await call('bar', { ...job, scope: { kind: 'app', app: 'notepad' } })
+    expect(await call('device', { what: 'time' })).toBeNull()
+  }, 15_000)
+
   it('opens no address while it has one window, and nothing that is none', async () => {
     await expect(call('openAddress', { url: 'file:///C:/x' })).rejects.toThrow()
     await call('bar', null)
@@ -1495,6 +1522,30 @@ describe('quick things on the whole computer', () => {
     expect(await call('open', { id: 'open:Spotify' })).toMatchObject({ ok: true, window: 61 })
     expect(s.win.focused).toBe(61)
     expect(s.calls.join(' ')).not.toContain('1060')
+  })
+
+  it('makes one window small or large, by its program or its title or the one in front, and no other', async () => {
+    await ready(undefined, [chrome(), spotify()])
+    s.calls.length = 0
+    s.win.shown = {}
+    expect(await call('arrange', { how: 'minimize', program: 'Spotify' })).toEqual({ ok: true, app: 'Spotify' })
+    expect(await call('arrange', { how: 'minimize', program: 'Spotify' })).toEqual({ ok: true, app: 'Spotify', same: true })
+    expect(await call('arrange', { how: 'maximize' })).toEqual({ ok: true, app: 'chrome' })
+    expect(await call('arrange', { how: 'restore', program: 'Miles Davis' })).toEqual({ ok: true, app: 'Miles Davis' })
+    expect(s.calls.filter((c) => /^(minimize|maximize|restore)/.test(c))).toEqual(['minimize 61', 'maximize 60', 'restore 61'])
+    s.win.stuck = true
+    expect(await call('arrange', { how: 'minimize', program: 'Chrome' })).toMatchObject({ ok: false })
+    s.win.stuck = false
+    s.programs.list = []
+    expect(await call('arrange', { how: 'minimize', program: 'Paint' })).toMatchObject({ ok: false, reason: expect.stringMatching(/No window of “Paint” is open\. These are: chrome, spotify/) })
+    await expect(call('arrange', { how: 'close' })).rejects.toThrow()
+  })
+
+  it('an address stands for the program that is open, but never for the browser itself', async () => {
+    await ready(undefined, [chrome(), spotify({ title: 'Trip to Rome - Adobe Lightroom Classic', app: 'lightroom' })])
+    expect(await call('program', { name: 'lightroom', of: ['lightroom', 'adobe'] })).toEqual({ ok: true, id: 'window:61', name: 'Adobe Lightroom Classic' })
+    s.programs.list = []
+    expect(await call('program', { name: 'google', of: ['google'] })).toMatchObject({ ok: false })
   })
 
   it('switches to the other window of a program, and says when there is none', async () => {

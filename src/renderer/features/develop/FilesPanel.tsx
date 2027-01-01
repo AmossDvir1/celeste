@@ -130,7 +130,7 @@ export function FilesPanel() {
     if (!listing) return []
     if (listing.state === 'error')
       return [
-        <div key={`${dir}:error`} role="alert" style={{ paddingLeft: 12 + depth * 16 }} className="py-1 text-[12.5px] text-danger">
+        <div key={`${dir}:error`} role="alert" style={{ paddingLeft: 12 + depth * 16 }} className="py-1 text-sm text-danger">
           {listing.message}
         </div>
       ]
@@ -165,13 +165,13 @@ export function FilesPanel() {
             }
           }}
           style={{ paddingLeft: 8 + depth * 16 }}
-          className={cn('group flex h-8 cursor-pointer items-center gap-1.5 pr-3 text-[13px] outline-none hover:bg-hover focus-visible:bg-hover', FADED.has(entry.name) && 'opacity-50')}
+          className={cn('group flex h-8 cursor-pointer items-center gap-1.5 pr-3 text-sm outline-none hover:bg-hover focus-visible:bg-hover', FADED.has(entry.name) && 'opacity-50')}
         >
           {isDir ? <ChevronRight className={cn('h-3.5 w-3.5 shrink-0 text-ink-faint transition-transform', expanded && 'rotate-90')} /> : <span className="w-3.5 shrink-0" />}
           <Icon className={cn('h-4 w-4 shrink-0', isDir ? 'text-accent-text' : 'text-ink-muted')} />
           <span className="min-w-0 flex-1 truncate text-ink">{entry.name}</span>
           {change && (
-            <span aria-label={change === 'added' ? 'new' : 'changed'} className={cn('shrink-0 font-mono text-[11px]', change === 'added' ? 'text-success' : 'text-accent-text')}>
+            <span aria-label={change === 'added' ? 'new' : 'changed'} className={cn('shrink-0 font-mono text-xs', change === 'added' ? 'text-success' : 'text-accent-text')}>
               {change === 'added' ? 'A' : 'M'}
             </span>
           )}
@@ -195,7 +195,7 @@ export function FilesPanel() {
         const child = listings[path]
         if (!child || (child.state === 'loading' && !child.data)) {
           out.push(
-            <div key={`${path}:loading`} style={{ paddingLeft: 30 + depth * 16 }} className="flex h-7 items-center gap-2 text-[12.5px] text-ink-faint">
+            <div key={`${path}:loading`} style={{ paddingLeft: 30 + depth * 16 }} className="flex h-7 items-center gap-2 text-sm text-ink-faint">
               <Spinner className="h-3 w-3" /> Opening…
             </div>
           )
@@ -204,14 +204,14 @@ export function FilesPanel() {
     }
     if (listing.data && listing.data.entries.length === 0) {
       out.push(
-        <div key={`${dir}:empty`} style={{ paddingLeft: 30 + depth * 16 }} className="h-7 text-[12.5px] text-ink-faint">
+        <div key={`${dir}:empty`} style={{ paddingLeft: 30 + depth * 16 }} className="h-7 text-sm text-ink-faint">
           Empty
         </div>
       )
     }
     if (listing.data && listing.data.more > 0) {
       out.push(
-        <div key={`${dir}:more`} style={{ paddingLeft: 30 + depth * 16 }} className="py-1 text-[12.5px] text-ink-faint">
+        <div key={`${dir}:more`} style={{ paddingLeft: 30 + depth * 16 }} className="py-1 text-sm text-ink-faint">
           and {listing.data.more} more not listed
         </div>
       )
@@ -227,7 +227,7 @@ export function FilesPanel() {
       title={
         <span className="flex items-center gap-2">
           Files
-          {session.cwd && <span className="truncate text-[13px] font-normal text-ink-muted">{basename(session.cwd)}</span>}
+          {session.cwd && <span className="truncate text-sm font-normal text-ink-muted">{basename(session.cwd)}</span>}
         </span>
       }
       onClose={() => setRight(null)}
@@ -246,7 +246,7 @@ export function FilesPanel() {
             <IconButton label="Back to the files" size="sm" onClick={() => setViewing(null)}>
               <ArrowLeft className="h-4 w-4" />
             </IconButton>
-            <span className="min-w-0 flex-1 truncate font-mono text-[12.5px] text-ink" title={viewing}>
+            <span className="min-w-0 flex-1 truncate font-mono text-sm text-ink" title={viewing}>
               {viewing}
             </span>
             <Button variant="secondary" size="sm" onClick={() => void openFileInPane(`${session.cwd ?? ''}${session.cwd?.includes('\\') ? '\\' : '/'}${viewing}`)}>
@@ -268,7 +268,7 @@ export function FilesPanel() {
       ) : (
         <div ref={tree} role="tree" aria-label="Project files" onKeyDown={onKeyDown} className="py-1">
           {!root || (root.state === 'loading' && !root.data) ? (
-            <p role="status" className="flex items-center gap-2 px-4 py-3 text-[13px] text-ink-muted">
+            <p role="status" className="flex items-center gap-2 px-4 py-3 text-sm text-ink-muted">
               <Spinner className="h-3.5 w-3.5" /> Reading the folder…
             </p>
           ) : (
@@ -283,27 +283,27 @@ export function FilesPanel() {
 function Preview({ preview }: { preview: FilePreview | 'loading' | null }) {
   if (preview === 'loading' || preview === null) {
     return (
-      <p role="status" className="flex items-center gap-2 px-4 py-3 text-[13px] text-ink-muted">
+      <p role="status" className="flex items-center gap-2 px-4 py-3 text-sm text-ink-muted">
         <Spinner className="h-3.5 w-3.5" /> Reading the file…
       </p>
     )
   }
-  if (preview.kind === 'missing') return <p className="px-4 py-3 text-[13px] text-ink-muted">This file is not there any more.</p>
-  if (preview.kind === 'binary') return <p className="px-4 py-3 text-[13px] text-ink-muted">This file is not text ({size(preview.size)}), so there is nothing to show.</p>
-  if (preview.kind === 'large') return <p className="px-4 py-3 text-[13px] text-ink-muted">This file is {size(preview.size)}, which is too large to show here.</p>
-  if (preview.lines === 0) return <p className="px-4 py-3 text-[13px] text-ink-muted">An empty file.</p>
+  if (preview.kind === 'missing') return <p className="px-4 py-3 text-sm text-ink-muted">This file is not there any more.</p>
+  if (preview.kind === 'binary') return <p className="px-4 py-3 text-sm text-ink-muted">This file is not text ({size(preview.size)}), so there is nothing to show.</p>
+  if (preview.kind === 'large') return <p className="px-4 py-3 text-sm text-ink-muted">This file is {size(preview.size)}, which is too large to show here.</p>
+  if (preview.lines === 0) return <p className="px-4 py-3 text-sm text-ink-muted">An empty file.</p>
   const lines = preview.text.split('\n')
   if (preview.text.endsWith('\n')) lines.pop()
   const shown = lines.slice(0, MAX_LINES)
   return (
-    <div aria-label="File contents" className="selectable min-w-max py-2 font-mono text-[12.5px] leading-[1.65]">
+    <div aria-label="File contents" className="selectable min-w-max py-2 font-mono text-sm leading-[1.65]">
       {shown.map((line, i) => (
         <div key={i} className="grid grid-cols-[48px_1fr]">
           <span className="pr-3 text-right text-ink-faint/70 select-none">{i + 1}</span>
           <span className="pr-4 whitespace-pre text-ink-muted">{line.replace(/\r$/, '')}</span>
         </div>
       ))}
-      {lines.length > shown.length && <p className="px-4 pt-2 text-[12.5px] text-ink-faint">Showing the first {MAX_LINES.toLocaleString('en')} of {lines.length.toLocaleString('en')} lines.</p>}
+      {lines.length > shown.length && <p className="px-4 pt-2 text-sm text-ink-faint">Showing the first {MAX_LINES.toLocaleString('en')} of {lines.length.toLocaleString('en')} lines.</p>}
     </div>
   )
 }

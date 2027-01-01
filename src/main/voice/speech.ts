@@ -15,6 +15,11 @@ const BEGINS = { frames: 15, loud: 10, pitch: 5 }
 const BEGINS_OVER = { frames: 24, loud: 19, pitch: 10 }
 /** Quiet for this long is the end of a sentence. People stop for up to half a second to think. */
 export const ENDS_AFTER_MS = 700
+/**
+ * Quiet for this long is probably the end of it, so Gemini is asked already. Nothing is done with its answer before the sentence has really ended, and
+ * when they go on it is dropped. Once in a sentence: whoever stops often to think is not asked about half a sentence again and again.
+ */
+export const PAUSES_AFTER_MS = 340
 /** In a loud room it is never quiet. But nobody talks for this long without a single vowel. */
 const NO_VOWEL_MS = 1_000
 /** At first the room is listened to, and this is how long it takes to know it. */
@@ -59,12 +64,14 @@ export class Speech {
   private quiet = 0
   /** Frames since the last one with a pitch. */
   private flat = 0
+  /** It was probably the end: `now` while it still looks like that, `was` when they went on. */
+  private paused: 'no' | 'now' | 'was' = 'no'
   private heard = 0
   /** The last 40 ms at half the rate: enough for the lowest voice. */
   private readonly tail = new Float32Array(FRAME)
 
   /** The next 20 ms. `over`: Celeste is talking itself. */
-  hear(frame: Int16Array, over = false): 'begins' | 'ends' | null {
+  hear(frame: Int16Array, over = false): 'begins' | 'pauses' | 'goes on' | 'ends' | null {
     const half = FRAME / 2
     this.tail.copyWithin(0, half)
     for (let i = 0; i < half; i++) this.tail[half + i] = ((frame[2 * i] ?? 0) + (frame[2 * i + 1] ?? 0)) / 2
@@ -82,9 +89,19 @@ export class Speech {
       // One click of a mouse in a silence does not begin it again.
       else this.quiet = Math.max(0, this.quiet - 6)
       this.flat = sings ? 0 : this.flat + 1
-      if (this.quiet * FRAME_MS < ENDS_AFTER_MS && this.flat * FRAME_MS < NO_VOWEL_MS) return null
-      this.reset()
-      return 'ends'
+      if (this.quiet * FRAME_MS >= ENDS_AFTER_MS || this.flat * FRAME_MS >= NO_VOWEL_MS) {
+        this.reset()
+        return 'ends'
+      }
+      if (this.paused === 'no' && this.quiet * FRAME_MS >= PAUSES_AFTER_MS) {
+        this.paused = 'now'
+        return 'pauses'
+      }
+      if (this.paused === 'now' && !this.quiet) {
+        this.paused = 'was'
+        return 'goes on'
+      }
+      return null
     }
     const need = over ? BEGINS_OVER : BEGINS
     this.last.push({ loud, pitch: sings })
@@ -92,6 +109,7 @@ export class Speech {
     if (this.last.filter((f) => f.loud).length < need.loud || this.last.filter((f) => f.pitch).length < need.pitch) return null
     this.on = true
     this.quiet = this.flat = 0
+    this.paused = 'no'
     return 'begins'
   }
 
@@ -100,5 +118,6 @@ export class Speech {
     this.on = false
     this.last = []
     this.quiet = 0
+    this.paused = 'no'
   }
 }

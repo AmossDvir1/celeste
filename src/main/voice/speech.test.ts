@@ -33,10 +33,26 @@ describe('speech', () => {
     expect(begins).toMatch(/^begins/)
     expect(Number(begins?.split(' ')[1])).toBeLessThan(600)
     expect(more).toEqual([])
-    const [ends] = hears(s, 2_000, quiet)
+    const [pauses, ends] = hears(s, 2_000, quiet)
+    expect(pauses).toMatch(/^pauses/)
+    expect(Number(ends?.split(' ')[1]) - Number(pauses?.split(' ')[1])).toBeGreaterThan(250)
     expect(ends).toMatch(/^ends/)
     expect(Number(ends?.split(' ')[1])).toBeGreaterThan(400)
     expect(Number(ends?.split(' ')[1])).toBeLessThan(1_300)
+  })
+
+  it('says that they go on after a pause, and says so only once in a sentence', () => {
+    const s = new Speech()
+    const only = (list: string[]) => list.map((l) => l.replace(/ \d+$/, ''))
+    hears(s, 1_000, quiet)
+    expect(only(hears(s, 1_500, voice(0.1)))).toEqual(['begins'])
+    expect(only(hears(s, 560, quiet))).toEqual(['pauses'])
+    expect(only(hears(s, 1_500, voice(0.1)))).toEqual(['goes on'])
+    expect(only(hears(s, 560, quiet))).toEqual([])
+    expect(only(hears(s, 1_500, voice(0.1)))).toEqual([])
+    expect(only(hears(s, 2_000, quiet))).toEqual(['ends'])
+    expect(only(hears(s, 1_500, voice(0.1)))).toEqual(['begins'])
+    expect(only(hears(s, 2_000, quiet))).toEqual(['pauses', 'ends'])
   })
 
   it('is not a fan that is switched on, and not a knock', () => {

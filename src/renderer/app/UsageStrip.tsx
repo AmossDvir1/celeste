@@ -3,6 +3,7 @@ import { Popover as RPopover } from 'radix-ui'
 import { RefreshCw } from 'lucide-react'
 import type { VendorId } from '@shared/agent'
 import { USAGE_REFRESH_MS, USAGE_STALE_MS, mainWindow, untilText, usageLevel, type UsageWindow, type VendorUsage } from '@shared/usage'
+import { whenText } from '@shared/when'
 import { cn } from '@/lib/cn'
 import { VENDORS } from '@/lib/vendors'
 import { connectedVendors, useVendors } from '@/stores/vendors'
@@ -55,23 +56,23 @@ function Details({ u, now }: { u: VendorUsage; now: number }) {
   return (
     <div className="space-y-3">
       <div className="flex items-baseline justify-between gap-3">
-        <div className="text-[14px] font-medium text-ink">{VENDORS[u.vendor].name}</div>
-        {u.plan && <div className="text-[12px] text-ink-muted">{u.plan}</div>}
+        <div className="text-base font-medium text-ink">{VENDORS[u.vendor].name}</div>
+        {u.plan && <div className="text-xs text-ink-muted">{u.plan}</div>}
       </div>
       {u.windows.map((w) => (
         <div key={w.key} className="space-y-1.5">
-          <div className="flex items-baseline justify-between gap-3 text-[13px]">
+          <div className="flex items-baseline justify-between gap-3 text-sm">
             <span className="text-ink">{w.label}</span>
             <span className="text-ink-muted">{w.text && !w.unlimited ? w.text : percentText(w)}</span>
           </div>
           <Bar w={w} label={`${SHORT[u.vendor]}, ${w.label}`} className="h-2" />
-          <div className="text-[12px] text-ink-faint">
-            {w.resetsAt !== null ? `Resets in ${untilText(w.resetsAt, now)} (${new Date(w.resetsAt).toLocaleString(undefined, { weekday: 'short', day: 'numeric', month: 'short', hour: '2-digit', minute: '2-digit' })})` : w.unlimited ? 'Nothing to run out of' : ''}
+          <div className="text-xs text-ink-faint">
+            {w.resetsAt !== null ? `Resets in ${untilText(w.resetsAt, now)} (${whenText(w.resetsAt, now)})` : w.unlimited ? 'Nothing to run out of' : ''}
           </div>
         </div>
       ))}
-      {u.note && <div className="text-[12.5px] text-ink-muted">{u.note}</div>}
-      <div className="flex items-center justify-between gap-2 border-t border-edge pt-2.5 text-[12px] text-ink-faint">
+      {u.note && <div className="text-sm text-ink-muted">{u.note}</div>}
+      <div className="flex items-center justify-between gap-2 border-t border-edge pt-2.5 text-xs text-ink-faint">
         <span>{u.failedAt ? `Could not update. Showing ${ago(u.at, now)}.` : `Updated ${ago(u.at, now)}`}</span>
         <button
           type="button"
@@ -98,7 +99,7 @@ function Row({ u, now }: { u: VendorUsage; now: number }) {
         <button
           type="button"
           aria-label={`${SHORT[u.vendor]} usage: ${main.label}, ${main.unlimited ? 'unlimited' : `${Math.round(main.percentUsed ?? 0)}% used`}${WORDS[level] ? `, ${WORDS[level]}` : ''}${stale || u.failedAt ? ', not up to date' : ''}. Show details`}
-          className="flex h-7 w-full items-center gap-2 rounded-md px-3 text-[12px] text-ink-muted transition-colors hover:bg-hover hover:text-ink"
+          className="flex h-7 w-full items-center gap-2 rounded-md px-3 text-xs text-ink-muted transition-colors hover:bg-hover hover:text-ink"
         >
           <span className="w-[52px] shrink-0 truncate text-left">{SHORT[u.vendor]}</span>
           <span className="min-w-0 flex-1">

@@ -1,10 +1,11 @@
 import { useEffect, useLayoutEffect, useRef, useState, useSyncExternalStore, type PointerEvent } from 'react'
-import { MessageSquare, Smartphone, Square } from 'lucide-react'
+import { MessageSquare, Smartphone, Square, X } from 'lucide-react'
 import { moodOf, type Star } from '@shared/star'
 import { describeVoice, VOICE_TEXT } from '@shared/voice'
 import { Modal } from '@/components/Dialog'
 import { DropZone, useAttachments } from '@/features/chat/attachments'
 import { useSessions } from '@/stores/sessions'
+import { useSettings } from '@/stores/settings'
 import { useUi } from '@/stores/ui'
 import { useHow, useVoice } from '@/stores/voice'
 import { Row } from '@/features/compact/CompactHome'
@@ -89,16 +90,16 @@ export function VoiceScreen({ compact = false }: { compact?: boolean }) {
             </div>
             <div aria-live="polite" className="flex w-full flex-col items-center text-center">
               {now.on && (now.by || now.phone) && (
-                <p className="mb-2 flex items-center gap-2 text-[14px] font-medium text-accent-text">
+                <p className="mb-2 flex items-center gap-2 text-base font-medium text-accent-text">
                   <Smartphone className="h-4 w-4" /> {now.phone ? (now.by ? VOICE_TEXT.phoneItself(now.phone) : VOICE_TEXT.phoneOn(now.phone)) : VOICE_TEXT.remote(now.by ?? '')}
                 </p>
               )}
               {now.on && said?.heard && (
-                <p dir="auto" className="mb-1.5 line-clamp-2 max-w-[560px] text-[14px] text-ink-muted">
+                <p dir="auto" className="mb-1.5 line-clamp-2 max-w-[560px] text-base text-ink-muted">
                   {said.heard}
                 </p>
               )}
-              <h1 key={headline} dir="auto" className={`voice-words line-clamp-4 text-balance text-ink ${compact ? 'text-[22px]' : ended && headline.length > 60 ? 'text-[24px]' : low ? 'text-[30px]' : 'text-[34px]'} leading-[1.2] font-light tracking-[-0.015em]`}>
+              <h1 key={headline} dir="auto" className={`voice-words line-clamp-4 text-balance text-ink ${compact || (ended && headline.length > 60) ? 'text-xl' : 'text-2xl'} leading-[1.2] font-light tracking-[-0.015em]`}>
                 {headline}
               </h1>
             </div>
@@ -114,13 +115,13 @@ export function VoiceScreen({ compact = false }: { compact?: boolean }) {
                       setMode(chat.mode)
                       open(chat.id)
                     }}
-                    className="voice-chip flex h-10 items-center gap-2 rounded-full px-4 text-[14px] text-ink"
+                    className="voice-chip flex h-10 items-center gap-2 rounded-full px-4 text-base text-ink"
                   >
                     <MessageSquare className="h-4 w-4" /> {chat.mode === 'voice' ? 'Open the session' : 'Open the chat'}
                   </button>
                 )}
                 {now.on && (
-                  <button type="button" onClick={stop} className="flex h-10 items-center gap-2 rounded-full border border-danger px-4 text-[14px] text-danger hover:bg-danger/10">
+                  <button type="button" onClick={stop} className="flex h-10 items-center gap-2 rounded-full border border-danger px-4 text-base text-danger hover:bg-danger/10">
                     <Square className="h-3.5 w-3.5 fill-current" /> Stop
                   </button>
                 )}
@@ -139,12 +140,13 @@ export function VoiceScreen({ compact = false }: { compact?: boolean }) {
                 {!ended && !text && !compact && (
                   <div className="mt-6 flex flex-wrap justify-center gap-2">
                     {EXAMPLES.map((e) => (
-                      <button key={e} type="button" onClick={() => setText(e)} className="voice-chip rounded-full px-3.5 py-2 text-[13.5px] text-ink-soft">
+                      <button key={e} type="button" onClick={() => setText(e)} className="voice-chip rounded-full px-3.5 py-2 text-base text-ink-soft">
                         {e}
                       </button>
                     ))}
                   </div>
                 )}
+                {!ended && !text && <Knows />}
                 {compact && <Recent />}
               </div>
             )}
@@ -152,6 +154,28 @@ export function VoiceScreen({ compact = false }: { compact?: boolean }) {
         </div>
       </div>
     </DropZone>
+  )
+}
+
+/** What they told an assistant about themself, so that it does not ask again. A cross takes it away. */
+function Knows() {
+  const list = useSettings((s) => s.voiceKnows)
+  const set = useSettings((s) => s.set)
+  if (!list.length) return null
+  return (
+    <section aria-label="What I remember" className="mt-5 flex flex-wrap items-center justify-center gap-x-2 gap-y-1.5 text-sm text-ink-muted">
+      <span>I remember</span>
+      {list.map((k) => (
+        <span key={k.what} className="voice-chip flex h-7 max-w-[260px] items-center gap-1.5 rounded-full pr-1 pl-3 text-ink-soft">
+          <span dir="auto" className="truncate" title={k.is}>
+            {k.what}: {k.is}
+          </span>
+          <button type="button" aria-label={`Forget “${k.what}”`} onClick={() => set({ voiceKnows: list.filter((x) => x !== k) })} className="grid h-5 w-5 shrink-0 place-items-center rounded-full text-ink-muted hover:text-ink">
+            <X className="h-3.5 w-3.5" />
+          </button>
+        </span>
+      ))}
+    </section>
   )
 }
 
@@ -184,7 +208,7 @@ export function VoiceDialog() {
       {chat && known && (
         <div className="relative flex flex-col items-center px-6 pt-4 pb-7">
           <StarView size={132} mood="ready" />
-          <p className="mb-4 text-center text-[24px] leading-tight font-light text-ink">What should I do for you?</p>
+          <p className="mb-4 text-center text-xl leading-tight font-light text-ink">What should I do for you?</p>
           <VoicePanel sessionId={chat} onStarted={() => setChat(null)} />
         </div>
       )}

@@ -19,6 +19,8 @@ export interface HereBar {
   yesNo: boolean
   /** The longest sentence that can be written now. */
   most: number
+  /** While they talk, near the end: for so many seconds more. */
+  left?: number
 }
 
 /** Long enough to read it, and then it is out of the way of the app below. */
@@ -31,7 +33,7 @@ export function hereBar(now: PhoneRemote | null, talk: TalkState, online: boolea
   const bar = (mood: HereBar['mood'], text: string, ms = 0): HereBar => ({ mood, text, ms, question: question?.id ?? '', yesNo: !!question && !question.options, most: now?.most ?? VOICE_LIMITS.maxWritten })
   const asks = question ? `${question.text}${question.options?.length ? ` ${question.options.join(' · ')}` : ''}` : ''
 
-  if (talk.kind === 'on') return bar('listens', talk.slow ? 'Slow line. Go on…' : (state?.kind === 'listening' && state.heard) || (state?.kind === 'asking' && state.says === 'now' && state.heard) || asks)
+  if (talk.kind === 'on') return { ...bar('listens', talk.slow ? 'Slow line. Go on…' : (state?.kind === 'listening' && state.heard) || (state?.kind === 'asking' && state.says === 'now' && state.heard) || asks), ...(talk.left ? { left: talk.left } : {}) }
   if (talk.kind === 'opening') return bar('opens', asks)
   if (!online) return bar('rests', 'No connection to the computer.')
   // The question stays, whatever went wrong with the answer.

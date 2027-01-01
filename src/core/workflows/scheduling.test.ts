@@ -90,7 +90,7 @@ describe('scheduled workflows, end to end', () => {
     w.store.saveWorkflow({ ...(w.store.getWorkflow('w1') as NonNullable<ReturnType<typeof w.store.getWorkflow>>), version: 2, definition: chain(start, write('Something else entirely'), end) })
     w.scheduler.onWorkflowSaved('w1')
     expect(w.service.api['schedules.list']()[0]).toMatchObject({ enabled: false, pausedReason: 'edited' })
-    expect(w.notices[0]).toMatch(/^schedule-paused: Daily at 09:00: Paused because “Report” changed/)
+    expect(w.notices[0]).toMatch(/^schedule-paused: Daily at 0?9:00( AM)?: Paused because “Report” changed/)
 
     w.at(9, 0, 17)
     await w.scheduler.tick()

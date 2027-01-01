@@ -49,19 +49,19 @@ export function RevertDialog({ sessionId, checkpointId, whole, onClose }: { sess
     >
       <div className="px-6 pt-4 pb-5">
         {error && (
-          <p role="alert" className="text-[13px] text-danger">
+          <p role="alert" className="text-sm text-danger">
             {error}
           </p>
         )}
         {!changes && !error && (
-          <p role="status" className="flex items-center gap-2 text-[13px] text-ink-muted">
+          <p role="status" className="flex items-center gap-2 text-sm text-ink-muted">
             <Spinner className="h-3.5 w-3.5" /> Looking at the folder…
           </p>
         )}
-        {nothing && <p className="text-[13px] text-ink-muted">Nothing to undo: the folder is already as it was.</p>}
+        {nothing && <p className="text-sm text-ink-muted">Nothing to undo: the folder is already as it was.</p>}
         {changes && total > 0 && (
           <>
-            <p className="mb-2 text-[13px] text-ink-muted">
+            <p className="mb-2 text-sm text-ink-muted">
               {total} {total === 1 ? 'file' : 'files'} will change:
             </p>
             <ul aria-label="Files that will change" className="max-h-[260px] divide-y divide-edge overflow-auto rounded-xl border border-edge bg-field">
@@ -70,7 +70,7 @@ export function RevertDialog({ sessionId, checkpointId, whole, onClose }: { sess
                 const Icon = what.icon
                 const dir = f.path.slice(0, f.path.length - basename(f.path).length)
                 return (
-                  <li key={f.path} className="flex items-center gap-2.5 px-3 py-2 text-[12.5px]">
+                  <li key={f.path} className="flex items-center gap-2.5 px-3 py-2 text-sm">
                     <Icon className={`h-4 w-4 shrink-0 ${what.tone}`} />
                     <span className="min-w-0 flex-1 truncate font-mono">
                       <span className="text-ink-faint">{dir}</span>
@@ -80,7 +80,7 @@ export function RevertDialog({ sessionId, checkpointId, whole, onClose }: { sess
                   </li>
                 )
               })}
-              {changes.more > 0 && <li className="px-3 py-2 text-[12.5px] text-ink-faint">and {changes.more} more</li>}
+              {changes.more > 0 && <li className="px-3 py-2 text-sm text-ink-faint">and {changes.more} more</li>}
             </ul>
           </>
         )}

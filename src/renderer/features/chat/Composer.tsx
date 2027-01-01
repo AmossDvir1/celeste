@@ -218,7 +218,7 @@ export function Composer({
             title="Stop what it is doing and send this now (Ctrl+Enter)"
             disabled={sending}
             onClick={() => void submit('stop')}
-            className="flex h-8 shrink-0 items-center gap-1 rounded-full border border-edge-strong px-3 text-[13px] font-medium text-ink-soft transition-colors hover:bg-hover hover:text-ink disabled:opacity-50"
+            className="flex h-8 shrink-0 items-center gap-1 rounded-full border border-edge-strong px-3 text-sm font-medium text-ink-soft transition-colors hover:bg-hover hover:text-ink disabled:opacity-50"
           >
             <Zap className="h-3.5 w-3.5" /> Send now
           </button>
@@ -228,7 +228,7 @@ export function Composer({
               title="Steer: it joins what the assistant is doing, at its next step, and the work so far is kept (Alt+Enter)"
               disabled={sending}
               onClick={() => void submit('steer')}
-              className="flex h-8 shrink-0 items-center gap-1 rounded-full border border-edge-strong px-3 text-[13px] font-medium text-ink-soft transition-colors hover:bg-hover hover:text-ink disabled:opacity-50"
+              className="flex h-8 shrink-0 items-center gap-1 rounded-full border border-edge-strong px-3 text-sm font-medium text-ink-soft transition-colors hover:bg-hover hover:text-ink disabled:opacity-50"
             >
               <Navigation className="h-3.5 w-3.5" /> Steer
             </button>
@@ -288,7 +288,7 @@ export function Composer({
       )}
 
       {noVendor && (
-        <div className="mb-2 flex items-center gap-2 rounded-lg bg-accent-soft px-3 py-2 text-[13px] text-accent-text">
+        <div className="mb-2 flex items-center gap-2 rounded-lg bg-accent-soft px-3 py-2 text-sm text-accent-text">
           Connect an AI vendor to start chatting.
           <button type="button" onClick={() => openSettings('vendors')} className="ml-auto font-medium underline underline-offset-2 hover:brightness-110">
             Connect…
@@ -420,7 +420,7 @@ export function Composer({
         }}
         className={cn(
           'selectable block w-full resize-none bg-transparent text-ink outline-none placeholder:text-ink-muted/65',
-          home ? 'min-h-[58px] pr-[116px] text-[17px] leading-7' : 'min-h-[28px] text-[15px] leading-6'
+          home ? 'min-h-[58px] pr-[116px] text-lg leading-7' : 'min-h-[28px] text-lg leading-6'
         )}
       />
 

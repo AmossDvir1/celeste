@@ -1,5 +1,5 @@
 import { BrowserWindow, session, type Session } from 'electron'
-import { isInsideAddress, isInsideHost, parseUrl, type SearchEngine, type WebFound, type WebPage } from '@shared/browser'
+import { bytesOf, firstBytes, isInsideAddress, isInsideHost, parseUrl, type SearchEngine, type WebFound, type WebPage } from '@shared/browser'
 
 /*
  * Looking something up for an assistant, out of sight (docs/plans/VOICE_CONTROL_PLAN.md, section 18). A search and a page are opened in a hidden page of
@@ -14,7 +14,13 @@ const LOAD_MS = 12_000
 const REST_MS = 2_500
 const SETTLE_MS = 5_000
 const MOST_PAGES = 3
-const MOST_TEXT = 16_000
+/** Copilot puts an answer of 25 KB in a file and reads that in pieces, which took three more steps and 7 seconds. In Hebrew or Greek a letter is two bytes. */
+const MOST_TEXT = 14_000
+const MOST_LINKS = 4_000
+/** A page with so much on it can be read before its scripts are done: some news sites need 7 seconds and more for those. */
+const ENOUGH = 2_500
+/** And it has to stay the same for so many looks. */
+const SAME = { everyMs: 250, times: 3 }
 const WORLD = 991
 
 const sleep = (ms: number) => new Promise((r) => setTimeout(r, ms))
@@ -114,7 +120,10 @@ export class WebReader {
       }
       const text = got.text.replace(/[ \t]+/g, ' ').replace(/\n\s*\n\s*(\n\s*)*/g, '\n\n').trim()
       if (status >= 400) throw new Error(`The site answers ${status}${status === 404 ? ': there is no such page. Do not guess addresses: search, or start at its first page' : ''}.`)
-      return { url: got.url, title: tidy(got.title).slice(0, 300), text: text.slice(0, MOST_TEXT), ...(text.length > MOST_TEXT ? { cut: text.length - MOST_TEXT } : {}), links: got.links.slice(0, 60) }
+      const part = firstBytes(text, MOST_TEXT)
+      let room = MOST_LINKS
+      const links = got.links.slice(0, 60).filter((l) => (room -= bytesOf(l.text) + bytesOf(l.url) + 5) >= 0)
+      return { url: got.url, title: tidy(got.title).slice(0, 300), text: part, ...(text.length > part.length ? { cut: text.length - part.length } : {}), links }
     })
   }
 
@@ -181,11 +190,27 @@ export class WebReader {
     let status = 0
     win.webContents.on('did-navigate', (_e, _url, code) => (status = code))
     const there = new Promise<string>((r) => win.webContents.once('dom-ready', () => setTimeout(() => r('loaded'), REST_MS)))
-    const how = await Promise.race([win.loadURL(url).then(() => 'loaded', (err: Error) => err.message), there, sleep(LOAD_MS).then(() => 'late')])
+    const over = { yes: false }
+    const how = await Promise.race([win.loadURL(url).then(() => 'loaded', (err: Error) => err.message), there, this.enough(win, over).then(() => 'loaded'), sleep(LOAD_MS).then(() => 'late')])
+    over.yes = true
+    // Electron runs nothing in a page of its own accord before that has stopped loading, which some never do.
+    if (!win.isDestroyed() && win.webContents.isLoadingMainFrame()) win.webContents.stop()
     const kind = this.kinds.get(win.webContents.id) ?? ''
     if (kind && !/^(text\/|application\/(xhtml|json|xml))/i.test(kind)) throw new Error(`That is not a page but a file (${kind.split(';')[0]}). Get it with a command, or open it in the browser.`)
     if (how !== 'loaded' && !status) throw new Error(how === 'late' ? 'The site did not answer in time.' : `The site could not be reached (${/ERR_\w+/.exec(how)?.[0] ?? 'no answer'}).`)
     return status
+  }
+
+  /** Is done when a good part of the text is there and grows no more. Only the length of it is asked for, and nothing else the page says is believed. */
+  private async enough(win: BrowserWindow, over: { yes: boolean }): Promise<void> {
+    await new Promise<void>((r) => win.webContents.once('did-navigate', () => r()))
+    for (let last = -1, same = 0; same < SAME.times; ) {
+      await sleep(SAME.everyMs)
+      if (over.yes || win.isDestroyed()) return new Promise(() => undefined)
+      const now: unknown = await Promise.race([win.webContents.mainFrame.executeJavaScript('document.body ? document.body.innerText.length : 0').catch(() => 0), sleep(1_000).then(() => 0)])
+      same = typeof now === 'number' && now >= ENOUGH && now === last ? same + 1 : 0
+      last = typeof now === 'number' ? now : -1
+    }
   }
 
   private run(win: BrowserWindow, code: string): Promise<unknown> {

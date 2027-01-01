@@ -18,12 +18,12 @@ export class ErrorBoundary extends Component<{ children: ReactNode }, { error: E
       <div role="alert" className="flex h-screen w-screen items-center justify-center bg-canvas p-8 text-ink">
         <div className="max-w-md text-center">
           <h1 className="text-xl font-semibold">Something went wrong drawing this screen</h1>
-          <p className="mt-3 text-[15px] text-ink-muted">Your sessions and settings are saved. Reloading usually fixes it. If it keeps happening, please report it.</p>
+          <p className="mt-3 text-lg text-ink-muted">Your sessions and settings are saved. Reloading usually fixes it. If it keeps happening, please report it.</p>
           <p className="mt-3 truncate font-mono text-xs text-ink-faint">{this.state.error.message}</p>
           <button
             type="button"
             onClick={() => window.location.reload()}
-            className="mt-6 h-10 rounded-lg bg-accent-fill px-5 text-[14px] font-medium text-accent-ink hover:brightness-110"
+            className="mt-6 h-10 rounded-lg bg-accent-fill px-5 text-base font-medium text-accent-ink hover:brightness-110"
           >
             Reload
           </button>

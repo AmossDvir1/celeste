@@ -19,6 +19,7 @@ export const DEFAULT_SETTINGS: AppSettings = {
   pinnedModels: [],
   voiceHow: VOICE_TALK.how,
   voiceAloud: VOICE_TALK.aloud,
+  voiceKnows: [],
   defaults: { model: 'copilot-auto', approval: 'auto' }
 }
 

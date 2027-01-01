@@ -50,7 +50,7 @@ export function ShellTerminal({ sessionId }: { sessionId: string }) {
     setError(null)
     const t = new Terminal({
       fontFamily: '"JetBrains Mono Variable", ui-monospace, Consolas, monospace',
-      fontSize: 12.5,
+      fontSize: 13,
       lineHeight: 1.3,
       cursorBlink: true,
       scrollback: 5000,
@@ -120,12 +120,12 @@ export function ShellTerminal({ sessionId }: { sessionId: string }) {
     <div className="relative h-full">
       <div ref={host} aria-label="Shell" className="h-full px-3 py-2" />
       {error && (
-        <div role="alert" className="absolute inset-x-3 bottom-3 rounded-lg border border-danger/40 bg-panel px-3 py-2 text-[13px] text-danger">
+        <div role="alert" className="absolute inset-x-3 bottom-3 rounded-lg border border-danger/40 bg-panel px-3 py-2 text-sm text-danger">
           {error}
         </div>
       )}
       {ended !== null && (
-        <div role="status" className="absolute inset-x-3 bottom-3 flex items-center gap-3 rounded-lg border border-edge-strong bg-panel px-3 py-2 text-[13px] text-ink-muted">
+        <div role="status" className="absolute inset-x-3 bottom-3 flex items-center gap-3 rounded-lg border border-edge-strong bg-panel px-3 py-2 text-sm text-ink-muted">
           <span className="min-w-0 flex-1">The shell ended{ended ? ` (code ${ended})` : ''}.</span>
           <Button variant="secondary" size="sm" onClick={again}>
             <RotateCw className="h-3.5 w-3.5" /> Start a new one

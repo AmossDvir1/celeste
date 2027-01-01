@@ -41,12 +41,12 @@ export function StepsBlock({ source }: { source: string }) {
   return (
     <section aria-label={spec.title} className="my-3 max-w-[760px] rounded-xl border border-edge bg-field p-4">
       <div className="flex items-baseline justify-between gap-3">
-        <h3 className="text-[15px] font-semibold text-ink">{spec.title}</h3>
-        <span className="shrink-0 text-[12.5px] text-ink-muted" aria-live="polite">
+        <h3 className="text-lg font-semibold text-ink">{spec.title}</h3>
+        <span className="shrink-0 text-sm text-ink-muted" aria-live="polite">
           {done} of {spec.steps.length} done
         </span>
       </div>
-      {spec.summary && <p className="mt-1 text-[13px] text-ink-muted">{spec.summary}</p>}
+      {spec.summary && <p className="mt-1 text-sm text-ink-muted">{spec.summary}</p>}
       <ol className="mt-3 space-y-2.5">
         {spec.steps.map((s, i) => {
           const on = ticks.includes(i)
@@ -63,15 +63,15 @@ export function StepsBlock({ source }: { source: string }) {
                 {on && <Check className="h-3.5 w-3.5" />}
               </button>
               <div className="min-w-0 flex-1">
-                <div className={cn('text-[14px] font-medium', on ? 'text-ink-muted line-through decoration-ink-faint' : 'text-ink')}>
+                <div className={cn('text-base font-medium', on ? 'text-ink-muted line-through decoration-ink-faint' : 'text-ink')}>
                   <span className="mr-1.5 text-ink-faint tabular-nums">{i + 1}.</span>
                   {s.title}
                 </div>
-                {s.text && <div className="mt-0.5 text-[13.5px] leading-[1.6] text-ink-muted">{s.text}</div>}
+                {s.text && <div className="mt-0.5 text-base leading-[1.6] text-ink-muted">{s.text}</div>}
                 {(s.copy || s.link) && (
                   <div className="mt-1.5 flex flex-wrap items-center gap-2">
                     {s.copy && (
-                      <span className="inline-flex max-w-full items-center gap-1.5 rounded-md bg-raised px-2 py-1 text-[12.5px]">
+                      <span className="inline-flex max-w-full items-center gap-1.5 rounded-md bg-raised px-2 py-1 text-sm">
                         <code className="selectable min-w-0 truncate font-mono text-ink">{s.copy}</code>
                         <button
                           type="button"
@@ -97,7 +97,7 @@ export function StepsBlock({ source }: { source: string }) {
                           e.preventDefault()
                           void openLink((s.link as { url: string }).url, e)
                         }}
-                        className="inline-flex items-center gap-1 text-[13px] text-accent-text underline decoration-accent-text/40 underline-offset-2 hover:decoration-accent-text"
+                        className="inline-flex items-center gap-1 text-sm text-accent-text underline decoration-accent-text/40 underline-offset-2 hover:decoration-accent-text"
                       >
                         {s.link.label} <ExternalLink className="h-3 w-3" />
                       </a>

@@ -16,18 +16,18 @@ import { useVendors } from '@/stores/vendors'
 import { useWorkflows } from '@/stores/workflows'
 import { metaOf } from './steps'
 
-const small = 'h-9 text-[13px]'
+const small = 'h-9 text-sm'
 
 /** A section that opens and closes, like "Advanced settings" in the design. */
 function Fold({ title, children }: { title: string; children: ReactNode }) {
   const [open, setOpen] = useState(false)
   return (
-    <section className="rounded-xl border border-edge bg-field/50">
-      <button type="button" aria-expanded={open} onClick={() => setOpen(!open)} className="flex h-11 w-full items-center justify-between px-3.5 text-[14px] text-ink">
+    <section className="border-t border-edge/70">
+      <button type="button" aria-expanded={open} onClick={() => setOpen(!open)} className="mt-1 flex h-11 w-full items-center justify-between text-base text-ink">
         {title}
         <ChevronDown className={cn('h-4 w-4 text-ink-muted transition-transform', open && 'rotate-180')} />
       </button>
-      {open && <div className="space-y-3 border-t border-edge/70 p-3.5">{children}</div>}
+      {open && <div className="space-y-3 pt-1 pb-4">{children}</div>}
     </section>
   )
 }
@@ -45,7 +45,7 @@ function Pairs({ label, value, onChange, namePlaceholder }: { label: string; val
   const set = (i: number, name: string, text: string) => onChange(Object.fromEntries(rows.map(([k, v], j) => (j === i ? [name, typed(text)] : [k, v]))))
   return (
     <div className="space-y-2">
-      <div className="text-[13px] text-ink-muted">{label}</div>
+      <div className="text-sm text-ink-muted">{label}</div>
       {rows.map(([k, v], i) => (
         <div key={i} className="flex items-center gap-1.5">
           <TextInput className={cn(small, 'w-2/5')} aria-label={`${label}, name ${i + 1}`} placeholder={namePlaceholder} value={k} onChange={(e) => set(i, e.target.value, String(v))} />
@@ -67,14 +67,14 @@ function StartForm({ node, patch }: { node: StartNode; patch: (change: Partial<S
   return (
     <section aria-label="Inputs" className="space-y-3">
       <div className="flex items-center justify-between">
-        <h3 className="text-[14px] text-ink">Inputs</h3>
+        <h3 className="text-base text-ink">Inputs</h3>
         <Button variant="secondary" size="sm" onClick={() => patch({ inputs: [...node.inputs, { name: `input${node.inputs.length + 1}`, type: 'text' }] })}>
           <Plus className="h-3.5 w-3.5" /> Add input
         </Button>
       </div>
-      {node.inputs.length === 0 && <p className="text-[13px] text-ink-muted">Questions asked when the workflow is started, which steps can use. None yet.</p>}
+      {node.inputs.length === 0 && <p className="text-sm text-ink-muted">Questions asked when the workflow is started, which steps can use. None yet.</p>}
       {node.inputs.map((input, i) => (
-        <div key={i} className="space-y-2 rounded-xl border border-edge bg-field/50 p-3">
+        <div key={i} className="space-y-2 border-t border-edge/70 pt-3">
           <div className="flex items-center gap-1.5">
             <TextInput className={small} aria-label={`Input ${i + 1} name`} placeholder="name_used_in_steps" value={input.name} onChange={(e) => setInput(i, { name: e.target.value })} />
             <IconButton label={`Remove the input ${input.name}`} size="sm" onClick={() => patch({ inputs: node.inputs.filter((_, j) => j !== i) })}>
@@ -128,7 +128,7 @@ function ToolForm({ node, def, patch }: { node: ToolNode; def: WorkflowDefinitio
       {t.kind === 'shell' && (
         <>
           <Field label="Command" hint="Shown to you before the run, and run only if you allow it.">
-            {(id) => <TextArea id={id} rows={4} className="font-mono text-[13px]" value={t.command} onChange={(e) => set({ ...t, command: e.target.value })} />}
+            {(id) => <TextArea id={id} rows={4} className="font-mono text-sm" value={t.command} onChange={(e) => set({ ...t, command: e.target.value })} />}
           </Field>
           <p className="-mt-1 text-xs text-ink-faint">
             <Refs def={def} id={node.id} />
@@ -178,7 +178,7 @@ function ToolForm({ node, def, patch }: { node: ToolNode; def: WorkflowDefinitio
           />
           <p className="-mt-1 text-xs text-ink-faint">A header is part of the workflow, and goes with it when it is shared. Do not put a password in it.</p>
           {t.method !== 'GET' && (
-            <Field label="Body">{(id) => <TextArea id={id} rows={4} className="font-mono text-[13px]" value={t.body ?? ''} onChange={(e) => set({ ...t, body: e.target.value || undefined })} />}</Field>
+            <Field label="Body">{(id) => <TextArea id={id} rows={4} className="font-mono text-sm" value={t.body ?? ''} onChange={(e) => set({ ...t, body: e.target.value || undefined })} />}</Field>
           )}
         </>
       )}
@@ -198,7 +198,7 @@ function ToolForm({ node, def, patch }: { node: ToolNode; def: WorkflowDefinitio
             {(id) => <TextInput id={id} value={t.path} onChange={(e) => set({ ...t, path: e.target.value })} />}
           </Field>
           {t.op !== 'read' && (
-            <Field label="Content">{(id) => <TextArea id={id} rows={4} className="font-mono text-[13px]" value={t.content ?? ''} onChange={(e) => set({ ...t, content: e.target.value })} />}</Field>
+            <Field label="Content">{(id) => <TextArea id={id} rows={4} className="font-mono text-sm" value={t.content ?? ''} onChange={(e) => set({ ...t, content: e.target.value })} />}</Field>
           )}
         </>
       )}
@@ -237,10 +237,10 @@ function ComputerSettings({ node, patch }: { node: AgentNode; patch: (change: Pa
   const value = node.computer?.app ?? node.computer?.window ?? ''
   const set = (k: 'screen' | 'app' | 'window', v: string) => patch({ computer: k === 'screen' ? {} : k === 'app' ? { app: v } : { window: v } })
   return (
-    <section className="space-y-3 rounded-xl border border-edge bg-field/50 p-3.5">
+    <section className="space-y-3 border-t border-edge/70 pt-4">
       <div className="flex items-start justify-between gap-3">
         <div>
-          <div className="text-[14px] text-ink">Use the computer</div>
+          <div className="text-base text-ink">Use the computer</div>
           <p className="mt-0.5 text-xs text-ink-faint">The assistant may see the screen and use the mouse and keyboard in this step. You are asked when the step starts, and a bar with Stop stays on screen. Needs “Desktop control” switched on in Settings.</p>
         </div>
         <Switch label="Use the computer" checked={on} onCheckedChange={(v) => patch({ computer: v ? {} : undefined })} />
@@ -272,13 +272,12 @@ function PhoneStepSettings({ node, patch }: { node: AgentNode; patch: (change: P
   const status = usePhone((s) => s.status)
   const ready = !!status?.enabled && status.phones.length > 0
   return (
-    <section className="space-y-3 rounded-xl border border-edge bg-field/50 p-3.5">
+    <section className="space-y-3 border-t border-edge/70 pt-4">
       <div className="flex items-start justify-between gap-3">
         <div>
-          <div className="text-[14px] text-ink">Use the phone</div>
+          <div className="text-base text-ink">Use the phone</div>
           <p className="mt-0.5 text-xs text-ink-faint">
-            The assistant may use your phone in this step: its notifications, apps, alarms, location, photos and files, calendar, texts and calls, and, when nothing else will do, its screen. The phone asks you before each
-            thing, and only abilities you switched on in its This phone tab can be used.{ready ? '' : ' Needs a phone connected in Settings, Phone.'}
+            The assistant may use your phone in this step: only the abilities you switched on in its This phone tab, and the phone asks you before each thing.{ready ? '' : ' Needs a phone connected in Settings, Phone.'}
           </p>
         </div>
         <Switch label="Use the phone" checked={!!node.phone} onCheckedChange={(v) => patch({ phone: v ? {} : undefined })} />
@@ -314,7 +313,7 @@ function AgentForm({ node, def, patch }: { node: AgentNode; def: WorkflowDefinit
   const value = node.model ?? ''
   return (
     <>
-      <Field label="Prompt" hint="What the assistant is asked.">
+      <Field label="Prompt">
         {(id) => <TextArea id={id} rows={5} value={node.prompt} onChange={(e) => patch({ prompt: e.target.value })} />}
       </Field>
       <p className="-mt-1 text-xs text-ink-faint">
@@ -394,13 +393,13 @@ export function NodeDetails({ id, onClose }: { id: string; onClose: () => void }
 
   return (
     <PanelCard title="Step details" onClose={onClose} className="h-full w-[400px] shrink-0" bodyClassName="space-y-4 p-4">
-      <div className="flex items-start gap-3 rounded-xl border border-edge bg-field/50 p-3">
+      <div className="flex items-start gap-3">
         <span className={cn('flex h-11 w-11 shrink-0 items-center justify-center rounded-lg', meta.tile)}>
           <Icon className="h-5 w-5" />
         </span>
         <div className="min-w-0 flex-1 space-y-1.5">
           <TextInput
-            className="h-9 text-[14px] font-medium"
+            className="h-9 text-base font-medium"
             aria-label="Step name"
             value={node.name}
             onChange={(e) => patch({ name: e.target.value })}

@@ -53,8 +53,8 @@ export const HelperCard = memo(function HelperCard({ item }: { item: HelperItem 
           <Bot className="h-4 w-4" />
         </span>
         <div className="min-w-0 flex-1">
-          <div className="truncate text-[14px] font-medium text-ink">{item.title}</div>
-          <div className="truncate text-[12px] text-ink-muted">
+          <div className="truncate text-base font-medium text-ink">{item.title}</div>
+          <div className="truncate text-xs text-ink-muted">
             Helper · {VENDORS[item.vendor].menuLabel} · {item.model}
             {item.folder === 'copy' && ' · separate copy'}
           </div>
@@ -89,7 +89,7 @@ export const HelperCard = memo(function HelperCard({ item }: { item: HelperItem 
       </div>
 
       {unfolded ? (
-        <div className="mt-3 space-y-2 text-[13px] text-ink-muted">
+        <div className="mt-3 space-y-2 text-sm text-ink-muted">
           {item.tasks.map((t, i) => (
             <div key={i} className="selectable whitespace-pre-wrap">
               {item.tasks.length > 1 && <span className="mr-1 text-ink-faint">{i === 0 ? 'Task:' : 'More work:'}</span>}
@@ -97,7 +97,7 @@ export const HelperCard = memo(function HelperCard({ item }: { item: HelperItem 
             </div>
           ))}
           {answer && (
-            <div className="selectable rounded-lg border border-edge bg-raised/60 p-2.5 whitespace-pre-wrap text-ink">
+            <div className="selectable border-l-2 border-edge-strong pl-3 whitespace-pre-wrap text-ink">
               {answer.shown}
               {answer.more && <span className="text-ink-faint"> …</span>}
             </div>
@@ -105,9 +105,9 @@ export const HelperCard = memo(function HelperCard({ item }: { item: HelperItem 
           {finished?.error && <div className="text-danger">{finished.error}</div>}
         </div>
       ) : (
-        <div className="mt-2 truncate text-[13px] text-ink-muted">{firstLine(latest)}</div>
+        <div className="mt-2 truncate text-sm text-ink-muted">{firstLine(latest)}</div>
       )}
-      {item.told && <div className="mt-2 text-[12px] text-ink-faint">The assistant was told.</div>}
+      {item.told && <div className="mt-2 text-xs text-ink-faint">The assistant was told.</div>}
     </section>
   )
 })

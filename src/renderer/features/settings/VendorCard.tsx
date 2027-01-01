@@ -58,33 +58,29 @@ export function VendorCard({ id, compact }: { id: VendorId; compact?: boolean })
     <div
       className={cn(
         'rounded-xl border bg-field/50 p-4',
-        v.status === 'connected' ? 'border-success/30' : v.status === 'waiting' || v.status === 'downloading' ? 'border-accent-edge' : 'border-edge'
+        v.status === 'waiting' || v.status === 'downloading' ? 'border-accent-edge' : 'border-edge'
       )}
     >
       <div className="flex items-start gap-3.5">
         <VendorTile id={id} />
         <div className="min-w-0 flex-1">
           <div className="flex flex-wrap items-center gap-2">
-            <h3 className="text-[15px] font-medium text-ink">{meta.name}</h3>
+            <h3 className="text-lg font-medium text-ink">{meta.name}</h3>
             {!meta.available && <Badge tone="accent">Coming soon</Badge>}
-            {v.status === 'connected' && (
-              <Badge tone="success">
-                <Check className="h-3 w-3" strokeWidth={3} /> Connected
-              </Badge>
-            )}
           </div>
-          <p role="status" className={cn('mt-0.5 text-[13px] leading-snug', v.status === 'waiting' ? 'text-accent-text' : 'text-ink-muted')}>
+          <p role="status" className={cn('mt-0.5 text-sm leading-snug', v.status === 'waiting' ? 'text-accent-text' : 'text-ink-muted')}>
+            {v.status === 'connected' && <Check className="mr-1.5 inline h-3.5 w-3.5 text-success" strokeWidth={3} />}
             {status}
           </p>
           {!compact && programText && <p className="mt-1 text-xs text-ink-faint">{programText}</p>}
           {v.error && (
-            <p role="alert" className="mt-1 text-[13px] leading-snug text-danger">
+            <p role="alert" className="mt-1 text-sm leading-snug text-danger">
               {v.error}
             </p>
           )}
           {v.status === 'waiting' && v.step?.kind === 'device-code' && (
             <div className="mt-2 flex flex-wrap items-center gap-3">
-              <code aria-label={`Code ${v.step.code}`} className="selectable rounded-lg bg-field px-3 py-1.5 font-mono text-[18px] tracking-[0.2em] text-ink">
+              <code aria-label={`Code ${v.step.code}`} className="selectable rounded-lg bg-field px-3 py-1.5 font-mono text-xl tracking-[0.2em] text-ink">
                 {v.step.code}
               </code>
               <Button variant="secondary" size="sm" onClick={() => v.step && openExternal(v.step.url)}>
@@ -93,7 +89,7 @@ export function VendorCard({ id, compact }: { id: VendorId; compact?: boolean })
             </div>
           )}
           {v.status === 'waiting' && v.step?.kind === 'open-url' && (
-            <p className="mt-1.5 flex flex-wrap items-center gap-x-3 gap-y-1 text-[13px] text-ink-muted">
+            <p className="mt-1.5 flex flex-wrap items-center gap-x-3 gap-y-1 text-sm text-ink-muted">
               <button type="button" onClick={() => v.step && openExternal(v.step.url)} className="underline decoration-edge-strong underline-offset-2 hover:text-ink">
                 Open the sign-in page again
               </button>
@@ -102,11 +98,6 @@ export function VendorCard({ id, compact }: { id: VendorId; compact?: boolean })
                   Use a code instead
                 </button>
               )}
-            </p>
-          )}
-          {!compact && meta.available && v.status !== 'connected' && v.status !== 'waiting' && v.status !== 'downloading' && !v.error && (
-            <p className="mt-1 text-xs text-ink-faint">
-              {meta.connectHint} Billed to {meta.billedTo.replace(/^Your/, 'your')}.
             </p>
           )}
           {v.status === 'downloading' && (

@@ -31,14 +31,14 @@ export function WorkflowRunCard({ runId, name, workflowId }: { runId: string; na
   const isFolded = folded ?? !live
 
   return (
-    <section aria-label={`Workflow: ${name}`} className="animate-fade-up max-w-[760px] rounded-xl border border-edge bg-field/50 p-3.5">
+    <section aria-label={`Workflow: ${name}`} className={cn('animate-fade-up max-w-[760px] rounded-xl border p-3.5', view.waiting ? 'border-accent-edge bg-accent-soft/50' : 'border-edge bg-field/50')}>
       <div className="flex items-center gap-2.5">
         <span className="flex h-8 w-8 shrink-0 items-center justify-center rounded-lg bg-accent-soft text-accent-text">
           <Workflow className="h-4 w-4" />
         </span>
         <div className="min-w-0 flex-1">
-          <div className="truncate text-[14px] font-medium text-ink">{name}</div>
-          <div className="text-[12px] text-ink-muted">Workflow</div>
+          <div className="truncate text-base font-medium text-ink">{name}</div>
+          <div className="text-xs text-ink-muted">Workflow</div>
         </div>
         {status && <Badge tone={STATUS_TONE[status]}>{STATUS_TEXT[status]}</Badge>}
         {live && (
@@ -59,15 +59,15 @@ export function WorkflowRunCard({ runId, name, workflowId }: { runId: string; na
 
       {run && (
         <div className="mt-3 space-y-3">
-          <WaitingCards runId={runId} view={view} />
+          <WaitingCards runId={runId} view={view} inCard />
           {!isFolded && <StepRows steps={steps} view={view} open={open} onToggle={(id) => setOpen({ ...open, [id]: !open[id] })} />}
           {view.finished === 'completed' && (
             <div aria-label="Result" role="group" className="rounded-lg bg-success/5 px-3 py-2.5">
-              <pre className="selectable max-h-48 overflow-auto font-mono text-[12.5px] leading-[1.6] break-words whitespace-pre-wrap text-ink-muted">{view.output || '(nothing)'}</pre>
+              <pre className="selectable max-h-48 overflow-auto font-mono text-sm leading-[1.6] break-words whitespace-pre-wrap text-ink-muted">{view.output || '(nothing)'}</pre>
             </div>
           )}
           {view.finished === 'failed' && (
-            <p role="alert" className="rounded-lg bg-danger/5 px-3 py-2.5 text-[13px] text-danger">
+            <p role="alert" className="rounded-lg bg-danger/5 px-3 py-2.5 text-sm text-danger">
               {view.error}
             </p>
           )}

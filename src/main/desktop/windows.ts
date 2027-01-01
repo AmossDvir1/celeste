@@ -1,4 +1,5 @@
-import { appName, type Inspection, type Point, type Rect } from '@shared/desktop'
+import { narrows } from '@shared/voice'
+import { appName, type Inspection, type Point, type Rect, type WindowHow } from '@shared/desktop'
 
 /**
  * What Windows knows about the windows on the screen and about the field that has the keyboard. Everything above this speaks in these
@@ -40,6 +41,9 @@ export interface WindowsApi {
    * even say so. False when Windows does not tell.
    */
   aboveUs(pid: number): boolean
+  /** Asks a window to be small, large or as it was. It is not waited for: a program that hangs would hold everything up. */
+  arrange(id: number, how: WindowHow): void
+  shown(id: number): 'small' | 'large' | 'normal' | null
   /** Brings a window to the front (and out of the taskbar if it was minimized). Whether it is in front now. */
   focus(id: number): boolean
   /** The field that has the keyboard: whether it takes a password and what it is called. Empty when the system cannot say. */
@@ -53,6 +57,8 @@ export interface WindowsApi {
    * At most `max`.
    */
   elementsOf(windowId: number, max?: number): UiElement[]
+  /** A small grey picture of a part of the screen, or of the main screen: one byte for each cell. Null when Windows gives none. */
+  glance(area: Rect | null, width: number, height: number): Uint8Array | null
   /** The taskbar, for `elementsOf`, or 0. */
   taskbar?(): number
 }
@@ -71,6 +77,8 @@ export interface UiElement {
   open?: boolean
   /** It takes text: a text field, or a search field that also opens a list, which Windows calls a dropdown. */
   field?: true
+  /** What is in a field that only shows what fits it, such as an old search. No other field is looked into. */
+  has?: string
 }
 
 /** The kinds of element worth listing, by their UI Automation control type. */
@@ -117,6 +125,7 @@ const UIACACHE_PUT_ELEMENT_MODE = 11
 const UIAELEMENT_FIND_ALL_CACHED = 8
 const UIAELEMENT_PROPERTY = 10
 const UIAELEMENT_CACHED_PROPERTY = 12
+const UIAELEMENT_CONTROL_TYPE = 21
 const UIAELEMENT_NAME = 23
 const UIAELEMENT_ISPASSWORD = 35
 const UIAELEMENT_CACHED_CONTROL_TYPE = 53
@@ -143,6 +152,10 @@ const VT_BSTR = 8
 const VT_BOOL = 11
 const VARIANT_TRUE = 0xffff
 
+const SRCCOPY = 0x00cc0020
+/** Averages what it makes smaller, so that a thin line that moves is not missed. */
+const HALFTONE = 4
+
 export function createWindowsApi(): WindowsApi {
   // eslint-disable-next-line @typescript-eslint/no-require-imports
   const koffi = require('koffi') as typeof import('koffi')
@@ -163,6 +176,8 @@ export function createWindowsApi(): WindowsApi {
   const IsIconic = user32.func('bool __stdcall IsIconic(intptr h)')
   const IsWindowEnabled = user32.func('bool __stdcall IsWindowEnabled(intptr h)')
   const ShowWindow = user32.func('bool __stdcall ShowWindow(intptr h, int cmd)')
+  const ShowWindowAsync = user32.func('bool __stdcall ShowWindowAsync(intptr h, int cmd)')
+  const IsZoomed = user32.func('bool __stdcall IsZoomed(intptr h)')
   const GetWindowTextW = user32.func('int __stdcall GetWindowTextW(intptr h, _Out_ uint16 *buf, int max)')
   const GetWindowThreadProcessId = user32.func('uint32 __stdcall GetWindowThreadProcessId(intptr h, _Out_ uint32 *pid)')
   const GetWindowRect = user32.func('bool __stdcall GetWindowRect(intptr h, _Out_ CLWRECT *r)')
@@ -182,6 +197,48 @@ export function createWindowsApi(): WindowsApi {
   const OpenProcessToken = advapi32.func('bool __stdcall OpenProcessToken(intptr process, uint32 access, _Out_ intptr *token)')
   const GetTokenInformation = advapi32.func('bool __stdcall GetTokenInformation(intptr token, int32 what, _Out_ uint32 *out, uint32 size, _Out_ uint32 *used)')
   const QueryFullProcessImageNameW = kernel32.func('bool __stdcall QueryFullProcessImageNameW(intptr h, uint32 flags, _Out_ uint16 *buf, _Inout_ uint32 *size)')
+
+  // For a small grey picture of the screen (settle.ts). Loaded with the first one.
+  let small: ((area: Rect | null, width: number, height: number) => Uint8Array | null) | undefined
+  const smaller = (): NonNullable<typeof small> => {
+    const gdi32 = koffi.load('gdi32.dll')
+    const GetDC = user32.func('intptr __stdcall GetDC(intptr h)')
+    const ReleaseDC = user32.func('int __stdcall ReleaseDC(intptr h, intptr dc)')
+    const GetSystemMetrics = user32.func('int __stdcall GetSystemMetrics(int what)')
+    const CreateCompatibleDC = gdi32.func('intptr __stdcall CreateCompatibleDC(intptr dc)')
+    const CreateCompatibleBitmap = gdi32.func('intptr __stdcall CreateCompatibleBitmap(intptr dc, int w, int h)')
+    const SelectObject = gdi32.func('intptr __stdcall SelectObject(intptr dc, intptr what)')
+    const DeleteDC = gdi32.func('bool __stdcall DeleteDC(intptr dc)')
+    const DeleteObject = gdi32.func('bool __stdcall DeleteObject(intptr what)')
+    const SetStretchBltMode = gdi32.func('int __stdcall SetStretchBltMode(intptr dc, int mode)')
+    const StretchBlt = gdi32.func('bool __stdcall StretchBlt(intptr to, int x, int y, int w, int h, intptr from, int fx, int fy, int fw, int fh, uint32 how)')
+    koffi.struct('CLWBITMAPHEAD', { size: 'uint32', w: 'int32', h: 'int32', planes: 'uint16', bits: 'uint16', packed: 'uint32', bytes: 'uint32', px: 'int32', py: 'int32', used: 'uint32', needed: 'uint32' })
+    const GetDIBits = gdi32.func('int __stdcall GetDIBits(intptr dc, intptr bitmap, uint32 from, uint32 lines, _Out_ uint8 *out, _Inout_ CLWBITMAPHEAD *head, uint32 use)')
+    return (area, width, height) => {
+      const from = area ?? { x: 0, y: 0, width: GetSystemMetrics(0) as number, height: GetSystemMetrics(1) as number }
+      const screen = GetDC(0) as number
+      if (!screen) return null
+      const dc = CreateCompatibleDC(screen) as number
+      const bitmap = CreateCompatibleBitmap(screen, width, height) as number
+      try {
+        const was = SelectObject(dc, bitmap)
+        SetStretchBltMode(dc, HALFTONE)
+        const drawn = StretchBlt(dc, 0, 0, width, height, screen, from.x, from.y, from.width, from.height, SRCCOPY)
+        SelectObject(dc, was)
+        const px = new Uint8Array(width * height * 4)
+        // The height below nothing: the first line is the top one.
+        const head = { size: 40, w: width, h: -height, planes: 1, bits: 32, packed: 0, bytes: 0, px: 0, py: 0, used: 0, needed: 0 }
+        if (!drawn || GetDIBits(dc, bitmap, 0, height, px, head, 0) !== height) return null
+        const grey = new Uint8Array(width * height)
+        for (let i = 0; i < grey.length; i++) grey[i] = ((px[4 * i] as number) * 29 + (px[4 * i + 1] as number) * 150 + (px[4 * i + 2] as number) * 77) >> 8
+        return grey
+      } finally {
+        DeleteObject(bitmap)
+        DeleteDC(dc)
+        ReleaseDC(0, screen)
+      }
+    }
+  }
 
   const text = (buf: Uint16Array, n: number) => String.fromCharCode(...buf.subarray(0, Math.max(0, n)))
   const titleOf = (h: number) => {
@@ -333,7 +390,9 @@ export function createWindowsApi(): WindowsApi {
       const out: unknown[] = [null]
       if (get(a, out) !== 0 || !out[0]) return {}
       try {
-        const info = describe(out[0])
+        const kind = [0]
+        const tab = slot(out[0], UIAELEMENT_CONTROL_TYPE, PGetBool)(out[0], kind) === 0 && UIA_ROLES[kind[0] as number] === 'tab'
+        const info: Inspection = { ...describe(out[0]), ...(tab ? { tab } : {}) }
         // What is in a password field is not read at all.
         const value = withValue && info.password === false ? valueOf(out[0]) : undefined
         return value === undefined ? info : { ...info, value }
@@ -352,8 +411,8 @@ export function createWindowsApi(): WindowsApi {
    * What elementsOf asks for, made once: which elements (Windows leaves the others out before they are sent), and the facts to send along
    * with each. Every question to another program is a trip to it and back, so one question for the whole list is what makes this fast.
    */
-  let asking: { which: unknown; facts: unknown } | null = null
-  const question = (a: unknown): { which: unknown; facts: unknown } => {
+  let asking: { which: unknown; facts: unknown; fields: unknown; words: unknown } | null = null
+  const question = (a: unknown): NonNullable<typeof asking> => {
     if (asking) return asking
     const out: unknown[] = [null]
     const made = (hr: number) => {
@@ -369,7 +428,13 @@ export function createWindowsApi(): WindowsApi {
     const facts = made(slot(a, UIA_CREATE_CACHE_REQUEST, PGetFocused)(a, out))
     for (const property of [PROP_BOUNDING_RECT, PROP_CONTROL_TYPE, PROP_NAME, PROP_IS_PASSWORD, PROP_IS_SELECTED, PROP_TOGGLE_STATE, PROP_VALUE_IS_READONLY, PROP_HAS_TEXT]) slot(facts, UIACACHE_ADD_PROPERTY, PSetInt)(facts, property)
     slot(facts, UIACACHE_PUT_ELEMENT_MODE, PSetInt)(facts, 0) // only the facts, no line back to each element
-    return (asking = { which, facts })
+    // What is in the fields is asked for by itself, and only when there is one to search with.
+    const takes = ['50003', '50004'].map((type) => is(PROP_CONTROL_TYPE, VT_I4, Number(type)))
+    const fields = both(made(slot(a, UIA_CREATE_OR_CONDITION_FROM_ARRAY, POr)(a, takes, takes.length, out)), both(usable, is(PROP_IS_PASSWORD, VT_BOOL, 0)))
+    const words = made(slot(a, UIA_CREATE_CACHE_REQUEST, PGetFocused)(a, out))
+    for (const property of [PROP_BOUNDING_RECT, PROP_VALUE]) slot(words, UIACACHE_ADD_PROPERTY, PSetInt)(words, property)
+    slot(words, UIACACHE_PUT_ELEMENT_MODE, PSetInt)(words, 0)
+    return (asking = { which, facts, fields, words })
   }
   /** 0 is off and 1 is on. Everything that is no switch says 2, "neither", and so does a box that is ticked for a part of a list only. */
   const isOn = (el: unknown): boolean | undefined => {
@@ -386,14 +451,41 @@ export function createWindowsApi(): WindowsApi {
   /** Whether text can be put in it. A list to choose from says that it is not locked either, but it has no text of its own. */
   const takesText = (el: unknown, role: string): boolean => isTrue(el, PROP_VALUE_IS_READONLY) === false && (role === 'text field' || isTrue(el, PROP_HAS_TEXT) === true)
   /** What is written in a field now, or undefined when the program does not say. */
-  const valueOf = (el: unknown): string | undefined => {
+  const valueOf = (el: unknown, how = UIAELEMENT_PROPERTY): string | undefined => {
     const value = { vt: 0, r1: 0, r2: 0, r3: 0, val: 0, pad: 0 }
-    if ((slot(el, UIAELEMENT_PROPERTY, PGetProperty)(el, PROP_VALUE, value) as number) !== 0 || value.vt !== VT_BSTR) return undefined
+    if ((slot(el, how, PGetProperty)(el, PROP_VALUE, value) as number) !== 0 || value.vt !== VT_BSTR) return undefined
     const at = BigInt(value.val)
     if (!at) return ''
     const text = koffi.decode(at, 'char16_t', -1) as string
     SysFreeString(at)
     return text
+  }
+  /** Puts to the search fields among these what is in them. */
+  const lookInto = (root: unknown, fields: UiElement[]): void => {
+    const { fields: which, words } = question(uia())
+    const found: unknown[] = [null]
+    const n = [0]
+    try {
+      if ((slot(root, UIAELEMENT_FIND_ALL_CACHED, PFindAllCached)(root, TREE_SCOPE_DESCENDANTS, which, words, found) as number) !== 0 || !found[0]) return
+      if ((slot(found[0], UIAARRAY_LENGTH, PGetBool)(found[0], n) as number) !== 0) return
+      for (let i = 0; i < Math.min(n[0] as number, 50); i++) {
+        const item: unknown[] = [null]
+        if ((slot(found[0], UIAARRAY_GET_ELEMENT, PGetItem)(found[0], i, item) as number) !== 0 || !item[0]) continue
+        const el = item[0]
+        try {
+          const r = { left: 0, top: 0, right: 0, bottom: 0 }
+          if ((slot(el, UIAELEMENT_CACHED_BOUNDING_RECT, PGetRect)(el, r) as number) !== 0) continue
+          const field = fields.find((f) => f.bounds.x === r.left && f.bounds.y === r.top && f.bounds.x + f.bounds.width === r.right && f.bounds.y + f.bounds.height === r.bottom)
+          const has = field ? (valueOf(el, UIAELEMENT_CACHED_PROPERTY) ?? '').replace(/\s+/g, ' ').trim().slice(0, 60) : ''
+          // Some programs give the name of an empty field as what is in it.
+          if (field && has && has !== field.name) field.has = has
+        } finally {
+          release(el)
+        }
+      }
+    } finally {
+      release(found[0])
+    }
   }
   const elementsOf = (windowId: number, max = 200): UiElement[] => {
     const a = uia()
@@ -435,6 +527,8 @@ export function createWindowsApi(): WindowsApi {
           release(el)
         }
       }
+      const looks = out.filter((e) => e.field && narrows(e))
+      if (looks.length) lookInto(root[0], looks)
     } finally {
       release(found[0])
       release(root[0])
@@ -455,8 +549,12 @@ export function createWindowsApi(): WindowsApi {
     },
     idAt,
     byId: (id) => record(id),
+    glance: (area, width, height) => (small ??= smaller())(area, width, height),
     taskbar: () => Number(FindWindowW('Shell_TrayWnd', null)) || 0,
     aboveUs: (pid) => !(weAre ??= elevated(process.pid)) && elevated(pid),
+    // SW_MINIMIZE, SW_MAXIMIZE, SW_RESTORE
+    arrange: (id, how) => void ShowWindowAsync(id, how === 'minimize' ? 6 : how === 'maximize' ? 3 : 9),
+    shown: (id) => (!IsWindow(id) ? null : IsIconic(id) ? 'small' : IsZoomed(id) ? 'large' : 'normal'),
     focus: (id) => {
       if (!IsWindow(id)) return false
       if (IsIconic(id)) ShowWindow(id, 9) // SW_RESTORE

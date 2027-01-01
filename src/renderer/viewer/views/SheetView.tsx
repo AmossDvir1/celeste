@@ -83,7 +83,7 @@ export default function SheetView({ file, data }: ViewProps) {
         </Note>
       )}
       <div className="min-h-0 flex-1 overflow-auto">
-        <table className="border-collapse font-mono text-[12.5px]" aria-label={sheet.name}>
+        <table className="border-collapse font-mono text-sm" aria-label={sheet.name}>
           <thead className="sticky top-0 z-10">
             <tr>
               <th className="sticky left-0 z-20 w-12 min-w-12 border-r border-b border-edge bg-raised px-2 py-1">

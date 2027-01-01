@@ -109,14 +109,11 @@ export function Setup() {
             ))}
           </div>
         </div>
-        <div className="overline above rise" style={{ ['--i' as string]: 2, marginTop: 10 }}>
-          Paired with {target.name}
-        </div>
-        <h1 className="h-xl above rise" style={{ ['--i' as string]: 3 }}>
+        <h1 className="h-xl above rise" style={{ ['--i' as string]: 3, marginTop: 10 }}>
           You’re <span className="grad">connected.</span>
         </h1>
         <p className="muted above rise" style={{ ['--i' as string]: 4, margin: 0 }}>
-          Chat with Celeste from here, and answer what it asks.
+          Chat with Celeste on {target.name} from here, and answer what it asks.
         </p>
         <div className="spacer" />
         <button className="btn primary big block shine above rise" style={{ ['--i' as string]: 5 }} onClick={() => result.current && useApp.getState().paired(result.current)}>
@@ -199,7 +196,6 @@ export function Setup() {
 
       {phase === 'search' && (
         <>
-          <div className="overline above">Celeste for Android</div>
           <h1 className="h-l above">
             <Shimmer>Looking for Celeste</Shimmer>
           </h1>
@@ -215,9 +211,6 @@ export function Setup() {
 
       {phase === 'list' && (
         <>
-          <div className="overline above" {...rise(0)}>
-            On your Wi-Fi
-          </div>
           <h1 className="h-l above" {...rise(1)}>
             {found.length === 1 ? 'Found your computer' : 'Choose your computer'}
           </h1>
@@ -227,7 +220,7 @@ export function Setup() {
                 <Monitor size={20} />
               </span>
               <div style={{ flex: 1 }}>
-                <div style={{ fontWeight: 600, fontSize: 16 }}>{t.name}</div>
+                <div style={{ fontWeight: 600, fontSize: 'var(--fs-lg)' }}>{t.name}</div>
                 <div className="small muted" style={{ display: 'flex', alignItems: 'center', gap: 6 }}>
                   <Wifi size={12} /> Celeste on this Wi-Fi
                 </div>
@@ -249,7 +242,6 @@ export function Setup() {
 
       {phase === 'manual' && (
         <>
-          <div className="overline above">Connect to your computer</div>
           <h1 className="h-l above">{isNative ? 'Celeste wasn’t found' : 'Type the address'}</h1>
           <p className="muted above" style={{ margin: 0 }}>
             {isNative ? 'Check that the computer is on the same Wi-Fi, or type the address Celeste shows in Settings, Phone.' : 'The address Celeste shows in Settings, Phone.'}

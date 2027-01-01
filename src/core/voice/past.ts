@@ -31,6 +31,11 @@ export class Past {
     return lines.length ? `[What was said before, the oldest first:\n${lines.join('\n')}]` : ''
   }
 
+  /** The person's own words. */
+  said(): string[] {
+    return this.lines.filter((l) => l.who === 'person').map((l) => l.text)
+  }
+
   /** What the assistant does not know yet. */
   untold(): string[] {
     return this.lines.filter((l) => !l.told).map((l) => FOR_ASSISTANT[l.who] + l.text)

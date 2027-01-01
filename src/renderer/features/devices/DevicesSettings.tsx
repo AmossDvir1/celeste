@@ -3,7 +3,8 @@ import { ChevronDown, FolderPlus, Plus, RefreshCw, Trash2 } from 'lucide-react'
 import type { AccessLevel, DeviceActivity, DeviceRecord, HostKeyState } from '@shared/devices'
 import { core, secrets } from '@/api'
 import { cn } from '@/lib/cn'
-import { formatBytes, formatDay, formatTime } from '@/lib/format'
+import { whenText } from '@shared/when'
+import { formatBytes } from '@/lib/format'
 import { SelectField } from '@/components/form'
 import { Button, Spinner } from '@/components/ui'
 import { useDevices } from '@/stores/devices'
@@ -24,13 +25,13 @@ export function DevicesSettings() {
 
   return (
     <div className="space-y-6">
-      <p className="text-[13px] leading-relaxed text-ink-muted">
-        A device is invisible to a chat until you attach it there. Commands on a device ask for your approval, unless you give that device full access.
+      <p className="text-sm leading-relaxed text-ink-muted">
+        A chat sees a device only after you attach it there. Commands on it ask for your approval, unless you give it full access. {VENDOR_NOTICE}
       </p>
       {devices.length === 0 ? (
         <div className="rounded-xl border border-dashed border-edge-strong p-8 text-center">
-          <div className="text-[15px] text-ink">No devices yet</div>
-          <p className="mx-auto mt-1 max-w-sm text-[13px] text-ink-muted">Add a VM or another computer by its address, find one on your network, or pair an Android phone.</p>
+          <div className="text-lg text-ink">No devices yet</div>
+          <p className="mx-auto mt-1 max-w-sm text-sm text-ink-muted">Add a VM or another computer by its address, find one on your network, or pair an Android phone.</p>
           <Button variant="primary" className="mt-4" onClick={() => setAddOpen(true)}>
             <Plus className="h-4 w-4" /> Add a device
           </Button>
@@ -47,7 +48,6 @@ export function DevicesSettings() {
           </Button>
         </>
       )}
-      <p className="text-[13px] leading-relaxed text-ink-faint">{VENDOR_NOTICE}</p>
     </div>
   )
 }
@@ -104,17 +104,17 @@ function DeviceCard({ device }: { device: DeviceRecord }) {
   return (
     <li className={cn('rounded-xl border bg-field/50 p-4', device.accessLevel === 'full' ? 'border-warning/40' : 'border-edge')}>
       <div className="flex items-start gap-3.5">
-        <span className="flex h-11 w-11 shrink-0 items-center justify-center rounded-xl border border-edge bg-raised text-ink">
+        <span className="flex h-11 w-11 shrink-0 items-center justify-center rounded-xl bg-raised text-ink">
           <DeviceGlyph kind={device.kind} className="h-6 w-6" />
         </span>
         <div className="min-w-0 flex-1">
           <div className="flex flex-wrap items-center gap-2">
-            <h3 className="text-[15px] font-medium text-ink">{device.name}</h3>
+            <h3 className="text-lg font-medium text-ink">{device.name}</h3>
             <AccessBadge level={device.accessLevel} />
           </div>
-          <p className="mt-0.5 truncate text-[13px] text-ink-muted">
+          <p className="mt-0.5 truncate text-sm text-ink-muted">
             {address(device)} · {OS_LABEL[device.os]}
-            {device.lastSeenAt ? ` · last connected ${formatDay(device.lastSeenAt)} ${formatTime(device.lastSeenAt)}` : ' · not tested yet'}
+            {device.lastSeenAt ? ` · last connected ${whenText(device.lastSeenAt)}` : ' · not tested yet'}
           </p>
         </div>
         <div className="flex shrink-0 items-center gap-2">
@@ -122,7 +122,7 @@ function DeviceCard({ device }: { device: DeviceRecord }) {
             aria-label={`Access level for ${device.name}`}
             value={device.accessLevel}
             onChange={(e) => void core.call('devices.update', device.id, { accessLevel: e.target.value as AccessLevel }).then(refresh)}
-            className="h-9 w-[132px] text-[13px]"
+            className="h-9 w-[132px] text-sm"
           >
             {LEVELS.map((l) => (
               <option key={l.value} value={l.value}>
@@ -137,19 +137,19 @@ function DeviceCard({ device }: { device: DeviceRecord }) {
       </div>
 
       {note && (
-        <p role="status" className={cn('mt-3 text-[13px]', note.ok ? 'text-success' : 'text-danger')}>
+        <p role="status" className={cn('mt-3 text-sm', note.ok ? 'text-success' : 'text-danger')}>
           {note.text}
         </p>
       )}
       {hostKey && (
-        <div className="mt-3 rounded-lg border border-warning/40 bg-warning/10 p-3 text-[13px] text-ink">
+        <div className="mt-3 rounded-lg border border-warning/40 bg-warning/10 p-3 text-sm text-ink">
           <div className="font-medium">{hostKey.state === 'unknown' ? 'Confirm this computer' : 'This computer’s identity has changed'}</div>
           <p className="mt-1 text-ink-muted">
             {hostKey.state === 'unknown'
               ? 'Its fingerprint is below. Celeste will remember it.'
               : 'It is not the computer you confirmed before. It may have been reinstalled, or something may be in the way. Only trust the new fingerprint if you know why it changed.'}
           </p>
-          <code className="selectable mt-2 block rounded-md border border-edge bg-field px-2.5 py-2 font-mono text-[12px] break-all">{hostKey.fingerprint}</code>
+          <code className="selectable mt-2 block rounded-md bg-field px-2.5 py-2 font-mono text-xs break-all">{hostKey.fingerprint}</code>
           <div className="mt-2.5 flex gap-2">
             <Button size="sm" variant={hostKey.state === 'changed' ? 'danger' : 'primary'} onClick={() => void trust()}>
               {hostKey.state === 'changed' ? 'Trust the new key' : 'Trust it'}
@@ -162,13 +162,13 @@ function DeviceCard({ device }: { device: DeviceRecord }) {
       )}
 
       <div className="mt-3 flex items-center justify-between">
-        <button type="button" aria-expanded={open} onClick={() => setOpen(!open)} className="inline-flex items-center gap-1.5 text-[13px] text-ink-muted hover:text-ink">
+        <button type="button" aria-expanded={open} onClick={() => setOpen(!open)} className="inline-flex items-center gap-1.5 text-sm text-ink-muted hover:text-ink">
           <ChevronDown className={cn('h-4 w-4 transition-transform', !open && '-rotate-90')} />
           Folders and activity
           {folders.length > 0 && <span className="text-ink-faint">({folders.length} folder{folders.length > 1 ? 's' : ''})</span>}
         </button>
         {confirmRemove ? (
-          <span className="flex items-center gap-2 text-[13px]">
+          <span className="flex items-center gap-2 text-sm">
             <span className="text-ink-muted">Remove {device.name}?</span>
             <Button size="sm" variant="danger" onClick={() => void remove()}>
               Remove
@@ -188,21 +188,21 @@ function DeviceCard({ device }: { device: DeviceRecord }) {
         <div className="mt-3 space-y-4 border-t border-edge pt-3">
           <div>
             <div className="flex items-center justify-between">
-              <h4 className="text-[13px] font-medium text-ink">Folders</h4>
+              <h4 className="text-sm font-medium text-ink">Folders</h4>
               <Button size="sm" variant="secondary" onClick={() => openPicker(device.id)}>
                 <FolderPlus className="h-4 w-4" /> Add a folder
               </Button>
             </div>
             {folders.length === 0 ? (
-              <p className="mt-2 text-[13px] text-ink-faint">No folders yet. Add one to give the assistant context from this device.</p>
+              <p className="mt-2 text-sm text-ink-faint">No folders yet. Add one to give the assistant context from this device.</p>
             ) : (
-              <ul className="mt-2 divide-y divide-edge/70 rounded-lg border border-edge">
+              <ul className="mt-1 divide-y divide-edge/70">
                 {folders.map((f) => (
-                  <li key={f.id} className="flex items-center gap-3 px-3 py-2 text-[13px]">
+                  <li key={f.id} className="flex items-center gap-3 py-2 text-sm">
                     <span className="min-w-0 flex-1">
                       <span className="block truncate font-mono text-ink">{f.path}</span>
                       <span className="block text-xs text-ink-faint">
-                        {f.mode === 'live' ? 'Read live through the tools' : `Snapshot · ${f.files} files · ${formatBytes(f.bytes)} · copied ${f.snapshotAt ? `${formatDay(f.snapshotAt)} ${formatTime(f.snapshotAt)}` : 'never'}`}
+                        {f.mode === 'live' ? 'Read live through the tools' : `Snapshot · ${f.files} files · ${formatBytes(f.bytes)} · copied ${f.snapshotAt ? whenText(f.snapshotAt) : 'never'}`}
                       </span>
                     </span>
                     {f.mode === 'snapshot' && (
@@ -219,14 +219,14 @@ function DeviceCard({ device }: { device: DeviceRecord }) {
             )}
           </div>
           <div>
-            <h4 className="text-[13px] font-medium text-ink">Recent activity</h4>
+            <h4 className="text-sm font-medium text-ink">Recent activity</h4>
             {activity.length === 0 ? (
-              <p className="mt-2 text-[13px] text-ink-faint">Nothing yet.</p>
+              <p className="mt-2 text-sm text-ink-faint">Nothing yet.</p>
             ) : (
               <ul className="mt-2 space-y-1">
                 {activity.slice(0, 8).map((a) => (
-                  <li key={a.id} className="flex items-baseline gap-2 text-[12.5px]">
-                    <span className="w-[88px] shrink-0 text-ink-faint">{formatDay(a.at)} {formatTime(a.at)}</span>
+                  <li key={a.id} className="flex items-baseline gap-2 text-sm">
+                    <span className="w-[112px] shrink-0 text-ink-faint">{whenText(a.at)}</span>
                     <span className={cn('shrink-0 font-mono', a.ok ? 'text-ink-muted' : 'text-danger')}>{a.tool}</span>
                     <span className="min-w-0 truncate text-ink-muted" title={a.summary}>{a.summary}</span>
                   </li>

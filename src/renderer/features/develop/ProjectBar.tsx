@@ -8,7 +8,7 @@ import { useSessions } from '@/stores/sessions'
 import { useUi } from '@/stores/ui'
 
 const chip =
-  'inline-flex h-[34px] items-center gap-2 rounded-control border border-edge-strong bg-pill px-3 text-[14px] text-ink-soft transition-colors hover:bg-raised-2 data-[state=open]:bg-raised-2'
+  'inline-flex h-[34px] items-center gap-2 rounded-control border border-edge-strong bg-pill px-3 text-base text-ink-soft transition-colors hover:bg-raised-2 data-[state=open]:bg-raised-2'
 
 /** The folders earlier Develop sessions worked in, most recent first. */
 function useRecentProjects(): string[] {
@@ -100,7 +100,7 @@ export function ProjectBar() {
       )}
 
       {draft.project && draft.branch && (
-        <span className="inline-flex h-[34px] items-center gap-2 text-[14px] text-ink-muted" aria-label={`Branch: ${draft.branch}`}>
+        <span className="inline-flex h-[34px] items-center gap-2 text-base text-ink-muted" aria-label={`Branch: ${draft.branch}`}>
           <GitBranch className="h-4 w-4" />
           <span className="max-w-[200px] truncate">{draft.branch}</span>
         </span>
@@ -108,7 +108,7 @@ export function ProjectBar() {
 
       {draft.project && draft.branch && (
         <span
-          className="inline-flex h-[34px] items-center gap-2 text-[14px] text-ink-muted"
+          className="inline-flex h-[34px] items-center gap-2 text-base text-ink-muted"
           title="Works on a copy of the last commit, on its own branch, so the folder you have open stays as it is. Changes you have not committed, and folders like node_modules, are not in the copy."
         >
           <Switch label="Work in a separate copy" checked={draft.worktree} onCheckedChange={(worktree) => setDraft({ worktree })} />

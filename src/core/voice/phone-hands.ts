@@ -8,9 +8,14 @@
  */
 
 import { isConsequential, takesCommands, type Deed, type NamedThing, type NamesResult } from '@shared/desktop'
-import { PHONE_KEYS, type PhoneDeed, type PhoneDone, type PhoneHandsAsk, type PhoneHandsNext, type PhoneKey, type PhoneNo, type PhoneScreen, type PhoneThing } from '@shared/phone-hands'
-import { asksFirst, freePoint, inCountingOrder, looksForSomething, VOICE_TEXT, withOwners, withoutDoubles, type VoiceKeys } from '@shared/voice'
-import { siteOf, type Pressed } from '../desktop/control'
+import { isOfSite, nearest } from '@shared/names'
+import { PHONE_KEYS, type PhoneDeed, type PhoneDone, type PhoneHandsAsk, type PhoneHandsNext, type PhoneKey, type PhoneLine, type PhoneNo, type PhoneScreen, type PhoneThing } from '@shared/phone-hands'
+import { asksFirst, freePoint, inCountingOrder, narrows, searches, VOICE_TEXT, withOwners, withoutDoubles, type VoiceKeys } from '@shared/voice'
+import { validFacts } from '@shared/voice-device'
+import { validKind } from '@shared/voice-skills'
+import { siteOf, WHICH, type Pressed } from '../desktop/control'
+import type { Reading } from './control'
+import { joinPages } from './pages'
 
 type Seen = Extract<NamesResult, { ok: true }>
 
@@ -24,6 +29,8 @@ export const PHONE_HANDS = {
   /** The most names that are looked at. */
   things: 200
 }
+/** So many screens are read in one go, in two or three seconds. Somebody who wants something else by then does not wait longer for it. */
+const READS_AT_ONCE = 4
 /** Two questions for the names that come so close together are somebody who waits for another screen. So the phone waits for it, and answers then. */
 const AGAIN_MS = 250
 const WAIT_MS = 250
@@ -48,6 +55,12 @@ function valid(s: PhoneScreen | undefined): PhoneScreen | null {
   const things = s.things.filter((t) => t && typeof t.name === 'string' && [t.id, t.x, t.y, t.w, t.h].every(whole)).slice(0, PHONE_HANDS.things)
   return { ...s, app: typeof s.app === 'string' ? s.app.slice(0, 80) : '', w: whole(s.w) ? s.w : 0, h: whole(s.h) ? s.h : 0, things: things.map((t) => ({ ...t, name: t.name.slice(0, 160), ...(typeof t.more === 'string' ? { more: t.more.slice(0, 100) } : {}) })) }
 }
+
+/** The same for what was read, and for the names of its apps. */
+const MOST = { pages: 60, lines: 900, line: 1_000, apps: 600 }
+const validPages = (pages: unknown): PhoneLine[][] =>
+  Array.isArray(pages) ? pages.slice(0, MOST.pages).map((p) => (Array.isArray(p) ? (p as PhoneLine[]).filter((l) => l && typeof l.t === 'string' && l.t.trim() !== '' && whole(l.y)).slice(0, MOST.lines).map((l) => ({ t: l.t.replace(/\s+/g, ' ').trim().slice(0, MOST.line), y: l.y })) : [])) : []
+const validApps = (apps: unknown): string[] => (Array.isArray(apps) ? apps.filter((a): a is string => typeof a === 'string' && a.trim() !== '').slice(0, MOST.apps).map((a) => a.trim().slice(0, 80)) : [])
 
 interface Work {
   n: number
@@ -77,6 +90,8 @@ export class PhoneHands {
   private lookedAt = 0
   private begins = true
   private why: string | null = null
+  /** The last screen of what was read, to go on after it. */
+  private page: PhoneLine[] = []
   private readonly seen = new WeakMap<Seen, PhoneScreen>()
   private met: (there: boolean) => void = () => undefined
   private readonly there = new Promise<boolean>((resolve) => (this.met = resolve))
@@ -208,23 +223,50 @@ export class PhoneHands {
         ...freePoint(t.bounds, all.map((x) => x.bounds)),
         ...(t.on !== undefined && !tab ? { on: t.on } : {}),
         ...(tab ? { tab: t.on === true } : {}),
-        ...(t.role === 'field' ? { field: true as const } : {}),
+        ...(t.role === 'field' ? { field: true as const, ...(t.looks === true ? { looks: true } : {}), ...(typeof t.has === 'string' && t.has.trim() && narrows({ name: t.name, looks: t.looks === true }) ? { has: t.has.trim().slice(0, 60) } : {}) } : {}),
         ...(t.of ? { of: t.of } : {}),
         ...(screen.dialog ? { dialog: true as const } : {})
       }
     })
-    const seen: Seen = { ok: true, things: inCountingOrder(things), front: screen.app, middle: { x: Math.round(screen.w / 2), y: Math.round(screen.h / 2) } }
+    const seen: Seen = { ok: true, things: inCountingOrder(things), front: screen.app, ...(validKind(screen.kind) ? { kind: validKind(screen.kind) } : {}), ...(screen.hidden === true ? { hidden: true as const } : {}), middle: { x: Math.round(screen.w / 2), y: Math.round(screen.h / 2) } }
     this.seen.set(seen, screen)
     return seen
   }
 
   /** Goes on in the list that is on the screen, to look for something there. False: that was the end of it. */
-  async further(seen: Seen, down: boolean, over: AbortSignal): Promise<boolean> {
+  async further(seen: Seen, down: boolean, over: AbortSignal, name = ''): Promise<boolean | 'there' | 'top'> {
     const { middle } = seen
     const was = this.screen?.gen
     if (!middle) return false
-    const r = await this.do({ do: 'scroll', down, x: middle.x, y: middle.y, looks: true }, over)
-    return r?.ok === true && this.screen?.gen !== was
+    const r = await this.do({ do: 'scroll', down, x: middle.x, y: middle.y, looks: true, ...(name ? { name } : {}) }, over)
+    return r?.ok === true && (r.there === true || r.top === true) ? (r.there ? 'there' : 'top') : r?.ok === true && (this.screen?.gen !== was || r.moved === true)
+  }
+
+  /** Everything that is written in the app in front, also what cannot be tapped. Null: it is over, or nobody wants it any more. */
+  /** Whether what was read last is still what the screen shows. */
+  async same(seen: Seen, over: AbortSignal): Promise<boolean> {
+    const { x, y } = seen.middle ?? { x: 0, y: 0 }
+    if (!this.page.length) return false
+    const page = validPages((await this.do({ do: 'read', x, y, back: 0, most: 1 }, over))?.pages)[0]
+    return page?.length === this.page.length && page.every((l, i) => l.t === this.page[i]?.t)
+  }
+
+  async read(seen: Seen, how: { back: number; up?: boolean; on?: boolean; enough?: number }, over: AbortSignal): Promise<Reading | null> {
+    const { x, y } = seen.middle ?? { x: 0, y: 0 }
+    const r = await this.do({ do: 'read', x, y, back: how.back, most: READS_AT_ONCE, ...(how.enough ? { enough: how.enough } : {}), ...(how.up ? { up: true as const } : {}) }, over)
+    if (!r || this.why !== null || over.aborted) return null
+    const { why } = r
+    if (why === 'locked' || why === 'celeste' || why === 'never') return { ok: false, why: this.shut(why), ends: true }
+    if (why === 'touched') return { ok: false, why: VOICE_TEXT.phoneTouched, ends: true }
+    // An app from before 27 Dec 2026 does not know how to read.
+    if (!r.ok || !r.pages) return { ok: false, why: VOICE_TEXT.notRead, ends: false }
+    this.deps.did()
+    const pages = validPages(r.pages)
+    // Upwards the screens come from the bottom to the top, and what was read before is at the end.
+    const last = how.on ? this.page : []
+    const lines = how.up ? joinPages([...pages].reverse(), [], last) : joinPages(pages, last)
+    this.page = pages.at(-1) ?? []
+    return { ok: true, lines, more: r.more === true, above: r.above === true, back: whole(r.back) ? r.back : 0, went: whole(r.went) ? Math.max(0, r.went) : Math.max(0, pages.length - 1) }
   }
 
   private shut(why: NonNullable<PhoneScreen['shut']>): string {
@@ -271,7 +313,7 @@ export class PhoneHands {
       case 'write': {
         const { thing, enter } = deed
         const text = deed.text.replace(/\s+/g, ' ').trim()
-        const looks = looksForSomething(thing.name)
+        const looks = searches(thing)
         const left = () => (gone() ? ended : stopped(VOICE_TEXT.notWritten(thing.name)))
         if (enter && !looks && !(await ask(thing.name, VOICE_TEXT.askWrite(text, thing.name)))) return left()
         // Words that are the person's own are never thrown away unasked. What is left of an old search is nobody's loss.
@@ -284,13 +326,26 @@ export class PhoneHands {
 
       case 'scroll': {
         const r = await this.do({ do: 'scroll', down: deed.down, x: Math.round(deed.at.x), y: Math.round(deed.at.y) }, over)
-        return r?.ok ? good() : no(r, VOICE_TEXT.unreadable)
+        return r?.ok ? good(r.moved ? { moved: true } : {}) : no(r, VOICE_TEXT.unreadable)
       }
 
       case 'keys': {
         const r = await this.do({ do: 'key', key: deed.keys as PhoneKey, times: deed.times ?? 1 }, over)
         return r?.ok ? good() : no(r, VOICE_TEXT.notWorked(deed.name))
       }
+
+      case 'device': {
+        const { ask: wish } = deed
+        const r = await this.do({ do: 'device', what: wish.what, ...('to' in wish && wish.to !== undefined ? { to: wish.to } : {}) }, over)
+        if (r?.ok) return good({ facts: validFacts(r.facts) })
+        // It has no such thing or no such page, or its app is from before this.
+        if (r && !gone() && (r.why === 'missing' || r.why === 'failed')) return { ok: false, why: 'missing', text: VOICE_TEXT.notDevice, told: `${VOICE_TEXT.notDevice} Go the way through the apps and the settings of this phone instead.` }
+        return no(r, VOICE_TEXT.notDevice)
+      }
+
+      // On a phone an app has all of the screen.
+      case 'window':
+        return { ok: false, why: 'missing', text: VOICE_TEXT.notArranged(''), told: 'There are no windows on a phone. To leave an app press home.' }
 
       case 'open': {
         if ('site' in deed) {
@@ -300,12 +355,37 @@ export class PhoneHands {
           const what = url.hostname.replace(/^www\./, '')
           return r?.ok ? good({ what }) : no(r, VOICE_TEXT.notOpened(what))
         }
-        const { program } = deed
+        let { program } = deed
+        if (deed.of) {
+          const { of } = deed
+          const r = await this.do({ do: 'app', name: program, list: true }, over)
+          if (gone()) return ended
+          const name = validApps(r?.apps).filter((n) => isOfSite(n, of)).sort((a, b) => a.length - b.length)[0]
+          // An app from before this has opened the one that is called just that.
+          if (!name) return r?.ok ? good({ what: r.name?.slice(0, 80) || program }) : { ok: false, why: 'missing', text: VOICE_TEXT.notOpened(program), told: 'There is no such app on this phone.' }
+          program = name
+        }
         // Whoever has one of these open can change anything.
         if ((takesCommands(program) || isConsequential(program)) && !(await ask(program, VOICE_TEXT.askOpen(program)))) return gone() ? ended : stopped(VOICE_TEXT.saidNo(program))
         if (gone()) return ended
-        const r = await this.do({ do: 'app', name: program }, over)
-        if (r?.why === 'missing' && !gone()) return { ok: false, why: 'missing', text: VOICE_TEXT.notOpened(program), told: `There is no app “${program}” on this phone.` }
+        let r = await this.do({ do: 'app', name: program }, over)
+        let near: string[] = []
+        if (r?.why === 'missing' && !gone()) {
+          const heard = nearest(program, validApps(r.apps))
+          const [name] = heard.near
+          near = heard.near
+          if (heard.sure && name) {
+            if ((takesCommands(name) || isConsequential(name)) && !(await ask(name, VOICE_TEXT.askOpen(name)))) return gone() ? ended : stopped(VOICE_TEXT.saidNo(name))
+            if (gone()) return ended
+            r = await this.do({ do: 'app', name }, over)
+          }
+        }
+        if (r?.why === 'missing' && !gone()) {
+          const told = `There is no app “${program}” on this phone`
+          return near.length
+            ? { ok: false, why: 'missing', text: VOICE_TEXT.notOpened(program), told: `${told}. These sound like it: ${near.map((n) => `“${n}”`).join(', ')}. ${WHICH}`, near: true }
+            : { ok: false, why: 'missing', text: VOICE_TEXT.notOpened(program), told: `${told}, and none that sounds like it.` }
+        }
         return r?.ok ? good({ what: r.name?.slice(0, 80) || program, ...(r.same ? { same: true as const } : {}) }) : no(r, VOICE_TEXT.notOpened(program))
       }
     }

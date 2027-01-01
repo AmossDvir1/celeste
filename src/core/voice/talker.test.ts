@@ -13,6 +13,7 @@ let past: Past
 /** What the assistant is told besides the words. */
 let along: string[][]
 let busy: boolean
+let hands: TalkerHands
 const later = () => new Promise((r) => setTimeout(r, 0))
 
 beforeEach(() => {
@@ -22,7 +23,7 @@ beforeEach(() => {
   past = new Past()
   along = []
   busy = true
-  const hands: TalkerHands = {
+  hands = {
     past,
     busy: () => busy,
     status: () => '[Status.]',
@@ -40,7 +41,7 @@ beforeEach(() => {
     plain: (text) => did.push(`plain ${text}`),
     show: (state, brief) => shown.push([state, brief]),
     sound: () => did.push('sound'),
-    noise: () => did.push('noise'),
+    noise: (heard) => did.push(`noise ${heard}`.trim()),
     lost: (why) => did.push(`lost ${why}`)
   }
   talker = new Talker(hands, (on, recap) => {
@@ -119,6 +120,18 @@ describe('what is said', () => {
     talker.finish()
     line.on.onDone('')
     expect(did).toEqual(['noise'])
+  })
+
+  it('with a button held it was for Celeste: it is asked once more, and then they are told', () => {
+    hands.held = () => true
+    talker.talk()
+    line.on.onHeard('תסדר את התמונות')
+    talker.finish()
+    line.on.onDone('')
+    expect(did).toEqual([])
+    expect(line.sent.at(-1)?.[0]).toBe('ask')
+    line.on.onDone('')
+    expect(did).toEqual(['noise תסדר את התמונות'])
   })
 
   it('an answer to a call of a turn that is over is not given', async () => {
@@ -343,5 +356,39 @@ describe('what goes along with a task', () => {
     line.on.onHeard('did you call your mother')
     line.on.onDone('')
     expect([past.untold(), line.recap()]).toEqual([[], ''])
+  })
+})
+
+describe('it says that it will pass something on', () => {
+  const says = async (heard: string) => {
+    talker.talk()
+    line.on.onHeard(heard)
+    talker.finish()
+  }
+  it('and does it only after that: the wish is not lost', async () => {
+    await says('Sort my music folder')
+    line.on.onDone('Your music folder, of course.')
+    line.on.onSteps({ id: 'late', steps: [{ do: 'task', text: 'Sort my music folder' }], more: true })
+    await later()
+    expect(did).toContain('start Sort my music folder')
+    expect(line.sent.at(-1)).toEqual(['answer', 'late', 'It is on it.', ''])
+  })
+  it('and does not: it is reminded once', async () => {
+    await says('Sort my music folder')
+    expect(line.on.promises?.('I’ll take care of it.')).toBe(true)
+    expect(line.on.promises?.('Let me start with that.')).toBe(true)
+    expect(line.on.onPromises?.('Let me start with that.')).toBe(true)
+    expect(line.sent.at(-1)?.[0]).toBe('ask')
+    expect(line.on.onPromises?.('One moment.')).toBe(false)
+  })
+  it('and still only says so: then it is passed on as it was heard', async () => {
+    await says('Sort my music folder')
+    const words = 'I’ll pass that on to the assistant.'
+    expect(line.on.promises?.(words)).toBe(true)
+    expect(line.on.onPromises?.(words)).toBe(true)
+    expect(line.on.onPromises?.(words)).toBe(false)
+    line.on.onDone(words)
+    await later()
+    expect(did).toContain('plain Sort my music folder')
   })
 })

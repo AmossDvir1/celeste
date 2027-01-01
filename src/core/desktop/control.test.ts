@@ -1,6 +1,7 @@
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
 import { DESKTOP_LIMITS, DESKTOP_SLIDER, PAUSED_APPROVAL, PAUSED_MOUSE, type DesktopAction, type DesktopBarState, type DesktopResult, type ElementsResult, type FindResult, type Inspection, type OpenResult, type ProgramResult, type NamedThing, type NamesResult, type ResolveResult, type WindowInfo, type Deed } from '@shared/desktop'
 import { VOICE_TEXT, type VoiceQuestion, type VoiceState } from '@shared/voice'
+import type { DeviceAsk, DeviceFacts } from '@shared/voice-device'
 import { DesktopControl, type DesktopHost, type DesktopLogEvent, type EndedBy, type Job, type Person } from './control'
 
 class FakeHost implements DesktopHost {
@@ -60,6 +61,12 @@ class FakeHost implements DesktopHost {
     this.addresses.push(url)
     return this.opens
   }
+  devices: DeviceAsk[] = []
+  facts: DeviceFacts | null = { percent: 80 }
+  async device(ask: DeviceAsk): Promise<DeviceFacts | null> {
+    this.devices.push(ask)
+    return this.facts
+  }
   async unsupported() {
     return this.unsupportedReason
   }
@@ -98,8 +105,16 @@ class FakeHost implements DesktopHost {
   programResult: ProgramResult = { ok: true, id: 'calc', name: 'Calculator' }
   openResult: OpenResult = { ok: true, window: 5, title: 'Calculator', app: 'calculatorapp' }
   opened: string[] = []
-  async program(): Promise<ProgramResult> {
+  ofSite: string[][] = []
+  async program(_name: string, _other?: boolean, of?: string[]): Promise<ProgramResult> {
+    if (of) this.ofSite.push(of)
     return this.programResult
+  }
+  arranged: string[] = []
+  arrangeResult: { ok: true; app: string; same?: true } | { ok: false; reason: string } = { ok: true, app: 'notes' }
+  async arrange(how: string, program = '') {
+    this.arranged.push(`${how} ${program}`.trim())
+    return this.arrangeResult
   }
   async open(id: string): Promise<OpenResult> {
     this.opened.push(id)
@@ -1208,6 +1223,30 @@ describe('a person who controls a window themself (docs/plans/VOICE_CONTROL_PLAN
       host.inspection = { password: false, value: '' }
     })
 
+    it('asks what belongs to the computer itself only with all of it, and says when Windows does not know', async () => {
+      const battery: Deed = { do: 'device', ask: { what: 'battery' } }
+      expect(await does(battery)).toEqual({ ok: false, why: 'stopped', text: VOICE_TEXT.notDevice })
+      expect(host.devices).toEqual([])
+      control.stop('')
+      await control.startByPerson('voice-1', { kind: 'screen' }, 20, person())
+      expect(await does(battery)).toEqual({ ok: true, facts: { percent: 80 } })
+      host.facts = null
+      expect(await does({ do: 'device', ask: { what: 'volume', to: 30 } })).toMatchObject({ ok: false, why: 'missing', told: expect.stringContaining('Go the way through the programs') })
+      expect(host.devices).toEqual([{ what: 'battery' }, { what: 'volume', to: 30 }])
+      expect([asked, did()]).toEqual([[], []])
+    })
+
+    it('takes the words of an old search away when nothing is to be written, and leaves an empty field alone', async () => {
+      host.inspection = { password: false, value: 'an old search' }
+      expect(await does({ do: 'write', thing: search, text: '', enter: false, replace: true })).toEqual({ ok: true })
+      expect(did()).toEqual(['left click', 'ctrl+a', 'delete'])
+      expect(asked).toEqual([])
+      host.acted.length = 0
+      host.inspection = { password: false, value: '' }
+      expect(await does({ do: 'write', thing: search, text: '', enter: false, replace: true })).toEqual({ ok: true })
+      expect(did()).toEqual(['left click'])
+    })
+
     it('searches without a question, and an old search makes room', async () => {
       host.inspection = { password: false, value: 'an old search' }
       expect(await does({ do: 'write', thing: search, text: 'Miles\nDavis', enter: true, replace: false })).toEqual({ ok: true })
@@ -1591,6 +1630,71 @@ describe('several things in one call', () => {
     expect(host.shots).toBe(shots)
   })
 
+  describe('on a computer that can tell when the screen is ready', () => {
+    /** What was asked for, in order, and how long it takes to be ready. */
+    let asked: string[]
+    let ready: number
+    beforeEach(() => {
+      asked = []
+      ready = 1_900
+      Object.assign(host, {
+        mark: async () => void asked.push('mark'),
+        settle: async (most: number) => {
+          asked.push(`settle ${most}`)
+          const ms = Math.min(ready, most)
+          await new Promise((r) => setTimeout(r, ms))
+          return { ms, still: ready < most }
+        }
+      })
+    })
+
+    it('a wait is over when it stands still, and it was looked at before the click', async () => {
+      host.named = { Orders: { x: 4, y: 5 } }
+      const from = Date.now()
+      let ended = 0
+      const p = control.call('s1', 'desktop_do', { steps: [{ do: 'click', name: 'Orders' }, { do: 'wait', seconds: 6 }] }).then((r) => ((ended = Date.now()), r))
+      await vi.advanceTimersByTimeAsync(10_000)
+      const r = await p
+      expect(asked).toEqual(['mark', 'settle 6000'])
+      expect(r.text).toContain('Waited 1.9 seconds: the screen stands still.')
+      expect(ended - from).toBeLessThan(2_600)
+    })
+
+    it('waits all of it when something goes on moving, and exactly as long as it is told for a second or less', async () => {
+      ready = 60_000
+      expect((await all([{ do: 'wait', seconds: 3 }])).text).toContain('Waited 3 seconds.')
+      asked = []
+      expect((await all([{ do: 'wait', seconds: 1 }])).text).toContain('Waited 1 seconds.')
+      expect(asked).toEqual([])
+    })
+
+    it('Stop ends such a wait at once', async () => {
+      ready = 60_000
+      const p = control.call('s1', 'desktop_do', { steps: [{ do: 'wait', seconds: 9 }, { do: 'type', text: 'b' }] })
+      await vi.advanceTimersByTimeAsync(500)
+      control.stop('You pressed Stop.')
+      await vi.advanceTimersByTimeAsync(50)
+      expect(await p).toMatchObject({ isError: true })
+      expect(host.acted).toEqual([])
+    })
+
+    it('waits as before when it cannot tell after all', async () => {
+      Object.assign(host, { settle: async () => Promise.reject(new Error('no picture')) })
+      expect((await all([{ do: 'wait', seconds: 2 }])).text).toContain('Waited 2 seconds.')
+    })
+
+    it('a program and a page are shown when they are ready, and it says whether they are', async () => {
+      const p = control.call('s1', 'desktop_open', { address: 'https://mail.example.com/' })
+      await vi.advanceTimersByTimeAsync(3_000)
+      expect((await p).text).toMatch(/^mail\.example\.com is open in window 9, “Inbox” \(msedge\)\.\n/)
+      expect(asked).toEqual(['mark', 'settle 6000'])
+      ready = 60_000
+      const q = control.call('s1', 'desktop_open', { name: 'Calculator' })
+      await vi.advanceTimersByTimeAsync(8_000)
+      expect((await q).text).toContain('It may still be loading.')
+    })
+  })
+
   it('does not go on for longer than one call may take', async () => {
     const r = await all(Array.from({ length: 8 }, () => ({ do: 'wait', seconds: 10 })), {}, 70_000)
     expect(r.isError).toBe(false)
@@ -1954,6 +2058,28 @@ describe('a big task from the voice screen', () => {
     beforeEach(() => {
       says = true
       asked.length = 0
+    })
+
+    it('one window is made small, or not when there is none, with the whole computer only', async () => {
+      await control.startByPerson('voice-1', { kind: 'screen' }, 60, mine)
+      expect(await open({ do: 'window', how: 'minimize', program: 'Notes' })).toEqual({ ok: true, what: 'notes' })
+      host.arrangeResult = { ok: true, app: 'notes', same: true }
+      expect(await open({ do: 'window', how: 'maximize' })).toEqual({ ok: true, what: 'notes', same: true })
+      expect(host.arranged).toEqual(['minimize Notes', 'maximize'])
+      host.arrangeResult = { ok: false, reason: 'No window of “Paint” is open.' }
+      expect(await open({ do: 'window', how: 'restore', program: 'Paint' })).toMatchObject({ ok: false, why: 'missing', told: 'No window of “Paint” is open.' })
+      expect(asked).toEqual([])
+      control.stop('x')
+      await control.startByPerson('voice-1', { kind: 'app', app: 'notes' }, 60, mine)
+      expect((await open({ do: 'window', how: 'minimize' })).ok).toBe(false)
+      expect(host.arranged).toHaveLength(3)
+    })
+
+    it('a program that an address stands for is looked for as that', async () => {
+      host.programResult = { ok: true, id: 'x', name: 'Adobe Lightroom' }
+      await control.startByPerson('voice-1', { kind: 'screen' }, 60, mine)
+      expect(await open({ do: 'open', program: 'lightroom', of: ['lightroom', 'adobe'] })).toEqual({ ok: true, what: 'Adobe Lightroom' })
+      expect(host.ofSite).toEqual([['lightroom', 'adobe']])
     })
 
     it('a program and a site, with the whole computer only', async () => {

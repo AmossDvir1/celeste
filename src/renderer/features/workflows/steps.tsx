@@ -39,14 +39,14 @@ export function metaOf(step: WorkflowNode): StepMeta {
   }
 }
 
-/** What a step says it does, for the line under its name: its own description, or what it is set to do. */
+/** What a step says it does, for the line under its name: its own description, or what it is set to do. Nothing for a start or an end that has nothing to add to its name. */
 export function summaryOf(step: WorkflowNode): string {
   if (step.description?.trim()) return step.description.trim()
   switch (step.type) {
     case 'start':
-      return step.inputs.length ? `Asks for ${step.inputs.map((i) => i.label || i.name).join(', ')}.` : 'Where the workflow begins.'
+      return step.inputs.length ? `Asks for ${step.inputs.map((i) => i.label || i.name).join(', ')}.` : ''
     case 'end':
-      return 'Where the workflow ends and gives its result.'
+      return ''
     case 'agent':
       return step.prompt.trim() || 'Not filled in yet.'
     case 'tool': {
@@ -64,6 +64,7 @@ export function StepNode({ data }: NodeProps<StepData>) {
   const { step, selected, state, waiting } = data
   const meta = metaOf(step)
   const Icon = meta.icon
+  const summary = summaryOf(step)
   return (
     <div
       className={cn(
@@ -88,16 +89,16 @@ export function StepNode({ data }: NodeProps<StepData>) {
         </span>
       )}
       <Handle type="target" position={Position.Left} isConnectable={false} className="!h-2 !w-2 !border-0 !bg-accent" />
-      <div className="flex items-start gap-2.5">
+      <div className="flex items-center gap-2.5">
         <span className={cn('flex h-9 w-9 shrink-0 items-center justify-center rounded-lg', meta.tile)}>
           <Icon className="h-[18px] w-[18px]" />
         </span>
         <div className="min-w-0 flex-1">
-          <div className="truncate text-[14px] font-medium text-ink">{step.name}</div>
-          <div className="text-[11.5px] text-ink-faint">{meta.label}</div>
+          <div className="truncate text-base font-medium text-ink">{step.name}</div>
+          {meta.label !== step.name && <div className="text-xs text-ink-faint">{meta.label}</div>}
         </div>
       </div>
-      <p className="mt-2 line-clamp-2 text-[12.5px] leading-snug text-ink-muted">{summaryOf(step)}</p>
+      {summary && <p className="mt-2 line-clamp-2 text-sm leading-snug text-ink-muted">{summary}</p>}
       <Handle type="source" position={Position.Right} isConnectable={false} className="!h-2 !w-2 !border-0 !bg-accent" />
     </div>
   )

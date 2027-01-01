@@ -38,7 +38,7 @@ export function MoonMention({ id, looks, index, onPick, onHover }: { id: string;
             e.preventDefault()
             onPick(i)
           }}
-          className={cn('flex h-8 cursor-pointer items-center gap-1.5 rounded-full pr-3.5 pl-1 text-[13px] whitespace-nowrap transition-colors', i === index ? 'text-ink' : 'text-ink-muted')}
+          className={cn('flex h-8 cursor-pointer items-center gap-1.5 rounded-full pr-3.5 pl-1 text-sm whitespace-nowrap transition-colors', i === index ? 'text-ink' : 'text-ink-muted')}
           style={i === index ? { background: `rgba(${l.color.g},.22)` } : undefined}
         >
           <MoonMark role={l.role} second={l.second} size={24} />

@@ -26,7 +26,7 @@ export const answersFrom = (inputs: InputDef[], saved: Record<string, unknown>):
 export function InputFields({ inputs, values, onChange }: { inputs: InputDef[]; values: Answers; onChange: (values: Answers) => void }) {
   return (
     <>
-      {inputs.length === 0 && <p className="text-[13px] text-ink-muted">This workflow asks nothing before it starts.</p>}
+      {inputs.length === 0 && <p className="text-sm text-ink-muted">This workflow asks nothing before it starts.</p>}
       {inputs.map((i) => {
         const label = i.label || i.name
         return i.type === 'boolean' ? (
@@ -59,9 +59,9 @@ export const FolderField = forwardRef<HTMLButtonElement, { folder: string; onCha
   }
   return (
     <div className="space-y-1.5">
-      <div className="text-[13px] text-ink-muted">Works in this folder</div>
+      <div className="text-sm text-ink-muted">Works in this folder</div>
       <div className="flex items-center gap-2">
-        <div className="min-w-0 flex-1 truncate rounded-control border border-edge bg-field px-3 py-2.5 text-[13px] text-ink" title={folder || undefined}>
+        <div className="min-w-0 flex-1 truncate rounded-control border border-edge bg-field px-3 py-2.5 text-sm text-ink" title={folder || undefined}>
           {folder || 'A private folder Celeste keeps for this workflow'}
         </div>
         <Button ref={ref} type="button" variant="secondary" onClick={() => void choose()}>

@@ -105,7 +105,7 @@ const schedule = (over: Partial<ScheduleSummary>): ScheduleSummary => ({
 
 describe('what the list says about a schedule', () => {
   it('shows the next time for one that is on', () => {
-    expect(stateOf(schedule({}))).toEqual({ line: expect.stringContaining('Next: Fri 15 Jan 2027, 09:00') })
+    expect(stateOf(schedule({}))).toEqual({ line: expect.stringMatching(/^Next: Jan 15(, 2027)?, 0?9:00/) })
   })
 
   it('says when it needs the person, and why', () => {

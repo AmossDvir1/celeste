@@ -33,11 +33,16 @@ import type { PhoneRemote, PhoneRemoteAsk, PhoneRemoteInfo, PhoneTalk, PhoneVoic
 import type { PhoneHandsAsk, PhoneHandsNext } from '@shared/phone-hands'
 import { packVoice } from '@shared/phone-hear'
 import { decided, meansStop, saysYes, VOICE_LIMITS, VOICE_TEXT, type EarHow, type VoiceAnswer, type VoiceAsk, type VoiceFrom, type VoiceHelper, type VoiceHow, type VoiceNow, type VoiceQuestion, type VoiceState, type VoiceTalk, type VoiceTask } from '@shared/voice'
+import { timeText } from '@shared/when'
 import type { DesktopControl, DesktopHost, EndedBy, Job as DesktopJob, Person } from '../desktop/control'
 import { VoiceControl, type Beside } from './control'
 import { beforeLine, jobLine, lastWords } from './job'
+import { knownLine, whyNotKept, withKnown, type Known } from './known'
+import type { VoiceTime } from './times'
+import type { VoiceSaid } from './words'
 import { Past } from './past'
-import { GeminiLive, type Part, type Resting } from './live'
+import { lookUp, type WebLook } from '../web/look'
+import { GeminiLive, type GeminiLiveDeps, type Part, type Resting } from './live'
 import { PHONE_PACE, PhoneHands, phoneKeys } from './phone-hands'
 import { PhoneVoice } from './phone-voice'
 import { Talker } from './talker'
@@ -64,6 +69,8 @@ export interface VoiceChats {
   /** A chat that was made for a task that did not begin. */
   drop(id: string): void
   lastAnswer(id: string): string
+  /** What the person has answered to the assistant's questions there. */
+  answers?(id: string): string[]
   /** The model's name, for the person to read. */
   model?(id: string): string | null
 }
@@ -103,6 +110,15 @@ export interface VoiceServiceDeps {
   /** How the person wants to talk to it, which is remembered. */
   talk(): VoiceTalk
   setTalk(patch: Partial<VoiceTalk>): void
+  /** What they told about themself before, for the assistant that does the big tasks. */
+  known?(): Known[]
+  keep?(list: Known[]): void
+  /** How long something took, for the list of times on this computer. */
+  times?(time: VoiceTime): void
+  /** What was said and what came of it, in words. Only when Celeste runs from its source code. */
+  words?(said: VoiceSaid): void
+  /** Celeste's own hidden search, for quick questions about the web. */
+  web?: WebLook
   /** Something began, went on or is over. */
   changed(now: VoiceNow): void
   /** Its voice, for the phone that is the remote. */
@@ -117,6 +133,8 @@ type Target = { kind: 'window' | 'app'; windowId: number }
 
 interface Job {
   wish: string
+  /** When it was asked for. */
+  at: number
   /** It gave the computer back. Its turn in the chat ends a little later. */
   ended: boolean
   doing: string
@@ -226,6 +244,7 @@ export class VoiceService {
   private left: { go: string; why: string } | null = null
   /** The models whose limit is used up. Kept here, so that starting again does not ask them again. */
   private readonly resting: Resting = new Map()
+  private readonly unhinted: NonNullable<GeminiLiveDeps['unhinted']> = new Set()
 
   constructor(private readonly deps: VoiceServiceDeps) {}
 
@@ -682,7 +701,7 @@ export class VoiceService {
     return (on, recap) => {
       // What it says after this is something else.
       const onDone = (words: string) => (this.next(go), on.onDone(words))
-      return new GeminiLive({ key, on: { ...on, onDone }, part, resting: this.resting, ...(recap ? { recap } : {}), ...(url ? { url } : {}) })
+      return new GeminiLive({ key, on: { ...on, onDone }, part, resting: this.resting, unhinted: this.unhinted, held: () => this.held(go), web: () => (part === 'phone' || part === 'computer') && !!this.deps.web?.enabled(), ...(recap ? { recap } : {}), ...(url ? { url } : {}) })
     }
   }
 
@@ -731,7 +750,8 @@ export class VoiceService {
           plain: (text) => void this.send(go, text).then((why) => why && this.note(go, why)),
           show: (state, brief) => this.show(go, state, brief),
           sound: (piece) => this.say(go, piece),
-          noise: () => this.noise(go),
+          noise: (heard) => this.noise(go, heard),
+          held: () => this.held(go),
           lost: (why) => {
             go.talker = null
             go.can = false
@@ -758,9 +778,14 @@ export class VoiceService {
     if (!this.working(go)) this.field(go, false)
   }
 
-  private noise(go: Go): void {
+  /** They hold a button or a key while they talk: always on a phone, and on the computer when they have chosen that. */
+  private held(go: Go): boolean {
+    return !!go.from || this.deps.talk().how === 'press'
+  }
+
+  private noise(go: Go, heard: string): void {
     // They held the button, so they meant to say something.
-    if (go.from) this.note(go, VOICE_TEXT.nothingFits(''))
+    if (this.held(go)) this.note(go, heard ? VOICE_TEXT.notCaught : VOICE_TEXT.nothingFits(''))
     else if (this.deps.talk().how === 'free' && ++go.noises === VOICE_LIMITS.mostNoise) this.note(go, VOICE_TEXT.loud)
   }
 
@@ -788,7 +813,7 @@ export class VoiceService {
     const control: VoiceControl = (go.control = new VoiceControl(
       {
         names: (begins, light) => (phone ? phone.names(begins, light) : desktop.namesFor(go.id, begins, light)),
-        ...(phone ? { further: (seen, down, over) => phone.further(seen, down, over) } : {}),
+        ...(phone ? { further: (seen, down, over, name) => phone.further(seen, down, over, name), read: (seen, how, over) => phone.read(seen, how, over), same: (seen, over) => phone.same(seen, over) } : {}),
         act: (deed, seen, over) => (phone ? phone.act(deed, seen, over, (name, text) => control.ask(name, text)) : desktop.doFor(go.id, deed, seen, over)),
         ...(phone ? { keys: phoneKeys } : {}),
         show: (state) => {
@@ -801,11 +826,16 @@ export class VoiceService {
         files: () => this.attached(go, 'You cannot use a file. What needs one, you hand over.'),
         past: go.past,
         whole: !!phone || (go.beside && go.scope.kind === 'screen'),
+        ...(phone ? { device: 'phone' as const } : go.beside && go.scope.kind === 'screen' ? { device: 'computer' as const } : {}),
+        ...(this.deps.web && (part === 'phone' || part === 'computer') ? { web: (question: string, page?: string) => this.looksUp(question, page) } : {}),
         leaveField: () => void host.leaveField().catch(() => undefined),
         talks: () => this.talks(go),
         sound: (piece) => this.say(go, piece),
         aloud: () => this.aloud(go),
-        noise: () => this.noise(go),
+        noise: (heard) => this.noise(go, heard),
+        held: () => this.held(go),
+        times: (time) => this.deps.times?.({ ...time, where: this.where(go) }),
+        ...(this.deps.words ? { words: (said: VoiceSaid) => this.deps.words?.({ ...said, where: this.where(go) }) } : {}),
         end: (why) => {
           if (mine()) desktop.stop(why)
         },
@@ -831,6 +861,12 @@ export class VoiceService {
     if (why && !go.over && !go.control) this.takeHands(go)
     if (why) this.note(go, why)
     return true
+  }
+
+  /** The switch can have been turned off since. */
+  private async looksUp(question: string, page?: string): Promise<string> {
+    const { web } = this.deps
+    return web?.enabled() ? lookUp(web, question, page) : 'Looking things up is switched off in Celeste: Settings, Browser. Tell them so, in one short sentence.'
   }
 
   // --- both at once -----------------------------------------------------------------------------------
@@ -1013,11 +1049,12 @@ export class VoiceService {
       return why
     }
 
-    const job: Job = (go.job = { wish: oneLine(text).slice(0, 500), ended: false, doing: VOICE_TEXT.jobStarts, asks: '', told: false, halted: false, beside })
+    const job: Job = (go.job = { wish: oneLine(text).slice(0, 500), at: Date.now(), ended: false, doing: VOICE_TEXT.jobStarts, asks: '', told: false, halted: false, beside })
     const how: DesktopJob = {
       wish: job.wish,
       task: () => go.task,
       ...(go.from ? { by: go.from.name } : {}),
+      remember: (things) => this.remember(go, chat, things),
       changed: (state) => this.goes(go, job, state),
       ended: (why, by, said) => this.jobEnds(go, job, chat, why, by, said)
     }
@@ -1027,7 +1064,7 @@ export class VoiceService {
     // Stopped on the bar before the assistant was told anything.
     if (until === null || job.ended) return failed('It was stopped before it could begin.')
     try {
-      this.give(go, (files) => chats.begin(chat, text, jobLine(go.scope, (this.deps.clock ?? ((ms) => new Date(ms).toLocaleTimeString([], { hour: '2-digit', minute: '2-digit' })))(until), !!go.from, beside) + this.along(go, now), files))
+      this.give(go, (files) => chats.begin(chat, text, jobLine(go.scope, (this.deps.clock ?? ((ms) => timeText(ms)))(until), !!go.from, beside, knownLine(this.deps.known?.() ?? [])) + this.along(go, now), files))
       go.past.allTold()
     } catch (err) {
       job.halted = true
@@ -1035,6 +1072,24 @@ export class VoiceService {
       return failed(message(err))
     }
     return null
+  }
+
+  /** Keeps what they told the assistant about themself, when it stands in their own words. Gives how that went, for the assistant. */
+  private remember(go: Go, chat: string, things: Known[]): string {
+    const { known, keep, chats } = this.deps
+    if (!known || !keep || !things.length) return ''
+    const said = [...go.past.said(), ...(chats.answers?.(chat) ?? [])]
+    return things
+      .map((k) => {
+        const why = whyNotKept(k, said)
+        if (!why) keep(withKnown(known(), k))
+        return why ? `“${k.what}” was not kept. ${why}` : `“${k.what}” is kept for the next time.`
+      })
+      .join(' ')
+  }
+
+  private where(go: Go): 'computer' | 'remote' | 'phone' {
+    return go.phone ? 'phone' : go.from ? 'remote' : 'computer'
   }
 
   /** What goes along with something for the assistant: all that was said since it last heard from them. */
@@ -1125,6 +1180,7 @@ export class VoiceService {
   /** The computer is not the assistant's any more. Gives the last words for the bar, or gives the computer back to the person. */
   private jobEnds(go: Go, job: Job, chat: string, why: string, by: EndedBy, said?: string): string | { id: string; person: Person } {
     job.ended = true
+    this.deps.times?.({ kind: 'task', where: this.where(go), beside: job.beside, by, took: Date.now() - job.at })
     clearTimeout(go.brief)
     const words = by === 'done' ? oneLine(said ?? '') || VOICE_TEXT.jobDone : why
     const state: VoiceState = by === 'done' ? { kind: 'done', heard: job.wish, done: [], said: words, chat } : { kind: 'note', text: words, done: [], chat }
@@ -1370,6 +1426,10 @@ export class VoiceService {
       case 'sound':
         if (value instanceof Uint8Array && value.byteLength <= MOST_SOUND) go.hears?.sound(value)
         return
+      case 'pauses':
+        return go.hears?.pause()
+      case 'goesOn':
+        return go.hears?.resume()
       case 'finish':
         return go.hears?.finish()
       case 'mute': {

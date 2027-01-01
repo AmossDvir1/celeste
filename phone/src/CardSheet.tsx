@@ -51,10 +51,7 @@ export function CardSheet() {
             <ShieldQuestion size={24} />
           </span>
           <div>
-            <div className="overline" style={{ fontSize: 10 }}>
-              Celeste asks
-            </div>
-            <h1 className="h-l" style={{ fontSize: 20 }}>
+            <h1 className="h-l" style={{ fontSize: 'var(--fs-xl)' }}>
               {card.title}
             </h1>
           </div>

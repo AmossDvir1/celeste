@@ -20,7 +20,7 @@ function TabStrip({ tabs, selected, onNew }: { tabs: BrowserTab[]; selected: str
           <div
             key={t.id}
             className={cn(
-              'group flex h-8 max-w-[190px] min-w-[96px] shrink-0 items-center gap-1.5 rounded-lg pr-1 pl-2.5 text-[12.5px] transition-colors',
+              'group flex h-8 max-w-[190px] min-w-[96px] shrink-0 items-center gap-1.5 rounded-lg pr-1 pl-2.5 text-sm transition-colors',
               active ? 'bg-hover text-ink' : 'text-ink-muted hover:bg-hover/60 hover:text-ink'
             )}
           >
@@ -179,7 +179,7 @@ function Toolbar({ chatId, tab, addressRef }: { chatId: string; tab: BrowserTab 
             e.currentTarget.blur()
           }
         }}
-        className="mx-1 h-8 min-w-0 flex-1 rounded-full border border-edge bg-field px-3.5 text-[13px] text-ink outline-none placeholder:text-ink-faint focus:border-accent/60"
+        className="mx-1 h-8 min-w-0 flex-1 rounded-full border border-edge bg-field px-3.5 text-sm text-ink outline-none placeholder:text-ink-faint focus:border-accent/60"
       />
       <PageMenu chatId={chatId} tab={tab} />
     </div>
@@ -192,7 +192,7 @@ function Prompts() {
   return (
     <>
       {prompts.map((p) => (
-        <div key={p.id} role="alert" className="flex shrink-0 flex-wrap items-center gap-2 border-b border-edge/70 bg-warning/10 px-3 py-2 text-[13px] text-ink">
+        <div key={p.id} role="alert" className="flex shrink-0 flex-wrap items-center gap-2 border-b border-edge/70 bg-warning/10 px-3 py-2 text-sm text-ink">
           <span className="min-w-0 flex-1">
             <b className="font-medium">{p.origin.replace(/^https?:\/\//, '')}</b> wants to {p.what}.
           </span>
@@ -214,7 +214,7 @@ function Downloads() {
   return (
     <div className="shrink-0 border-t border-edge/70">
       {downloads.slice(-3).map((d) => (
-        <div key={d.id} className="flex items-center gap-2 px-3 py-1.5 text-[12.5px] text-ink-muted">
+        <div key={d.id} className="flex items-center gap-2 px-3 py-1.5 text-sm text-ink-muted">
           <Download className="h-3.5 w-3.5 shrink-0" />
           <span className="min-w-0 flex-1 truncate text-ink" title={d.name}>
             {d.name}
@@ -357,7 +357,7 @@ export function BrowserPanel({ chatId }: { chatId: string }) {
         {shot && <img src={shot} alt="" aria-hidden className="absolute inset-0 h-full w-full object-cover object-top" />}
         {!shot && tab?.error && (
           <div role="alert" className="absolute inset-0 flex flex-col items-center justify-center gap-3 bg-panel p-8 text-center">
-            <p className="max-w-[340px] text-[14px] text-ink">{tab.error}</p>
+            <p className="max-w-[340px] text-base text-ink">{tab.error}</p>
             <div className="flex gap-2">
               <Button size="sm" variant="primary" onClick={() => void browserCall('action', { id: tab.id, action: 'reload' })}>
                 Try again
@@ -373,7 +373,7 @@ export function BrowserPanel({ chatId }: { chatId: string }) {
         {!shot && !tab?.error && !tab?.url && (
           <div className="absolute inset-0 flex flex-col items-center justify-center gap-2 bg-panel p-8 text-center">
             <Globe aria-hidden className="h-8 w-8 text-ink-faint" />
-            <p className="text-[14px] text-ink-muted">Open a site, or ask the assistant to.</p>
+            <p className="text-base text-ink-muted">Open a site, or ask the assistant to.</p>
           </div>
         )}
       </div>

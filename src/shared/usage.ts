@@ -1,4 +1,5 @@
 import type { VendorId } from './agent'
+import { whenText } from './when'
 
 /*
  * How much of a vendor's allowance is used and when it comes back (docs/QUEUE_AND_USAGE_PLAN.md, Part 2). Each reading is made by that
@@ -65,20 +66,12 @@ export function limitReset(u: VendorUsage | undefined, now: number): { resetsAt:
   return { resetsAt: last.resetsAt as number, window: last.label }
 }
 
-/** A time of day for a sentence: "4:30 PM", with the day when it is not today ("Dec 1, 4:30 PM"). */
-export function clockText(at: number, now: number): string {
-  const d = new Date(at)
-  const time = d.toLocaleTimeString([], { hour: 'numeric', minute: '2-digit' })
-  const same = d.toDateString() === new Date(now).toDateString()
-  return same ? time : `${d.toLocaleDateString([], { month: 'short', day: 'numeric' })}, ${time}`
-}
-
 /** The line in the chat when a vendor is at its limit (`at` is when it happened). */
 export function limitNotice(e: { vendor: VendorId; resetsAt?: number; window?: string }, at: number): string {
   const name = VENDOR_NAMES[e.vendor]
   const which = e.window ? ` (${e.window})` : ''
   if (e.resetsAt === undefined) return `${name} is at its limit${which}. It did not say when it comes back.`
-  return `${name} is at its limit${which}. It comes back in ${untilText(e.resetsAt, at)}, around ${clockText(e.resetsAt, at)}.`
+  return `${name} is at its limit${which}. It comes back in ${untilText(e.resetsAt, at)}, around ${whenText(e.resetsAt, at)}.`
 }
 
 /** "3 h 12 min", "5 min", "2 days" until a time, or "now" when it has passed. */

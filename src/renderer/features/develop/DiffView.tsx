@@ -22,10 +22,10 @@ function FileIcon({ status, path }: { status: FileDiff['status']; path: string }
 export function DiffLines({ diff, className }: { diff: FileDiff; className?: string }) {
   if (diff.binary || diff.truncated || diff.hunks.length === 0) {
     const why = diff.binary ? 'This file is not text, so there are no lines to show.' : diff.truncated ? 'This change is too large to show here.' : diff.status === 'added' ? 'An empty file.' : 'No lines changed (the file’s settings may have).'
-    return <div className={cn('px-4 py-3 text-[13px] text-ink-muted', className)}>{why}</div>
+    return <div className={cn('px-4 py-3 text-sm text-ink-muted', className)}>{why}</div>
   }
   return (
-    <div className={cn('selectable overflow-x-auto font-mono text-[12.5px] leading-[1.65]', className)}>
+    <div className={cn('selectable overflow-x-auto font-mono text-sm leading-[1.65]', className)}>
       {diff.hunks.map((h, n) => (
         <div key={`${n}-${h.header}`}>
           <div className="bg-raised/60 px-3 py-1 text-ink-faint">{h.header}</div>
@@ -45,7 +45,7 @@ export function DiffLines({ diff, className }: { diff: FileDiff; className?: str
   )
 }
 
-export function DiffFile({ diff, defaultOpen = true, actions }: { diff: FileDiff; defaultOpen?: boolean; /** Buttons at the end of the file's title bar. */ actions?: React.ReactNode }) {
+export function DiffFile({ diff, defaultOpen = true, actions, inCard = false }: { diff: FileDiff; defaultOpen?: boolean; /** Buttons at the end of the file's title bar. */ actions?: React.ReactNode; /** Inside a card, which already draws the edge. */ inCard?: boolean }) {
   const [open, setOpen] = useState(defaultOpen)
   const cwd = useContext(DiffCwdContext)
   const dir = diff.path.slice(0, diff.path.length - basename(diff.path).length)
@@ -53,7 +53,7 @@ export function DiffFile({ diff, defaultOpen = true, actions }: { diff: FileDiff
   const canOpen = !!cwd && diff.status !== 'deleted' && isMarkdownName(diff.path)
   const openIt = () => void openFileInPane(`${cwd}${cwd?.includes('\\') ? '\\' : '/'}${diff.path}`)
   return (
-    <div className="overflow-hidden rounded-xl border border-edge bg-field">
+    <div className={cn('overflow-hidden bg-field', !inCard && 'rounded-xl border border-edge')}>
       <div className="flex items-center">
       <button
         type="button"
@@ -63,12 +63,12 @@ export function DiffFile({ diff, defaultOpen = true, actions }: { diff: FileDiff
       >
         <ChevronRight className={cn('h-4 w-4 shrink-0 text-ink-faint transition-transform', open && 'rotate-90')} />
         <FileIcon status={diff.status} path={diff.path} />
-        <span className="min-w-0 flex-1 truncate font-mono text-[12.5px]">
+        <span className="min-w-0 flex-1 truncate font-mono text-sm">
           <span className="text-ink-faint">{dir}</span>
           <span className="text-ink">{basename(diff.path)}</span>
         </span>
-        {diff.status === 'added' && <span className="rounded bg-success/15 px-1.5 text-[11px] text-success">new</span>}
-        <span className="shrink-0 font-mono text-[12px]">
+        {diff.status === 'added' && <span className="rounded bg-success/15 px-1.5 text-xs text-success">new</span>}
+        <span className="shrink-0 font-mono text-xs">
           <span className="text-success">+{diff.added}</span> <span className="text-danger">−{diff.removed}</span>
         </span>
       </button>
@@ -88,11 +88,11 @@ export function DiffFile({ diff, defaultOpen = true, actions }: { diff: FileDiff
   )
 }
 
-export function DiffList({ diffs, defaultOpen = true }: { diffs: FileDiff[]; defaultOpen?: boolean }) {
+export function DiffList({ diffs, defaultOpen = true, inCard = false }: { diffs: FileDiff[]; defaultOpen?: boolean; inCard?: boolean }) {
   return (
-    <div className="space-y-2">
+    <div className={inCard ? 'divide-y divide-edge/70' : 'space-y-2'}>
       {diffs.map((d) => (
-        <DiffFile key={d.path} diff={d} defaultOpen={defaultOpen} />
+        <DiffFile key={d.path} diff={d} defaultOpen={defaultOpen} inCard={inCard} />
       ))}
     </div>
   )

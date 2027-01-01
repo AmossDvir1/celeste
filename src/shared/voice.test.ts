@@ -1,5 +1,20 @@
 import { describe, expect, it } from 'vitest'
-import { fullNames, onTabs, withOwners, chosen, decided, saysYes, describeVoice, findAgain, inCountingOrder, sameScreen, withoutDoubles, asksFirst, matchName, meansStop, namesForModel, talkKeysName, VOICE_LIMITS, VOICE_TEXT, withoutThinking, type VoiceThing, asksByName, freePoint, looksForSomething, voiceKeys, wordsToShow, worthHearing } from './voice'
+import { asksForAll, wantsToKnow } from './voice'
+
+describe('what needs all of a list', () => {
+  it('is a summary, a week, how many and the most, in both languages', () => {
+    for (const s of ['Sum up my mail', 'give me a summary', 'what were the important ones this week', 'how many runs', 'my fastest run', 'compare them', 'תן לי סיכום', 'המיילים החשובים של השבוע', 'כמה ריצות עשיתי', 'מה הכי מהר', 'תעבור על המיילים שלי', 'תסכמי את הצ׳אט'])
+      expect(asksForAll(s), s).toBe(true)
+  })
+  it('a question or a summary is to know something, and an order is not', () => {
+    for (const s of ['how many runs', 'sum up my mail', 'which was the fastest', 'תן לי סיכום', 'מה היה חשוב השבוע', 'כמה ריצות עשיתי', 'תסכמי את הצ׳אט']) expect(wantsToKnow(s), s).toBe(true)
+    for (const s of ['close all tabs', 'turn off all alarms', 'תסגור את כל החלונות', 'תכבה את כל ההתראות']) expect(wantsToKnow(s), s).toBe(false)
+  })
+  it('and not what a single place answers', () => {
+    for (const s of ['is there a mail from Dana', 'open the settings', 'what does it say', 'מה כתוב בו', 'תפתח את המייל', 'מתי הפגישה', 'הכלב של נועה', 'what is the latest mail', 'read the most recent one', 'how much was it', 'כמה זה עלה', 'מה המייל הכי חדש']) expect(asksForAll(s), s).toBe(false)
+  })
+})
+import { meantField, searchOf, wantsBrowser, passesOn, staysOn, promises, bareName, denies, givesUp, mayDeny, mayGiveUp, narrows, searches, fullNames, onTabs, withOwners, chosen, decided, saysYes, describeVoice, findAgain, inCountingOrder, sameScreen, withoutDoubles, asksFirst, matchName, meansStop, namesForModel, talkKeysName, VOICE_LIMITS, VOICE_TEXT, withoutThinking, type VoiceThing, asksByName, freePoint, looksForSomething, voiceKeys, wordsToShow, worthHearing } from './voice'
 
 const things = (...names: (string | [name: string, on: boolean])[]): VoiceThing[] => names.map((n, i) => (typeof n === 'string' ? { id: i + 1, name: n } : { id: i + 1, name: n[0], on: n[1] }))
 /** The id that is meant, or why there is none. */
@@ -151,6 +166,10 @@ describe('what is asked about first', () => {
   it.each(['OK', 'Yes', 'Yes to all', 'Continue'])('asks before “%s” in a dialog only', (name) => {
     expect([asksFirst(name, false), asksFirst(name, true)]).toEqual([false, true])
   })
+  it('a tab is asked about only when its name begins with such a word', () => {
+    for (const name of ['How you pay', 'Who can call']) expect([name, asksFirst(name, false), asksFirst(name, false, true)]).toEqual([name, true, false])
+    for (const name of ['Pay now', 'Call mum']) expect([name, asksFirst(name, false, true)]).toEqual([name, true])
+  })
   it('asks when a very long name begins with such a word', () => {
     expect(asksFirst(`Delete ${'x'.repeat(300)}`, false)).toBe(true)
   })
@@ -172,6 +191,7 @@ describe('what the person reads', () => {
       const [quick, job] = [VOICE_TEXT.quickConsent(null, how), VOICE_TEXT.jobConsent('Anthropic', true, how)]
       expect(quick).toContain('names of everything that can be clicked')
       expect(quick).toContain('No picture is sent')
+      for (const text of [quick, VOICE_TEXT.jobConsent('Anthropic', true, how)]) if (text.includes('names of everything')) expect(text).toContain('what is in a search field')
       expect(job).toContain('Anthropic gets pictures of your main screen')
       for (const text of [quick, job]) {
         expect(text.includes('Whenever somebody speaks near the microphone')).toBe(how === 'free')
@@ -180,6 +200,15 @@ describe('what the person reads', () => {
       }
       expect(job.includes('Google')).toBe(how !== 'write')
     }
+  })
+  it('knows when it only says what it is about to do', () => {
+    const only = ['Let me check the battery.', 'Okay, let me look at that for you.', 'I’ll open the settings.', "I'm going to search for it now", 'One moment.', 'Sure, just a second…', 'Checking the battery status.', 'Your wish is clear. Let me find it.', 'רגע, אני בודקת.', 'אני בודק את הסוללה', 'טוב, אני פותחת את ההגדרות.', 'שנייה', 'אבדוק את זה עכשיו']
+    expect(only.filter((s) => !promises(s))).toEqual([])
+    const told = ['The battery is at 80 percent.', 'Done', '', 'Let me check. The battery is at 80 percent.', 'Should I open it?', 'Let me know if you need more.', 'I’ll be here if you need me.', 'It is charging, one hour left.', 'You have no mail from today.', 'הסוללה על 80 אחוז.', 'לבדוק גם את האחסון?', 'אין הודעות חדשות', 'Second place went to Dana.']
+    expect(told.filter((s) => promises(s))).toEqual([])
+    // After something was done, that is how it says what it did.
+    for (const s of ['Playing Yesterday by The Beatles.', 'Opening Settings.', 'פותחת את ההגדרות']) expect([promises(s), promises(s, true)]).toEqual([true, false])
+    expect(promises('Let me check the next page.', true)).toBe(true)
   })
   it('its voice is worth hearing only when it says more than “Done”', () => {
     expect(['', 'Do', 'Done', 'All do', 'All done.', 'Fin', 'OK'].filter(worthHearing)).toEqual([])
@@ -285,6 +314,29 @@ describe('reaching something without naming a button', () => {
   it('Enter in a search field needs no question, and in any other field it does', () => {
     for (const f of ['Search', 'What do you want to play?', 'Address and search bar', 'Find in page']) expect(looksForSomething(f)).toBe(true)
     for (const f of ['Message Dana', 'Text field', 'Name', 'Search or send a message', 'Comment']) expect(looksForSomething(f)).toBe(false)
+    for (const f of ['חיפוש', 'חיפוש בדואר', 'Suche', 'Buscar en el correo', 'Rechercher dans Mail', 'Поиск', '検索']) expect(looksForSomething(f)).toBe(true)
+    for (const f of ['Besuche', 'חיפוש או הודעה', 'Rechercher ou envoyer un message', 'הודעה', 'Buscar']) expect(looksForSomething(f)).toBe(f === 'Buscar')
+    expect(searches({ name: 'Leta', looks: true })).toBe(true)
+    expect(searches({ name: 'Send a message', looks: true })).toBe(false)
+  })
+
+  it('what is in a field that only shows what fits it is told, and it is found with and without that', () => {
+    for (const name of ['Search in mail', 'Filter', 'חיפוש']) expect(narrows({ name })).toBe(true)
+    for (const name of ['Address and search bar', 'Search or type URL', 'Search Google', 'Message', 'What do you want to play?']) expect(narrows({ name, looks: false })).toBe(false)
+    const list = [{ id: 1, name: 'Search in mail', field: true as const, has: 'a (b)  c' }, { id: 2, name: 'Send' }]
+    expect(namesForModel(list)).toEqual(['Search in mail (text field, “a b c” is in it)', 'Send'])
+    for (const name of ['Search in mail', 'search in mail (text field)', 'Search in mail (text field, “a b c” is in it)', 'Search in mail (text field, “other” is in it)']) expect(matchName(name, list)).toMatchObject({ ok: true, id: 1 })
+  })
+
+  it('only the name of a thing is looked for on a page', () => {
+    for (const name of ['Shuffle', 'turn on Shuffle', 'double-click Shuffle', 'Shuffle (switch, off)', 'Shuffle #2', 'Shuffle (of “Mail”)', 'Shuffle #2 (of “Mail”)']) expect(bareName(name)).toBe('Shuffle')
+  })
+
+  it('it says that there is none, in English or in Hebrew', () => {
+    for (const s of ['No, there is nothing.', 'You have no emails from today.', 'There are no messages from Dana.', 'You don’t have any mail from today.', 'There isn’t one.', 'Nothing came today.', 'It looks like there are no runs.', 'אין לך מיילים מהיום.', 'לא, אין כאן כלום.', 'לצערי אין הודעות.']) expect([s, denies(s)]).toEqual([s, true])
+    for (const s of ['Two: from Dana and from the library.', 'You have two mails from today.', 'The one on 14 May, not the longest.', 'Dana wrote that there is no milk.', 'No idea, which one do you mean?', 'Done', 'יש לך שני מיילים.']) expect([s, denies(s)]).toEqual([s, false])
+    expect(mayDeny('You have')).toBe(true)
+    expect(mayDeny('You have two mails from today')).toBe(false)
   })
   it('keys that only move around need no question, and keys that leave the window are not there', () => {
     expect(voiceKeys('Esc')).toEqual({ ok: true, keys: 'escape', name: 'Escape', asks: false })
@@ -374,5 +426,82 @@ describe('a row of a phone, which says more than its name', () => {
   })
   it('is found by its name, with or without that, and never by the rest alone', () => {
     expect(['Display', 'Display (Dark theme, font size)', 'display (dark theme)', 'turn on Bluetooth', 'Dana #2', 'Dana #2 (Can you send me the list?)', 'Dark theme', 'Dana'].map((w) => meant(w, rows))).toEqual([1, 1, 1, 2, 4, 4, 'missing', 'several'])
+  })
+})
+
+describe('giving up', () => {
+  it.each(['I can’t see your runs here.', 'Sorry, I cannot do that.', "I'm unable to read that.", 'Unfortunately, I am not able to compare them.', 'I couldn’t find your fastest run.', 'I don’t have access to that.', 'לצערי אני לא יכול לראות את זה', 'לא מצאתי את הריצה'])('“%s” is', (words) => {
+    expect(givesUp(words)).toBe(true)
+    expect(mayGiveUp(words)).toBe(true)
+  })
+
+  it.each(['Done', 'Your fastest run was on 14 May, 24:10.', 'Dana wrote that she can’t come.', 'Dana says: “I can’t come”.', 'I can’t find Dana. Do you mean Daniela?', 'I opened the history.', 'Spotify is open.', 'הריצה הכי מהירה הייתה ב-14 במאי'])('“%s” is not', (words) => {
+    expect(givesUp(words)).toBe(false)
+  })
+
+  it('its voice waits only for as long as the first words leave that open', () => {
+    expect(['I', 'I can', 'Sorry, I', 'Unfortunately'].every(mayGiveUp)).toBe(true)
+    expect(['It', 'Your', 'I have put on Blue', 'In May'].some(mayGiveUp)).toBe(false)
+  })
+})
+
+describe('what it says it passes on', () => {
+  it('is found in both languages, and what is done already counts only when they did not ask about it', () => {
+    for (const s of ['It will be passed to the assistant.', 'I’ll pass that on.', 'I’ll let the assistant know.', 'Okay, I’m passing it on to the assistant.', 'I will ask the assistant to do that.', 'ההוראה הזו תועבר לעוזר, כי הוא מטפל בזה.', 'אני מעביר את זה לעוזר.', 'אעביר את זה הלאה.']) expect(passesOn(s, false), s).toBe(true)
+    for (const s of ['I’ve passed it on.', 'The assistant was told.', 'העברתי את זה לעוזר.']) expect([passesOn(s), passesOn(s, false)], s).toEqual([true, false])
+    for (const s of ['Dana will send it on Monday.', 'The package will be sent on Tuesday.', 'It is on.', 'Should I pass that on to the assistant?', 'דנה אמרה לו שהיא באה.']) expect(passesOn(s), s).toBe(false)
+  })
+
+  it('and that it goes on with something', () => {
+    for (const s of ['I’m continuing to check.', 'I’ll let you know when it’s done.', 'אין בעיה, אני ממשיך לבדוק.', 'אני מוודא שכל הפרטים נכונים.']) expect(staysOn(s), s).toBe(true)
+    for (const s of ['It is still on.', 'The battery is at 80 percent.', 'Shall I keep looking?', 'הסוללה על 80 אחוז.']) expect(staysOn(s), s).toBe(false)
+  })
+})
+
+describe('looking something up, or seeing it in the browser', () => {
+  it('only with a word about that it is for the browser', () => {
+    for (const s of ['Open the forecast', 'show me that on the site', 'search it in Chrome', 'תפתח את האתר של המוזיאון', 'תראה לי את זה בדפדפן']) expect(wantsBrowser(s), s).toBe(true)
+    for (const s of ['When does the museum open', 'Google how tall Everest is', 'What is the weather', 'תחפש בגוגל מתי המוזיאון נפתח', 'מה מזג האוויר']) expect(wantsBrowser(s), s).toBe(false)
+  })
+  it('the address of a search page tells what is looked for', () => {
+    expect(searchOf('google.com/search?q=weather+haifa')).toBe('weather haifa')
+    expect(searchOf('https://www.google.co.il/search?q=a%20b&hl=he')).toBe('a b')
+    expect(searchOf('duckduckgo.com/?q=x')).toBe('x')
+    for (const s of ['google.com', 'maps.google.com/?q=haifa', 'google.com/maps?q=haifa', 'google.com/search?q=cats&tbm=isch', 'youtube.com/results?search_query=x', 'not an address']) expect(searchOf(s), s).toBe('')
+  })
+})
+
+describe('a name that is written a little differently', () => {
+  const thing = (name: string, over: object = {}) => ({ id: name.length * 100 + name.charCodeAt(0), name, x: 0, y: 0, ...over })
+  it('is the same when only what divides it is different, and only one can be meant', () => {
+    const is = (wanted: string, ...names: string[]) => {
+      const r = matchName(wanted, names.map((n) => thing(n)))
+      return r.ok ? r.name : null
+    }
+    expect(is('Name,number,@username', 'Name, number, @username', 'Cancel')).toBe('Name, number, @username')
+    expect(is('Sign in', 'Sign-in')).toBe('Sign-in')
+    expect(is('Email', 'E-mail')).toBe('E-mail')
+    expect(is('Dont save', 'Save', 'Don’t save')).toBe('Don’t save')
+    expect(is('דוא"ל', 'דוא״ל')).toBe('דוא״ל')
+    expect(is('Volume +', 'Volume -')).toBe(null)
+    expect(is('Zoom 15', 'Zoom 1.5')).toBe(null)
+    expect(is('Page 12', 'Page 1 2')).toBe(null)
+    expect(is('C.', 'C')).toBe(null)
+    expect(is('Save', 'Save as')).toBe(null)
+    expect(is('Sign in', 'Sign-in', 'Sign/in')).toBe(null)
+  })
+  it('a field: by its words, or as the only one, but a search never goes where a message does', () => {
+    const f = (name: string, over: object = {}) => thing(name, { field: true, ...over })
+    const is = (wanted: string, only: boolean, ...things: ReturnType<typeof f>[]) => meantField(wanted, things, only)?.name
+    expect(is('Message', false, f('Type a message'), f('Search'))).toBe('Type a message')
+    expect(is('Message box', false, f('Message Dana'), f('Message Noa'))).toBeUndefined()
+    expect(is('City', false, f('Name'))).toBeUndefined()
+    expect(is('City', true, f('Name'))).toBe('Name')
+    expect(is('City', true, f('Name', { has: 'Dana' }))).toBeUndefined()
+    expect(is('City', true, f('Name'), f('Street'))).toBeUndefined()
+    expect(is('Comment', true, f('Address and search bar'))).toBeUndefined()
+    expect(is('Search', true, f('Type a message'))).toBeUndefined()
+    expect(is('Search contacts', false, f('Search'), f('Note'))).toBe('Search')
+    expect(is('Text field', false, f('Name'))).toBeUndefined()
   })
 })

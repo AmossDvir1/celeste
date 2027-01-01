@@ -23,7 +23,7 @@ export function CanvasPanel() {
       {key && (
         <Suspense
           fallback={
-            <p role="status" className="flex items-center gap-2 p-4 text-[13px] text-ink-muted">
+            <p role="status" className="flex items-center gap-2 p-4 text-sm text-ink-muted">
               <Spinner className="h-3.5 w-3.5" /> Opening the canvas…
             </p>
           }

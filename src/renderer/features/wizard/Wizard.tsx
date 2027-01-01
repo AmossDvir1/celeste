@@ -51,9 +51,9 @@ export function Wizard() {
       >
         <div className="flex items-center gap-3">
           <Logo size={34} />
-          <span className="text-[20px] font-semibold">celeste</span>
+          <span className="text-xl font-semibold">celeste</span>
         </div>
-        <button type="button" onClick={finish} className="app-no-drag ml-auto rounded-md px-2 py-1 text-[13px] text-ink-muted hover:text-ink">
+        <button type="button" onClick={finish} className="app-no-drag ml-auto rounded-md px-2 py-1 text-sm text-ink-muted hover:text-ink">
           Skip setup
         </button>
       </div>
@@ -74,22 +74,22 @@ export function Wizard() {
           <div key={step} className="animate-fade-up">
             {step === 0 && (
               <>
-                <h1 ref={heading} tabIndex={-1} className="text-[40px] leading-tight font-bold outline-none">
+                <h1 ref={heading} tabIndex={-1} className="text-3xl leading-tight font-bold outline-none">
                   Welcome to Celeste
                 </h1>
-                <p className="mt-3 text-[20px] font-light text-ink-soft">One place for your AI assistants. This takes about a minute.</p>
+                <p className="mt-3 text-xl font-light text-ink-soft">One place for your AI assistants. This takes about a minute.</p>
                 <Field label="What should we call you?" className="mt-9">
-                  {(id) => <TextInput id={id} autoFocus value={name} onChange={(e) => setName(e.target.value)} onKeyDown={(e) => e.key === 'Enter' && setStep(1)} className="h-12 text-[16px]" />}
+                  {(id) => <TextInput id={id} autoFocus value={name} onChange={(e) => setName(e.target.value)} onKeyDown={(e) => e.key === 'Enter' && setStep(1)} className="h-12 text-lg" />}
                 </Field>
               </>
             )}
 
             {step === 1 && (
               <>
-                <h1 ref={heading} tabIndex={-1} className="text-[34px] leading-tight font-bold outline-none">
+                <h1 ref={heading} tabIndex={-1} className="text-2xl leading-tight font-bold outline-none">
                   Pick a look
                 </h1>
-                <p className="mt-2 text-[17px] text-ink-muted">It changes right now, so you can see it.</p>
+                <p className="mt-2 text-lg text-ink-muted">It changes right now, so you can see it.</p>
                 <div className="mt-8">
                   <ThemeTiles value={settings.theme} onChange={(theme) => settings.set({ theme })} />
                 </div>
@@ -98,10 +98,10 @@ export function Wizard() {
 
             {step === 2 && (
               <>
-                <h1 ref={heading} tabIndex={-1} className="text-[34px] leading-tight font-bold outline-none">
+                <h1 ref={heading} tabIndex={-1} className="text-2xl leading-tight font-bold outline-none">
                   Connect an AI vendor
                 </h1>
-                <p className="mt-2 text-[17px] text-ink-muted">One is enough. You can add more later in Settings.</p>
+                <p className="mt-2 text-lg text-ink-muted">One is enough. You can add more later in Settings.</p>
                 <div className="mt-6 space-y-3">
                   {VENDOR_ORDER.map((id) => (
                     <VendorCard key={id} id={id} compact />
@@ -112,18 +112,18 @@ export function Wizard() {
 
             {step === 3 && (
               <>
-                <h1 ref={heading} tabIndex={-1} className="text-[34px] leading-tight font-bold outline-none">
+                <h1 ref={heading} tabIndex={-1} className="text-2xl leading-tight font-bold outline-none">
                   How should it work?
                 </h1>
-                <p className="mt-2 text-[17px] text-ink-muted">Sensible starting points. Every chat can change them.</p>
+                <p className="mt-2 text-lg text-ink-muted">Sensible starting points. Every chat can change them.</p>
                 <div className="mt-7 space-y-6">
                   <Field label="Default model">
                     {(id) => <ModelSelect id={id} value={settings.defaults.model} onChange={(m) => settings.setDefaults({ model: m })} />}
                   </Field>
                   <div className="space-y-2">
-                    <div className="text-[13px] text-ink-muted">When the agent wants to act</div>
+                    <div className="text-sm text-ink-muted">When the agent wants to act</div>
                     <ApprovalCards value={settings.defaults.approval} onChange={(approval) => settings.setDefaults({ approval })} />
-                    <p className="text-[12.5px] leading-relaxed text-ink-faint">
+                    <p className="text-sm leading-relaxed text-ink-faint">
                       With auto-approve, the agent edits files and runs commands as you, without asking. You can switch to asking first from the box where you type.
                     </p>
                   </div>
@@ -133,7 +133,7 @@ export function Wizard() {
 
             {step === 4 && (
               <>
-                <h1 ref={heading} tabIndex={-1} className="text-[40px] leading-tight font-bold outline-none">
+                <h1 ref={heading} tabIndex={-1} className="text-3xl leading-tight font-bold outline-none">
                   You’re all set, <span className="bg-gradient-to-r from-[#f45f9d] via-[#c06ae0] to-[#8f8aff] bg-clip-text text-transparent">{name.trim() || 'there'}.</span>
                 </h1>
                 <ul className="mt-8 divide-y divide-edge/70 rounded-xl border border-edge bg-field/40">
@@ -169,7 +169,7 @@ export function Wizard() {
                       ['Approval', settings.defaults.approval === 'auto' ? 'Auto-approve' : settings.defaults.approval === 'edits' ? 'Approve edits' : 'Ask first']
                     ] as [string, ReactNode][]
                   ).map(([k, v]) => (
-                    <li key={k} className="flex items-center justify-between px-4 py-3 text-[14px]">
+                    <li key={k} className="flex items-center justify-between px-4 py-3 text-base">
                       <span className="text-ink-muted">{k}</span>
                       <span className="flex items-center gap-2 text-ink">
                         <Check className="h-4 w-4 text-success" /> {v}

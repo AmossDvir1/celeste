@@ -65,7 +65,7 @@ export function SplitButton({ children, onClick, options, variant = 'soft', size
               {o.icon && <span className="mt-0.5 shrink-0 text-ink-muted">{o.icon}</span>}
               <span className="flex min-w-0 flex-col">
                 <span>{o.label}</span>
-                {o.description && <span className="text-[11.5px] leading-snug text-ink-faint">{o.description}</span>}
+                {o.description && <span className="text-xs leading-snug text-ink-faint">{o.description}</span>}
               </span>
             </Menu.Item>
           ))}

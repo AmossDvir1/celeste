@@ -36,13 +36,10 @@ export function McpSettings() {
 
   return (
     <div className="space-y-4">
-      <p className="text-[13px] leading-relaxed text-ink-muted">
-        These tools are given to every chat that starts after you add them, whichever vendor runs it. Whether the assistant asks before using one follows the chat’s approval setting, like any other tool.
-      </p>
       {servers.length === 0 ? (
         <div className="rounded-xl border border-dashed border-edge-strong p-8 text-center">
-          <div className="text-[15px] text-ink">No tools added</div>
-          <p className="mx-auto mt-1 max-w-sm text-[13px] text-ink-muted">Add a program or a web address that speaks MCP, or paste the configuration a tool’s page gives you.</p>
+          <div className="text-lg text-ink">No tools added</div>
+          <p className="mx-auto mt-1 max-w-sm text-sm text-ink-muted">Add a program or a web address that speaks MCP, or paste the configuration a tool’s page gives you.</p>
         </div>
       ) : (
         <ul className="space-y-3">
@@ -79,7 +76,7 @@ function ServerCard({ server }: { server: McpServerView }) {
         <Icon className="h-[18px] w-[18px] shrink-0 text-ink-muted" aria-hidden />
         <div className="min-w-0 flex-1 leading-tight">
           <div className="flex items-center gap-2">
-            <span className="truncate text-[14px] font-medium text-ink">{server.name}</span>
+            <span className="truncate text-base font-medium text-ink">{server.name}</span>
             <McpStatusBadge status={server.status} enabled={server.enabled} />
           </div>
           <div className="mt-1 truncate font-mono text-xs text-ink-muted" title={summary(server)}>
@@ -89,7 +86,7 @@ function ServerCard({ server }: { server: McpServerView }) {
         <Switch label={`${server.name} on`} checked={server.enabled} onCheckedChange={(v) => void setEnabled(server.id, v)} />
       </div>
 
-      {server.status.state === 'failed' && server.enabled && <p className="selectable mt-3 text-[13px] leading-relaxed break-words text-warning">{server.status.message}</p>}
+      {server.status.state === 'failed' && server.enabled && <p className="selectable mt-3 text-sm leading-relaxed break-words text-warning">{server.status.message}</p>}
 
       {tools.length > 0 && (
         <div className="mt-3">
@@ -99,7 +96,7 @@ function ServerCard({ server }: { server: McpServerView }) {
           {open && (
             <ul className="mt-2 space-y-1.5">
               {tools.map((t) => (
-                <li key={t.name} className="text-[13px] leading-snug">
+                <li key={t.name} className="text-sm leading-snug">
                   <span className="font-mono text-ink">{t.name}</span>
                   {t.description && <span className="text-ink-muted"> · {t.description.length > 140 ? `${t.description.slice(0, 140)}…` : t.description}</span>}
                 </li>

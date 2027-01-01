@@ -1,3 +1,4 @@
+import { clockText, dayText, timeText } from './when'
 import type { PlannedAction } from './workflow'
 
 /*
@@ -285,22 +286,19 @@ const DAY_NAMES = ['Sunday', 'Monday', 'Tuesday', 'Wednesday', 'Thursday', 'Frid
 const ordinal = (n: number): string => `${n}${n % 100 >= 11 && n % 100 <= 13 ? 'th' : ({ 1: 'st', 2: 'nd', 3: 'rd' } as Record<number, string>)[n % 10] ?? 'th'}`
 const list = (items: string[]): string => (items.length <= 1 ? (items[0] ?? '') : `${items.slice(0, -1).join(', ')} and ${items[items.length - 1]}`)
 
-/** "Daily at 09:00", "Every Monday and Friday at 18:30": what the schedule says in words. */
-export function describeSpec(spec: ScheduleSpec, timezone?: string): string {
+/** "Daily at 09:00", "Every Monday and Friday at 18:30": what the schedule says in words. A screen passes the computer's clock (`twelveHours`); the assistant reads 24 hours. */
+export function describeSpec(spec: ScheduleSpec, timezone?: string, h12 = false): string {
+  const time = 'time' in spec ? clockText(spec.time, h12) : ''
   switch (spec.kind) {
-    case 'once': {
-      const zone = timezone ? { timeZone: timezone } : {}
-      const day = new Date(spec.at).toLocaleDateString('en-GB', { ...zone, weekday: 'short', day: 'numeric', month: 'short', year: 'numeric' }).replace(',', '')
-      const time = new Date(spec.at).toLocaleTimeString('en-GB', { ...zone, hour: '2-digit', minute: '2-digit', hourCycle: 'h23' })
-      return `Once, ${day} at ${time}`
-    }
+    case 'once':
+      return `Once, ${dayText(spec.at, undefined, { timeZone: timezone })}, ${timeText(spec.at, { h12, timeZone: timezone })}`
     case 'every':
       return spec.minutes % 60 === 0 && spec.minutes >= 60 ? `Every ${spec.minutes === 60 ? 'hour' : `${spec.minutes / 60} hours`}` : `Every ${spec.minutes} minutes`
     case 'daily':
-      return spec.weekdaysOnly ? `Weekdays at ${spec.time}` : `Daily at ${spec.time}`
+      return spec.weekdaysOnly ? `Weekdays at ${time}` : `Daily at ${time}`
     case 'weekly':
-      return `Every ${list([...spec.days].sort((a, b) => a - b).map((d) => DAY_NAMES[d] as string))} at ${spec.time}`
+      return `Every ${list([...spec.days].sort((a, b) => a - b).map((d) => DAY_NAMES[d] as string))} at ${time}`
     case 'monthly':
-      return spec.day >= 31 ? `Monthly, on the last day, at ${spec.time}` : `Monthly, on the ${ordinal(spec.day)}, at ${spec.time}`
+      return spec.day >= 31 ? `Monthly, on the last day, at ${time}` : `Monthly, on the ${ordinal(spec.day)}, at ${time}`
   }
 }

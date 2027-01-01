@@ -63,7 +63,7 @@ export function DrawingBlock({ source }: { source: string }) {
         <div className="h-24 animate-pulse rounded-lg bg-raised/60" aria-hidden />
       )}
       <figcaption className="mt-2 flex flex-wrap items-center justify-between gap-2">
-        <span className="min-w-0 text-[12.5px] text-ink-muted">{summary}</span>
+        <span className="min-w-0 text-sm text-ink-muted">{summary}</span>
         {drawn && 'url' in drawn && (
           <span className="flex shrink-0 gap-1.5">
             <Button variant="ghost" size="sm" onClick={() => setLarge(true)} aria-label="Expand the drawing">

@@ -364,6 +364,26 @@ try {
     check('Google got all of it, and it is a sound', sound.length > 0.9 * 32_000 && sound.length < 8 * 32_000 && loud > 2_000, [sound.length / 32_000, loud])
     check('the microphone is open only while it is held', same(await mics(), [true, true]), await mics())
 
+    // Their finger slides off the button before they let go, up or down.
+    for (const [name, way] of [['up', -80], ['down', 80]]) {
+      const n = voices().length
+      const b = await button.boundingBox()
+      const [x, y] = [b.x + b.width / 2, b.y + b.height / 2]
+      await phone.mouse.move(x, y)
+      await phone.mouse.down()
+      await until(held, 5_000)
+      await sleep(500)
+      if (way < 0) await shot(phone, 'slide-on')
+      await phone.mouse.move(x, y + way / 2, { steps: 4 })
+      const near = await button.innerText()
+      await phone.mouse.move(x, y + way, { steps: 4 })
+      check(`slid ${name}, it says that letting go cancels`, /Slide up or down to cancel/.test(near) && /Let go to cancel/.test(await button.innerText()), [near, await button.innerText()])
+      if (way < 0) await sleep(250), await shot(phone, 'slide-away')
+      await phone.mouse.up()
+      check('and then nothing was asked', (await until(async () => /Cancelled\. Nothing was done with it\./.test(await text(phone)))) && (await sleep(500), voices().length === n), [voices().length, n])
+    }
+    await clear()
+
     console.log('\n# Its voice, on the phone')
     await say('what is there')
     await until(loudly)

@@ -24,7 +24,7 @@ const timeName = (minutes: number) => (minutes >= DESKTOP_SLIDER.until ? 'Until 
 
 function Chip({ icon, children, ...rest }: { icon: ReactNode; children: ReactNode } & React.ComponentPropsWithRef<'button'>) {
   return (
-    <button type="button" {...rest} className="voice-chip flex h-9 max-w-[300px] min-w-0 items-center gap-2 rounded-full px-3.5 text-[13.5px] text-ink-soft">
+    <button type="button" {...rest} className="voice-chip flex h-9 max-w-[300px] min-w-0 items-center gap-2 rounded-full px-3.5 text-base text-ink-soft">
       {icon}
       <span className="truncate">{children}</span>
       <ChevronDown className="h-3.5 w-3.5 shrink-0 text-ink-faint" />
@@ -70,7 +70,7 @@ function WhereChip({ withPhones }: { withPhones: boolean }) {
               <span className="line-clamp-1 break-all">{o.kind === 'window' ? o.title : `All windows of ${o.app}`}</span>
             </Menu.RadioItem>
           ))}
-          {!options.length && <div className="px-2.5 py-1.5 text-[13px] text-ink-faint">{error || (windows ? 'No window is open.' : 'Looking for windows…')}</div>}
+          {!options.length && <div className="px-2.5 py-1.5 text-sm text-ink-faint">{error || (windows ? 'No window is open.' : 'Looking for windows…')}</div>}
           {theirs.length > 0 && <Menu.Label>Your phone instead</Menu.Label>}
           {theirs.map((p) => (
             <Menu.RadioItem key={keyOf(p)} value={keyOf(p)} description="It asks you there first. Then tell it here what to do.">
@@ -145,7 +145,7 @@ export function TalkChip() {
           <Menu.Item onSelect={() => openSettings('vendors')} className="items-start">
             <span className="flex flex-col">
               <span>Connect Gemini to talk…</span>
-              <span className="text-[11.5px] leading-snug text-ink-faint">It hears you and answers. For that it needs a key from Google AI Studio, which can be free.</span>
+              <span className="text-xs leading-snug text-ink-faint">It hears you and answers. For that it needs a key from Google AI Studio, which can be free.</span>
             </span>
           </Menu.Item>
         )}
@@ -246,7 +246,7 @@ function Field({ text, onText, label, placeholder, most, ready, button, onGo, fi
             e.preventDefault()
             if (ready) onGo()
           }}
-          className={cn('selectable my-[9px] block min-h-[26px] flex-1 resize-none bg-transparent text-[16px] leading-[26px] text-ink outline-none placeholder:text-ink-faint', files.none && 'pl-3.5')}
+          className={cn('selectable my-[9px] block min-h-[26px] flex-1 resize-none bg-transparent text-lg leading-[26px] text-ink outline-none placeholder:text-ink-faint', files.none && 'pl-3.5')}
         />
         <button
           type="button"
@@ -260,7 +260,7 @@ function Field({ text, onText, label, placeholder, most, ready, button, onGo, fi
         </button>
       </div>
       {files.notice && (
-        <p role="status" className="px-4 pb-2 text-[12.5px] text-warning">
+        <p role="status" className="px-4 pb-2 text-sm text-warning">
           {files.notice}
         </p>
       )}
@@ -287,7 +287,7 @@ export function SayMore({ files }: { files: VoiceFiles }) {
         <TalkChip />
       </div>
       {error && (
-        <p role="alert" className="mt-3 text-center text-[13px] text-danger">
+        <p role="alert" className="mt-3 text-center text-sm text-danger">
           {error}
         </p>
       )}
@@ -298,9 +298,9 @@ export function SayMore({ files }: { files: VoiceFiles }) {
 /** A line with one button, for what has to be so before anything can begin. */
 function Needs({ text, button, onPress }: { text: string; button: string; onPress: () => void }) {
   return (
-    <div role="status" className="flex items-center gap-3 rounded-2xl bg-accent-soft px-4 py-3 text-[14px] text-accent-text">
+    <div role="status" className="flex items-center gap-3 rounded-2xl bg-accent-soft px-4 py-3 text-base text-accent-text">
       <span className="flex-1">{text}</span>
-      <button type="button" onClick={onPress} className="shrink-0 rounded-full bg-accent-fill px-4 py-2 text-[13.5px] font-medium text-accent-ink hover:brightness-110">
+      <button type="button" onClick={onPress} className="shrink-0 rounded-full bg-accent-fill px-4 py-2 text-base font-medium text-accent-ink hover:brightness-110">
         {button}
       </button>
     </div>
@@ -414,23 +414,23 @@ export function VoicePanel({ sessionId, onStarted, onTyping, files: given }: { s
       </div>
 
       {phone && starting && (
-        <p role="status" className="mt-3 flex items-center gap-2 text-[13.5px] text-accent-text">
+        <p role="status" className="mt-3 flex items-center gap-2 text-base text-accent-text">
           <Smartphone className="h-4 w-4 shrink-0" /> {VOICE_TEXT.phoneAsks(phone.name)}
           <button type="button" onClick={stop} className="rounded-full px-2 py-0.5 text-ink-muted underline-offset-2 hover:underline">
             Cancel
           </button>
         </p>
       )}
-      {busy && <p className="mt-3 text-center text-[13px] text-ink-muted">I am still busy with something else. Stop that first, or tell me on my bar what to change.</p>}
-      {blind && <p className="mt-3 text-center text-[13px] text-warning">{model?.label} cannot see pictures, so it could not see your screen. Choose another model.</p>}
+      {busy && <p className="mt-3 text-center text-sm text-ink-muted">I am still busy with something else. Stop that first, or tell me on my bar what to change.</p>}
+      {blind && <p className="mt-3 text-center text-sm text-warning">{model?.label} cannot see pictures, so it could not see your screen. Choose another model.</p>}
       {error && (
-        <p role="alert" className="mt-3 max-w-[560px] text-center text-[13px] text-danger">
+        <p role="alert" className="mt-3 max-w-[560px] text-center text-sm text-danger">
           {error}
         </p>
       )}
-      {phone && <p className="mt-3 max-w-[560px] text-center text-[12.5px] leading-relaxed text-balance text-ink-muted">{VOICE_TEXT.phoneConsent(how)}</p>}
+      {phone && <p className="mt-3 max-w-[560px] text-center text-sm leading-relaxed text-balance text-ink-muted">{VOICE_TEXT.phoneConsent(how)}</p>}
       {model && !blind && !phone && (
-        <p className="mt-3 max-w-[560px] text-center text-[12.5px] leading-relaxed text-balance text-ink-muted">
+        <p className="mt-3 max-w-[560px] text-center text-sm leading-relaxed text-balance text-ink-muted">
           {quick ? VOICE_TEXT.quickConsent(model.images === false ? null : (helperName ?? null), how) : both ? VOICE_TEXT.bothConsent(VENDORS[model.vendor].name, where.kind === 'screen', how) : VOICE_TEXT.jobConsent(VENDORS[model.vendor].name, where.kind === 'screen', how)}
         </p>
       )}

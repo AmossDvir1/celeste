@@ -311,11 +311,8 @@ export function ProjectFiles({ sessionId, picked, onChange, onClose }: { session
       <div className="scrim" onClick={close} />
       <div className="sheet tall" role="dialog" aria-label="Project files">
         <div className="handle" />
-        <div className="overline" style={{ fontSize: 10 }}>
-          Project files
-        </div>
-        <h1 className="h-l" style={{ fontSize: 20, margin: '2px 0 4px' }}>
-          Add to your message
+        <h1 className="h-l" style={{ fontSize: 'var(--fs-xl)', margin: '2px 0 4px' }}>
+          Add project files
         </h1>
         {dir && (
           <button className="mgroup pathbar" onClick={up}>

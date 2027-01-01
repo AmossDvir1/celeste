@@ -7,6 +7,7 @@ import android.content.pm.PackageManager;
 import android.content.pm.ResolveInfo;
 import android.graphics.Rect;
 import android.os.Build;
+import android.os.Bundle;
 import android.util.DisplayMetrics;
 import android.view.Display;
 import android.view.accessibility.AccessibilityNodeInfo;
@@ -17,15 +18,19 @@ import org.json.JSONException;
 import org.json.JSONObject;
 
 import java.util.ArrayList;
+import java.util.Collections;
 import java.util.List;
+import java.util.Map;
+import java.util.concurrent.ConcurrentHashMap;
 
 /**
  * What can be tapped or written in on the screen now, by name, for a person who controls this phone with their voice
  * (docs/plans/VOICE_CONTROL_PLAN.md, 7.2; the shape is PhoneScreen in src/shared/phone-hands.ts). Names only: what is written in a
- * field is not told, only that something is, and a password field is left out altogether.
+ * field is not told, only that something is, and a password field is left out altogether. Only when something has to be looked up in an app, all of its
+ * text is read (Text, section 24), and never that of a password field either.
  */
 final class VoiceScreen {
-    private static final int MOST = 200, MOST_NODES = 4000, NAME = 160, MORE = 80;
+    private static final int MOST = 200, MOST_NODES = 4000, NAME = 160, MORE = 80, HAS = 60;
 
     static final class Thing {
         int id;
@@ -37,15 +42,22 @@ final class VoiceScreen {
         /** Null: it is neither a switch nor a tab. */
         Boolean on;
         boolean filled;
+        /** The beginning of what is in a field, and whether it is one to search with, as the app calls it for itself in whatever language it is shown. */
+        String has = "";
+        boolean looks;
         AccessibilityNodeInfo node;
     }
 
     final int w, h;
-    String pkg = "", app = "", shut;
+    String pkg = "", app = "", kind = "", shut;
+    /** An app is in front, and Android hides what is on its page. */
+    boolean hidden;
     boolean dialog;
     final List<Thing> things = new ArrayList<>();
     /** The same for two screens that show the same. */
     String sign = "";
+    /** The same for all that is written on it, also what cannot be tapped. */
+    int words;
     int gen;
 
     private final Rect keyboard = new Rect();
@@ -65,6 +77,7 @@ final class VoiceScreen {
         v.shut = shut(s, v.pkg);
         if (v.shut == null && root != null) {
             v.app = nameOf(s, v.pkg);
+            v.kind = kindOf(s, v.pkg);
             Rect all = new Rect();
             root.getBoundsInScreen(all);
             // A small window over the app: its OK is the yes to something.
@@ -72,8 +85,9 @@ final class VoiceScreen {
             v.findKeyboard(s);
             v.walk(root, 0);
         }
-        StringBuilder b = new StringBuilder(v.pkg).append('|').append(v.shut).append('|').append(v.dialog);
-        for (Thing t : v.things) b.append('\n').append(t.role).append('|').append(t.name).append('|').append(still(t.more)).append('|').append(t.on).append('|').append(t.filled).append('|').append(t.at.toShortString());
+        v.hidden = v.shut == null && root == null && s.hidden();
+        StringBuilder b = new StringBuilder(v.pkg).append('|').append(v.hidden ? s.frontWindow() : v.shut).append('|').append(v.dialog);
+        for (Thing t : v.things) b.append('\n').append(t.role).append('|').append(t.name).append('|').append(still(t.more)).append('|').append(t.on).append('|').append(t.filled).append('|').append(t.looks ? t.has : "").append('|').append(t.at.toShortString());
         v.sign = b.toString();
         return v;
     }
@@ -83,6 +97,26 @@ final class VoiceScreen {
         if (ctx.getSystemService(KeyguardManager.class).isKeyguardLocked()) return "locked";
         if (ctx.getPackageName().equals(pkg)) return "celeste";
         return PhoneControl.never(ctx, pkg) ? "never" : null;
+    }
+
+    private static final Map<String, String> KINDS = new ConcurrentHashMap<>();
+
+    /** Which kind of app it is, for what helps there (src/shared/voice-skills.ts), or "". Android knows it: whoever shows its settings or writes a mail. */
+    static String kindOf(Context ctx, String pkg) {
+        return KINDS.computeIfAbsent(pkg, (p) -> {
+            PackageManager pm = ctx.getPackageManager();
+            ResolveInfo settings = pm.resolveActivity(new Intent(android.provider.Settings.ACTION_SETTINGS), PackageManager.MATCH_DEFAULT_ONLY);
+            if (settings != null && settings.activityInfo != null && p.equals(settings.activityInfo.packageName)) return "settings";
+            for (Intent mail : new Intent[]{new Intent(Intent.ACTION_SENDTO, android.net.Uri.parse("mailto:")), new Intent(Intent.ACTION_MAIN).addCategory(Intent.CATEGORY_APP_EMAIL)}) {
+                if (!pm.queryIntentActivities(mail.setPackage(p), 0).isEmpty()) return "mail";
+            }
+            try {
+                if (Build.VERSION.SDK_INT >= 26 && pm.getApplicationInfo(p, 0).category == android.content.pm.ApplicationInfo.CATEGORY_AUDIO) return "music";
+            } catch (PackageManager.NameNotFoundException e) {
+                return "";
+            }
+            return pm.queryIntentActivities(new Intent(Intent.ACTION_MAIN).addCategory(Intent.CATEGORY_APP_MUSIC).setPackage(p), 0).isEmpty() ? "" : "music";
+        });
     }
 
     /** What the person calls it. */
@@ -105,11 +139,14 @@ final class VoiceScreen {
                     .put("x", t.at.left).put("y", t.at.top).put("w", t.at.width()).put("h", t.at.height());
             if (!t.more.isEmpty()) o.put("more", t.more);
             if (t.on != null) o.put("on", t.on.booleanValue());
-            if (t.filled) o.put("filled", true);
+            if (t.filled) o.put("filled", true).put("has", t.has);
+            if (t.looks) o.put("looks", true);
             all.put(o);
         }
         JSONObject o = new JSONObject().put("app", app).put("gen", gen).put("w", w).put("h", h).put("things", all);
         if (dialog) o.put("dialog", true);
+        if (!kind.isEmpty()) o.put("kind", kind);
+        if (hidden) o.put("hidden", true);
         if (shut != null) o.put("shut", shut);
         return o;
     }
@@ -145,6 +182,7 @@ final class VoiceScreen {
         if (!describe(t.node, now) || !now.name.equals(t.name) || !still(now.more).equals(still(t.more))) return false;
         t.node.getBoundsInScreen(t.at);
         t.filled = now.filled;
+        t.has = now.has;
         t.on = now.on;
         return !t.at.isEmpty();
     }
@@ -188,6 +226,7 @@ final class VoiceScreen {
 
     private void walk(AccessibilityNodeInfo n, int depth) {
         if (n == null || depth > 60 || things.size() >= MOST || ++nodes > MOST_NODES || !n.isVisibleToUser()) return;
+        if (!n.isPassword()) words = words * 31 + own(n).hashCode();
         if (acts(n) && n.isEnabled() && !n.isPassword()) add(n);
         for (int i = 0; i < n.getChildCount(); i++) walk(n.getChild(i), depth + 1);
     }
@@ -219,7 +258,11 @@ final class VoiceScreen {
         if (n.isEditable()) {
             t.role = "field";
             t.name = fieldName(n);
-            t.filled = !written(n).isEmpty();
+            String has = written(n);
+            t.filled = !has.isEmpty();
+            t.has = has.length() > HAS ? has.substring(0, HAS) : has;
+            String id = idWords(n).toLowerCase(java.util.Locale.ROOT);
+            t.looks = id.matches("(?s).*\\b(search|query|filter)\\b.*") && !id.matches("(?s).*\\b(url|address|omnibox|location)\\b.*");
             return true;
         }
         Inside in = new Inside();
@@ -245,6 +288,222 @@ final class VoiceScreen {
             t.on = check.isChecked();
         } else t.role = n.getCollectionItemInfo() != null ? "list item" : "button";
         return true;
+    }
+
+    /**
+     * Everything that is written in the app in front, row by row from top to bottom (PhoneLine in src/shared/phone-hands.ts): on the screen, and in a page
+     * that scrolls also what lies above and below. Android has much of that ready, and nothing has to move for it.
+     */
+    static final class Text {
+        private static final int MOST_LINES = 900, MOST_LETTERS = 1000, MOST_ALL = 40_000;
+        private static final long MOST_MS = 2_500;
+
+        static final class Row {
+            final StringBuilder t = new StringBuilder();
+            final Rect at = new Rect();
+            /** What it all belongs to, or 0: then what stands at the same height is one row. */
+            int of;
+            /** Where it can be scrolled, or null. */
+            Rect list;
+            /** The first thing in it that says something. */
+            AccessibilityNodeInfo node;
+
+            /** Below what can be seen of its list, or above it. */
+            boolean under() {
+                return list != null && at.top >= list.bottom;
+            }
+
+            boolean over() {
+                return list != null && at.bottom <= list.top;
+            }
+
+            /** How much there is in all that it is a part of: when the page gets longer at this end, one of those has more. */
+            int[] around() {
+                int[] all = new int[40];
+                AccessibilityNodeInfo p = node.getParent();
+                for (int i = 0; i < all.length && p != null; i++, p = p.getParent()) all[i] = p.refresh() ? p.getChildCount() : -1;
+                return all;
+            }
+        }
+
+        private final List<Row> rows = new ArrayList<>();
+        private final int h;
+        private int nodes, groups, letters;
+        private boolean light;
+        private final long until = android.os.SystemClock.uptimeMillis() + MOST_MS;
+        /** Something turns there: what is written comes in a moment. */
+        boolean loads;
+
+        private Text(int h) {
+            this.h = h;
+        }
+
+        static Text read(CelesteAccessibilityService s) {
+            return read(s, false);
+        }
+
+        /** `light`: only what is on the screen now. */
+        static Text read(CelesteAccessibilityService s, boolean light) {
+            DisplayMetrics m = new DisplayMetrics();
+            s.getSystemService(android.hardware.display.DisplayManager.class).getDisplay(Display.DEFAULT_DISPLAY).getRealMetrics(m);
+            Text t = new Text(m.heightPixels);
+            t.light = light;
+            Rect all = new Rect(0, 0, m.widthPixels, m.heightPixels);
+            AccessibilityNodeInfo front = s.front();
+            t.walk(front, 0, 0, "", null, new Rect(all));
+            // The window that counts as the one in front can be an empty one. Then it is in another window of that same app, and never in one of another app.
+            if (t.rows.isEmpty() && !light && front != null) for (AccessibilityNodeInfo r : s.behind()) {
+                if (r.equals(front) || !String.valueOf(r.getPackageName()).contentEquals(String.valueOf(front.getPackageName()))) continue;
+                t.walk(r, 0, 0, "", null, new Rect(all));
+                if (!t.rows.isEmpty()) break;
+            }
+            // A title stands before the list and a bar with tabs after it, however long the list is.
+            Rect list = null;
+            for (Row r : t.rows) if (r.list != null && (list == null || r.list.height() > list.height())) list = r.list;
+            Rect main = list;
+            Collections.sort(t.rows, (a, b) -> {
+                int p = part(a, main), q = part(b, main);
+                return p != q ? p - q : a.at.top != b.at.top ? Integer.compare(a.at.top, b.at.top) : Integer.compare(a.at.left, b.at.left);
+            });
+            return t;
+        }
+
+        private static int part(Row r, Rect list) {
+            return list == null || list.equals(r.list) ? 1 : r.at.centerY() < list.centerY() ? 0 : 2;
+        }
+
+        int size() {
+            return rows.size();
+        }
+
+        /** For the log: numbers only. */
+        String numbers() {
+            return rows.size() + " rows of " + nodes;
+        }
+
+        /** The last row that is out of sight that way, or null. */
+        Row end(boolean down) {
+            Row far = null;
+            for (Row r : rows) if (down ? r.under() && (far == null || r.at.top >= far.at.top) : r.over() && (far == null || r.at.top < far.at.top)) far = r;
+            return far;
+        }
+
+        /** A row out of sight that is called that, or null. */
+        Row named(String name) {
+            String want = squeezed(name);
+            Row begins = null;
+            for (Row r : rows) {
+                if (want.isEmpty() || (!r.under() && !r.over())) continue;
+                String all = squeezed(r.t.toString());
+                if (all.equals(want)) return r;
+                for (String part : r.t.toString().split(" · ")) if (squeezed(part).equals(want)) return r;
+                if (begins == null && all.startsWith(want + " ")) begins = r;
+            }
+            return begins;
+        }
+
+        private static String squeezed(String s) {
+            return s.toLowerCase(java.util.Locale.ROOT).replaceAll("[^\\p{L}\\p{N}]+", " ").trim();
+        }
+
+        /** What is written, wherever it stands. */
+        String words() {
+            StringBuilder b = new StringBuilder();
+            for (Row r : rows) b.append(r.t).append('\n');
+            return b.toString();
+        }
+
+        JSONArray json() throws JSONException {
+            JSONArray all = new JSONArray();
+            for (Row r : rows) all.put(new JSONObject().put("t", r.t.toString()).put("y", r.at.top));
+            return all;
+        }
+
+        /** Two screens that say the same at the same places. */
+        String sign() {
+            StringBuilder b = new StringBuilder();
+            for (Row r : rows) b.append(r.at.top).append('|').append(r.t).append('\n');
+            return b.toString();
+        }
+
+        /** `of`: the row that it is in. `told`: what was said of all of it already, by something around it. `list`: what can be seen of the page it is in. `part`: the part of the screen that is left for it. */
+        private void walk(AccessibilityNodeInfo n, int depth, int of, String told, Rect list, Rect part) {
+            if (n == null || depth > 60 || rows.size() >= MOST_LINES || letters > MOST_ALL || ++nodes > MOST_NODES || n.isPassword()) return;
+            if ((nodes & 63) == 0 && android.os.SystemClock.uptimeMillis() > until) return;
+            boolean seen = n.isVisibleToUser(), scrolls = seen && n.isScrollable() && updown(n);
+            Rect at = seen || (list != null && !light) ? place(n, list) : null;
+            // What is not to be seen for another reason than that the page is long, such as the next picture of a row of them.
+            if (at == null || (!seen && at.top < list.bottom && at.bottom > list.top)) return;
+            // What can be tapped as one, and an entry of a list, is one row. A card that fills half the screen holds many.
+            if ((acts(n) || n.getCollectionItemInfo() != null) && at.height() > 0 && at.height() < h / 4) of = ++groups;
+            CharSequence kind = n.getClassName();
+            if (seen && kind != null && kind.toString().endsWith("ProgressBar") && n.getRangeInfo() == null) loads = true;
+            String words;
+            if (n.isEditable()) {
+                String has = written(n), name = fieldName(n);
+                words = has.isEmpty() ? name : name + ": " + plain(has);
+            } else words = own(n);
+            if (n.isCheckable()) words = (words + (n.isChecked() ? " (on)" : " (off)")).trim();
+            // A web page is called what its tab is called, and that is no part of it.
+            if (!words.isEmpty() && !scrolls && at.height() > 0 && at.width() > 0 && !told.contains(words)) {
+                add(words, at, of, list, n);
+                told = told.isEmpty() ? words : told + "\n" + words;
+            }
+            // It can say how large all of it is, and what counts is what the screen has of it.
+            Rect rest = new Rect(part);
+            if (seen && !rest.intersect(at)) rest = part;
+            if (scrolls) list = rest;
+            int before = rows.size();
+            for (int i = 0; i < n.getChildCount(); i++) walk(n.getChild(i), depth + 1, of, told, list, rest);
+            // A site that has not come yet, and does not say so.
+            if (seen && rows.size() == before && kind != null && kind.toString().endsWith("WebView")) loads = true;
+        }
+
+        /** Whether it scrolls up and down: a row of pictures goes sideways, and what is not to be seen of it stays out. */
+        private static boolean updown(AccessibilityNodeInfo n) {
+            return VoiceHands.goes(n, true) != 0 || VoiceHands.goes(n, false) != 0;
+        }
+
+        /** Where all of it is, also when only a part or nothing of it can be seen. Null: beside the screen. */
+        private static Rect place(AccessibilityNodeInfo n, Rect list) {
+            Rect at = new Rect();
+            n.getBoundsInScreen(at);
+            if (list == null) return at;
+            // A web page says it by itself.
+            Bundle more = n.getExtras();
+            if (more.containsKey("AccessibilityNodeInfo.unclippedTop") && more.containsKey("AccessibilityNodeInfo.unclippedBottom")) {
+                at.top = more.getInt("AccessibilityNodeInfo.unclippedTop");
+                at.bottom = more.getInt("AccessibilityNodeInfo.unclippedBottom");
+                return at.width() > 0 ? at : null;
+            }
+            if (at.left >= at.right) return null;
+            // Android cuts it off where the list ends, so one of its two edges is the true one.
+            Rect all = new Rect();
+            n.getBoundsInParent(all);
+            if (at.top >= list.bottom || (at.bottom >= list.bottom && at.top > list.top)) at.bottom = at.top + Math.max(all.height(), 1);
+            else if (at.bottom <= list.top || at.top <= list.top) at.top = at.bottom - Math.max(all.height(), 1);
+            return at;
+        }
+
+        private void add(String words, Rect at, int of, Rect list, AccessibilityNodeInfo n) {
+            Row row = null;
+            for (int i = rows.size() - 1; i >= 0 && row == null; i--) {
+                Row r = rows.get(i);
+                if (of != 0 ? r.of == of : r.of == 0 && Math.abs(r.at.centerY() - at.centerY()) * 2 < Math.min(r.at.height(), at.height())) row = r;
+            }
+            if (row == null) {
+                rows.add(row = new Row());
+                row.of = of;
+                row.at.set(at);
+                row.list = list;
+                row.node = n;
+            } else if (row.t.length() + words.length() > MOST_LETTERS) return;
+            letters += Math.min(words.length(), MOST_LETTERS);
+            // A page in columns can be read from the right to the left.
+            if (row.t.length() > 0 && of == 0 && at.right <= row.at.left) row.t.insert(0, words + " · ");
+            else row.t.append(row.t.length() > 0 ? " · " : "").append(words.length() > MOST_LETTERS ? words.substring(0, MOST_LETTERS) : words);
+            row.at.union(at);
+        }
     }
 
     private static boolean isTab(AccessibilityNodeInfo n) {

@@ -320,7 +320,7 @@ describe('a schedule whose workflow changed, or is gone', () => {
     expect(w.started).toEqual([])
     expect(w.store.getSchedule('sch-1')).toMatchObject({ enabled: false, pausedReason: 'edited' })
     expect(w.store.scheduleLog('sch-1', 5)[0]).toMatchObject({ kind: 'paused' })
-    expect(w.notices).toEqual([expect.objectContaining({ kind: 'schedule-paused', scheduleId: 'sch-1', workflowName: 'Backup', text: expect.stringContaining('Daily at 09:00') })])
+    expect(w.notices).toEqual([expect.objectContaining({ kind: 'schedule-paused', scheduleId: 'sch-1', workflowName: 'Backup', text: expect.stringMatching(/^Daily at 0?9:00/) })])
   })
 
   it('is paused at the edit, not at its next time', () => {

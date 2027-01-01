@@ -1,6 +1,6 @@
 import { describe, expect, it } from 'vitest'
 import { EMPTY_QUEUE, foldQueue, heldText, type QueueState } from './queue'
-import { clockText, limitNotice, limitReset, LIMIT_WAIT_MAX_MS, type UsageWindow, type VendorUsage } from './usage'
+import { limitNotice, limitReset, LIMIT_WAIT_MAX_MS, type UsageWindow, type VendorUsage } from './usage'
 
 const NOW = new Date(2026, 10, 17, 12, 0).getTime()
 const HOUR = 3_600_000
@@ -37,12 +37,6 @@ describe('the line in the chat when a vendor is at its limit', () => {
 
   it('says so when it did not say when', () => {
     expect(limitNotice({ vendor: 'copilot' }, NOW)).toBe('GitHub Copilot is at its limit. It did not say when it comes back.')
-  })
-
-  it('writes the day when the reset is not today', () => {
-    expect(clockText(NOW + 30 * HOUR, NOW)).toMatch(/Nov|\d/)
-    expect(clockText(NOW + 30 * HOUR, NOW)).toContain(',')
-    expect(clockText(NOW + HOUR, NOW)).not.toContain(',')
   })
 
   it('does not wait for a limit that lifts later than six hours from now', () => {

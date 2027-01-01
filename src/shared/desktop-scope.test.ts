@@ -93,6 +93,10 @@ describe('isConsequential', () => {
   })
   it('does not flag nothing, or a whole paragraph', () => {
     expect(isConsequential(undefined)).toBe(false)
+  })
+  it('a tab only shows another page, unless its name begins with such a word', () => {
+    for (const name of ['How you pay', 'What others share']) expect([name, isConsequential(name), isConsequential(name, true)]).toEqual([name, true, false])
+    for (const name of ['Pay now', 'Delete all']) expect([name, isConsequential(name, true)]).toEqual([name, true])
     expect(isConsequential('')).toBe(false)
     expect(isConsequential(`Delete ${'x'.repeat(300)}`)).toBe(false)
   })

@@ -57,10 +57,10 @@ export function FileCards({ sessionId, files, more }: { sessionId: string; files
                 <Icon className="h-[18px] w-[18px]" />
               </span>
               <div className="min-w-0 flex-1">
-                <div className="truncate text-[14px] text-ink" title={f.path}>
+                <div className="truncate text-base text-ink" title={f.path}>
                   {name}
                 </div>
-                <div className="truncate text-[12.5px] text-ink-muted">
+                <div className="truncate text-sm text-ink-muted">
                   {LABEL[kind]} · {formatBytes(f.size)} · {f.status === 'added' ? 'New' : 'Changed'}
                   {folder && ` · in ${folder}`}
                 </div>

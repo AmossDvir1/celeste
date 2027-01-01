@@ -46,7 +46,7 @@ export function MermaidBlock({ source }: { source: string }) {
       ) : (
         <div className="h-16 animate-pulse rounded-lg bg-raised/60" aria-hidden />
       )}
-      {summary && <figcaption className="mt-2 text-center text-[12.5px] text-ink-muted">{summary}</figcaption>}
+      {summary && <figcaption className="mt-2 text-center text-sm text-ink-muted">{summary}</figcaption>}
     </figure>
   )
 }

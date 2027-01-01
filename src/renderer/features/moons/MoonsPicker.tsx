@@ -33,7 +33,7 @@ export function MoonsPicker() {
             choose('build')
             setOpen(true)
           }}
-          className="inline-flex h-8 items-center gap-1.5 rounded-full px-3 text-[13px] text-ink-muted transition-colors hover:bg-hover hover:text-ink disabled:cursor-not-allowed disabled:opacity-50"
+          className="inline-flex h-8 items-center gap-1.5 rounded-full px-3 text-sm text-ink-muted transition-colors hover:bg-hover hover:text-ink disabled:cursor-not-allowed disabled:opacity-50"
         >
           <Plus className="h-3.5 w-3.5" aria-hidden />
           Add a second moon
@@ -49,7 +49,7 @@ export function MoonsPicker() {
   const row = (seat: Seat) => {
     const name = moonName(moons.pattern, seat)
     return (
-      <div key={seat} className="flex min-h-[34px] items-center gap-3 text-[13.5px] text-ink-soft">
+      <div key={seat} className="flex min-h-[34px] items-center gap-3 text-base text-ink-soft">
         {seat === pen ? (
           <span>
             {name} uses <span className="text-ink">{composerModel}</span>
@@ -70,7 +70,7 @@ export function MoonsPicker() {
         <Popover.Trigger asChild>
           <button
             type="button"
-            className="inline-flex h-8 items-center gap-1.5 rounded-full border border-accent-edge bg-accent-soft/50 px-3 text-[13px] text-accent-text transition-colors hover:bg-accent-soft"
+            className="inline-flex h-8 items-center gap-1.5 rounded-full border border-accent-edge bg-accent-soft/50 px-3 text-sm text-accent-text transition-colors hover:bg-accent-soft"
           >
             <Moon className="h-3.5 w-3.5" aria-hidden />
             Two Moons · {def.label}
@@ -86,7 +86,7 @@ export function MoonsPicker() {
                 aria-pressed={p === moons.pattern}
                 onClick={() => choose(p)}
                 className={cn(
-                  'h-8 rounded-full border px-3.5 text-[13px] transition-colors',
+                  'h-8 rounded-full border px-3.5 text-sm transition-colors',
                   p === moons.pattern ? 'border-accent-edge bg-accent-soft text-accent-text' : 'border-edge-strong text-ink-soft hover:bg-hover hover:text-ink'
                 )}
               >
@@ -94,7 +94,7 @@ export function MoonsPicker() {
               </button>
             ))}
           </div>
-          <p className="mt-3 text-[13.5px] leading-snug text-ink-muted">{def.says}</p>
+          <p className="mt-3 text-base leading-snug text-ink-muted">{def.says}</p>
           <div className="mt-3 flex flex-col gap-1">{([0, 1] as Seat[]).map(row)}</div>
           <div className="mt-3 flex justify-end">
             <button
@@ -103,7 +103,7 @@ export function MoonsPicker() {
                 setDraft({ moons: null })
                 setOpen(false)
               }}
-              className="rounded-md px-2 py-1 text-[13px] text-ink-muted hover:bg-hover hover:text-ink"
+              className="rounded-md px-2 py-1 text-sm text-ink-muted hover:bg-hover hover:text-ink"
             >
               Remove
             </button>

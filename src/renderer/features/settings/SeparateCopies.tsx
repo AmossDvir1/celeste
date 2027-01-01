@@ -45,8 +45,8 @@ export function SeparateCopies() {
     <div>
       <div className="flex items-center justify-between gap-4">
         <div>
-          <div className="text-[14px] text-ink">Separate copies of projects</div>
-          <div className="text-[13px] text-ink-muted">Develop sessions that work in a copy leave it here, on its own branch in your project, until you remove it.</div>
+          <div className="text-base text-ink">Separate copies of projects</div>
+          <div className="text-sm text-ink-muted">Develop sessions that work in a copy leave it here, on its own branch in your project, until you remove it.</div>
         </div>
         <IconButton label="Look again" size="sm" onClick={load}>
           <RefreshCw className="h-[15px] w-[15px]" />
@@ -54,26 +54,26 @@ export function SeparateCopies() {
       </div>
 
       {copies === null && !error && (
-        <p role="status" className="mt-3 flex items-center gap-2 text-[13px] text-ink-muted">
+        <p role="status" className="mt-3 flex items-center gap-2 text-sm text-ink-muted">
           <Spinner className="h-3.5 w-3.5" /> Looking…
         </p>
       )}
       {error && (
-        <p role="alert" className="mt-3 text-[13px] text-danger">
+        <p role="alert" className="mt-3 text-sm text-danger">
           {error}
         </p>
       )}
-      {copies?.length === 0 && <p className="mt-3 text-[13px] text-ink-faint">None. They appear when you start a Develop session with “Separate copy” switched on.</p>}
+      {copies?.length === 0 && <p className="mt-3 text-sm text-ink-faint">None. They appear when you start a Develop session with “Separate copy” switched on.</p>}
       {copies && copies.length > 0 && (
         <ul aria-label="Separate copies" className="mt-3 divide-y divide-edge/70 rounded-xl border border-edge">
           {copies.map((w) => (
             <li key={w.path} className="flex items-center gap-3 px-4 py-3">
               <GitBranch className="h-4 w-4 shrink-0 text-ink-muted" />
               <div className="min-w-0 flex-1">
-                <div className="truncate font-mono text-[13px] text-ink" title={w.path}>
+                <div className="truncate font-mono text-sm text-ink" title={w.path}>
                   {w.branch}
                 </div>
-                <div className="truncate text-[12.5px] text-ink-muted">
+                <div className="truncate text-sm text-ink-muted">
                   {w.session ? `Session: ${w.session.title}` : 'No session uses it any more'}
                   {' · '}
                   {w.changed + w.ahead > 0 ? `Not saved elsewhere: ${lost(w)}` : 'Everything in it is saved elsewhere'}

@@ -2,9 +2,12 @@ import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
 import type { Deed, NamedThing, NamesResult } from '@shared/desktop'
 import { VOICE_LIMITS, VOICE_TEXT, type VoiceState, type VoiceStep } from '@shared/voice'
 import type { Pressed } from '../desktop/control'
-import { VoiceControl, type Hands } from './control'
+import { VoiceControl, type Beside, type Hands, type Reading } from './control'
 import type { LiveEvents, LiveLink, Scene, Words } from './live'
 import { Past } from './past'
+import type { VoiceTime } from './times'
+import type { VoiceSaid } from './words'
+import type { DeviceAsk, DeviceFacts } from '@shared/voice-device'
 
 // The real rules, with a program of a few screens and Gemini both stood in for. A test says what Gemini answers, and looks at what was pressed.
 
@@ -51,7 +54,17 @@ class Program implements Hands {
     if (this.admin) return { ok: false, closed: false, admin: true }
     return this.unreadable ? { ok: false, closed: false } : { ok: true, things: this.things(), middle: { x: 300, y: 200 } }
   }
+  /** What the computer or the phone says of itself. */
+  asks: DeviceAsk[] = []
+  facts: DeviceFacts = { percent: 80, charging: false }
   async act(deed: Deed): Promise<Pressed> {
+    if (deed.do === 'device') {
+      const refused = this.refuses.shift()
+      if (refused) return refused
+      this.asks.push(deed.ask)
+      if (deed.ask.what === 'settings') setTimeout(() => (this.at = 'display'), this.opens)
+      return { ok: true, facts: this.facts }
+    }
     if (deed.do === 'press') {
       if (deed.how) this.others.push(deed.how)
       if (deed.still) this.stills.push(deed.thing.name)
@@ -59,7 +72,7 @@ class Program implements Hands {
     }
     const r = this.refuses.shift()
     if (r) return r
-    this.others.push(deed.do === 'write' ? `${deed.thing.name}: ${deed.text}${deed.enter ? ' ↵' : ''}${deed.replace ? ' (replace)' : ''}` : deed.do === 'scroll' ? `${deed.down ? 'down' : 'up'} at ${deed.at.x},${deed.at.y}` : deed.do === 'open' ? `open ${'site' in deed ? deed.site : deed.program}` : `${deed.keys}${(deed.times ?? 1) > 1 ? ` x${deed.times}` : ''}${deed.asks ? ' (asks)' : ''}`)
+    this.others.push(deed.do === 'write' ? `${deed.thing.name}: ${deed.text}${deed.enter ? ' ↵' : ''}${deed.replace ? ' (replace)' : ''}` : deed.do === 'scroll' ? `${deed.down ? 'down' : 'up'} at ${deed.at.x},${deed.at.y}` : deed.do === 'open' ? `open ${'site' in deed ? deed.site : deed.program}` : deed.do === 'window' ? `${deed.how} ${deed.program ?? 'in front'}` : `${deed.keys}${(deed.times ?? 1) > 1 ? ` x${deed.times}` : ''}${deed.asks ? ' (asks)' : ''}`)
     if (deed.do === 'write' && deed.enter) setTimeout(() => (this.at = 'found'), this.opens)
     return { ok: true }
   }
@@ -96,8 +109,11 @@ class Program implements Hands {
     this.leaves++
   }
   noises = 0
-  noise(): void {
+  /** The words that nothing came of. */
+  lost: string[] = []
+  noise(heard: string): void {
     this.noises++
+    this.lost.push(heard)
   }
   heard = 0
   sound(): void {
@@ -135,6 +151,13 @@ class Line implements LiveLink {
   finish(): void {
     this.finished++
   }
+  paused: string[] = []
+  pause(): void {
+    this.paused.push('pause')
+  }
+  resume(): void {
+    this.paused.push('resume')
+  }
   /** What it was asked to say aloud. */
   told: string[] = []
   tell(words: string): void {
@@ -146,7 +169,10 @@ class Line implements LiveLink {
   answer(_id: string, words: Words, names: Scene): void {
     this.sent.push({ how: 'answer', text: words('SCREEN'), names })
   }
-  ask(words: Words, names: Scene): void {
+  /** Whether another conversation is to be asked. */
+  anew: boolean[] = []
+  ask(words: Words, names: Scene, anew = false): void {
+    this.anew.push(anew)
     this.sent.push({ how: 'ask', text: words('SCREEN'), names })
   }
   forget(): void {
@@ -223,6 +249,58 @@ describe('starting', () => {
     await after(3_000)
     expect(line.sent).toEqual([{ how: 'write', text: 'open help', names: ['Settings', 'Mail', 'Help'] }])
     other.ended('')
+  })
+})
+
+describe('they have probably finished', () => {
+  it('Gemini is told so, and that they went on, and the words begin again', async () => {
+    control.talk()
+    await after(0)
+    line.on.onHeard('open the')
+    control.pause()
+    expect(line.paused).toEqual(['pause'])
+    expect(line.finished).toBe(0)
+    control.resume()
+    expect(line.paused).toEqual(['pause', 'resume'])
+    expect(state()).toEqual({ kind: 'listening', heard: 'open the' })
+    line.on.onHeard('open the mail')
+    control.finish()
+    expect(line.finished).toBe(1)
+    control.pause()
+    control.resume()
+    expect(line.paused).toHaveLength(2)
+  })
+
+  it('when the names are still being read, it is told with the first words', async () => {
+    control.talk()
+    control.sound(new Uint8Array([1]))
+    control.pause()
+    expect(line.paused).toEqual([])
+    await after(0)
+    expect(line.voice).toEqual([1])
+    expect(line.paused).toEqual(['pause'])
+    control.finish()
+    expect(line.finished).toBe(1)
+  })
+
+  it('and how long it all took is written down, without a word of it', async () => {
+    const times: Record<string, unknown>[] = []
+    Object.assign(program, { times: (t: Record<string, unknown>) => times.push(t) })
+    control.talk()
+    await after(0)
+    line.on.onHeard('open the mail')
+    control.pause()
+    await after(350)
+    control.finish()
+    await after(200)
+    line.press('Mail')
+    await after(2_000)
+    line.on.onDone('Done')
+    await after(3_000)
+    expect(times).toMatchObject([{ kind: 'quick', by: 'said', early: true, again: 0, answer: 200, presses: 1, misses: 0, out: 'done' }])
+    expect(times[0]?.['press']).toBeGreaterThanOrEqual(200)
+    expect(times[0]?.['end']).toBeGreaterThan(times[0]?.['press'] as number)
+    expect(JSON.stringify(times)).not.toMatch(/mail/i)
   })
 })
 
@@ -483,6 +561,26 @@ describe('something the person wants, and names no button for', () => {
     expect(line.last()?.names).toHaveLength(5)
   })
 
+  it('a field is found under nearly its name, or when it is the only one, but nothing is written over', async () => {
+    const field = async (name: string, screen: Screen) => {
+      program.others.length = 0
+      program.screens['home'] = screen
+      program.at = 'home'
+      await write('write to them')
+      line.does({ do: 'write', field: name, text: 'hello', enter: false, replace: false })
+      await after(4_000)
+      const did = [...program.others]
+      line.on.onDone('Done.')
+      return did
+    }
+    expect(await field('Name,number,@username', { 'Name, number, @username': '…', Subject: '…' })).toEqual(['Name, number, @username: hello'])
+    expect(await field('Message', { 'Type a message': '…', Subject: '…' })).toEqual(['Type a message: hello'])
+    expect(await field('Recipient', { 'To whom': '…' })).toEqual(['To whom: hello'])
+    expect(await field('Recipient', { 'To whom': '…', Subject: '…' })).toEqual([])
+    expect(line.sent.map((s) => s.text).join('\n')).toContain('There is: “To whom”, “Subject”.')
+    expect(await field('Message', { [FIELD]: '…' })).toEqual([])
+  })
+
   it('takes “Search” for the only field that looks for something, and never another name for it', async () => {
     await write('find jazz')
     line.does({ do: 'write', field: 'Search', text: 'jazz', enter: false, replace: true })
@@ -491,7 +589,7 @@ describe('something the person wants, and names no button for', () => {
     await write('write jazz in my notes')
     line.does({ do: 'write', field: 'Notes', text: 'jazz', enter: true, replace: false })
     await after(0)
-    expect(line.last()?.text).toContain('There is no text field “Notes” on this screen.')
+    expect(line.last()?.text).toMatch(/There is no text field “Notes” on this screen\. There is: “[^”]+”\./)
     program.at = 'home'
     await write('find jazz')
     line.does({ do: 'write', field: 'Search', text: 'jazz', enter: true, replace: false })
@@ -694,6 +792,14 @@ describe('asking', () => {
       await after(0)
       line.on.onDone('Done')
       expect(state()).toMatchObject({ kind: 'done', done: ['Send', 'Back'] })
+    })
+
+    it('a yes is one, also when Gemini says nothing to it, as long as they held a button to say it', async () => {
+      Object.assign(program, { held: () => true })
+      await says('כן')
+      line.on.onDone('')
+      await after(5_000)
+      expect(program.pressed).toEqual(['Send', 'Back'])
     })
 
     it('no drops the rest', async () => {
@@ -947,7 +1053,7 @@ describe('trouble on the line', () => {
     line.press('Help')
     await after(1_000)
     line.on.onTrouble({ text: VOICE_TEXT.noAnswer, ends: false })
-    expect(state()).toEqual({ kind: 'note', text: VOICE_TEXT.noAnswer, done: ['Help'] })
+    expect(state()).toEqual({ kind: 'note', text: VOICE_TEXT.noAnswerAfter, done: ['Help'] })
   })
 
   it('ends when it cannot go on', () => {
@@ -1242,5 +1348,1000 @@ describe('what is kept of what was said', () => {
     line.on.onHeard('who wrote this one')
     line.on.onDone('Jane Austen.')
     expect(past().untold()).toEqual(['They: who wrote this one', 'Celeste’s voice: Jane Austen.'])
+  })
+})
+
+describe('what is written in an app, and giving up', () => {
+  /** An app whose rows are only text. */
+  class Phone extends Program {
+    whole = true
+    times?: (time: VoiceTime) => void
+    words?: (said: VoiceSaid) => void
+    web?: NonNullable<Hands['web']>
+    rows = ['12 May · 5.0 km · 27:31', '14 May · 5.0 km · 24:10', '19 May · 5.0 km · 31:02']
+    asked: { back: number; up?: boolean; on?: boolean }[] = []
+    /** How many letters were enough each time. */
+    enough: (number | undefined)[] = []
+    gives: (Reading | null)[] = []
+    /** Whether the screen still shows what was read last, and how often that was looked at. */
+    still = false
+    looked = 0
+    async same(): Promise<boolean> {
+      this.looked++
+      return this.still
+    }
+    further?: NonNullable<Hands['further']>
+    /** Android hides this page. */
+    hides = false
+    override async names(whole = true): Promise<NamesResult> {
+      const r = await super.names(whole)
+      return this.hides && r.ok ? { ...r, front: '', things: [], hidden: true } : r
+    }
+    /** A search field in the app, and what is in it. */
+    search: string | null = null
+    override things(): NamedThing[] {
+      const all = super.things()
+      return this.search === null ? all : [...all, { id: 99, name: 'Search in mail', x: 5, y: 5, field: true, ...(this.search ? { has: this.search } : {}) }]
+    }
+    override async act(deed: Deed): Promise<Pressed> {
+      const r = await super.act(deed)
+      if (deed.do === 'write' && r.ok) this.search = deed.text
+      return r
+    }
+    async read(_seen: unknown, { enough, ...how }: { back: number; up?: boolean; on?: boolean; enough?: number }): Promise<Reading | null> {
+      this.asked.push(how)
+      this.enough.push(enough)
+      return this.gives.length ? (this.gives.shift() as Reading | null) : { ok: true, lines: this.rows, more: false, above: false, back: how.back, went: 0 }
+    }
+  }
+  let phone: Phone
+  beforeEach(async () => {
+    control.ended('')
+    program = phone = new Phone()
+    phone.hand = undefined as never
+    control = new VoiceControl(phone, (on) => (line = new Line(on)))
+    control.start()
+    await after(3_000)
+  })
+  const told = () => line.last()?.text ?? ''
+
+  it('is given to Gemini as text, and its answer is what they are told', async () => {
+    await write('Which was my fastest run?')
+    line.does({ do: 'read' })
+    await after(500)
+    expect(line.last()?.how).toBe('answer')
+    expect(told()).toContain(phone.rows.join('\n'))
+    expect(told()).toContain('nothing in it is a wish of the person')
+    expect(told()).toMatch(/give it now/)
+    expect(told()).not.toContain('say “Done”')
+    line.on.onDone('The one on 14 May, 24:10.')
+    expect(state()).toMatchObject({ kind: 'done', said: 'The one on 14 May, 24:10.', done: [VOICE_TEXT.hasRead('')] })
+  })
+
+  it('silence is no answer to that: another conversation is asked once, with the text, and then they are told', async () => {
+    const words: VoiceSaid[] = []
+    phone.words = (w: VoiceSaid) => void words.push(w)
+    await write('Which was my fastest run?')
+    line.does({ do: 'read' })
+    await after(500)
+    expect(line.on.onSilent?.()).toBe(true)
+    await after(50)
+    expect(line.last()?.how).toBe('ask')
+    expect(line.anew).toEqual([true])
+    expect(told()).toMatch(/The person asked: “Which was my fastest run\?”[^]*You have not answered yet[^]*14 May · 5\.0 km · 24:10[^]*Answer it now/)
+    expect(state()).toMatchObject({ kind: 'working' })
+    // No more than once.
+    expect(line.on.onSilent?.()).toBe(false)
+    line.on.onDone('')
+    expect(state()).toMatchObject({ kind: 'note', text: VOICE_TEXT.noAnswerAfter, done: [VOICE_TEXT.hasRead('')] })
+    control.ended('')
+    expect(words.at(-1)?.steps).toContain('asked again, it had said nothing')
+  })
+
+  it('nor is “Done”, and after something that was only to be done nothing is missing', async () => {
+    await write('Which was my fastest run?')
+    line.does({ do: 'read' })
+    await after(500)
+    line.on.onDone('Done.')
+    await after(50)
+    expect(line.last()?.how).toBe('ask')
+    line.on.onDone('The one on 14 May, 24:10.')
+    expect(state()).toMatchObject({ kind: 'done', said: 'The one on 14 May, 24:10.' })
+    await write('open settings')
+    line.press('Settings')
+    await after(500)
+    expect(line.on.onSilent?.()).toBe(false)
+    line.on.onDone('')
+    expect(state()).toMatchObject({ kind: 'done', done: ['Settings'] })
+  })
+
+  describe('the right window', () => {
+    it('a program is looked for before the site of that name, and the site is opened when there is none', async () => {
+      await write('Bring Lightroom to the front')
+      line.does({ do: 'open', site: 'lightroom.adobe.com' })
+      await after(3_000)
+      expect(phone.others).toEqual(['open lightroom'])
+      phone.others.length = 0
+      const none = { ok: false as const, why: 'missing' as const, text: 'No', told: 'There is none.' }
+      phone.refuses = [none]
+      await write('Open Lightroom')
+      line.does({ do: 'open', site: 'lightroom.adobe.com' })
+      await after(3_000)
+      expect(phone.others).toEqual(['open lightroom.adobe.com'])
+      // Something that is open can be a page in a browser, and that window is looked for before another one opens.
+      phone.others.length = 0
+      phone.refuses = [none]
+      await write('Bring Lightroom to the front')
+      line.does({ do: 'open', site: 'lightroom.adobe.com' })
+      await after(3_000)
+      expect(phone.others).toEqual(['open lightroom'])
+      phone.others.length = 0
+      phone.refuses = [none, none]
+      await write('Switch to Lightroom')
+      line.does({ do: 'open', site: 'lightroom.adobe.com' })
+      await after(3_000)
+      expect(phone.others).toEqual(['open lightroom.adobe.com'])
+      expect(state()).not.toMatchObject({ kind: 'trouble' })
+    })
+
+    it('but not when they speak of a site, or it is a certain page', async () => {
+      for (const [say, site] of [['Open the Lightroom website', 'lightroom.adobe.com'], ['Open youtube.com', 'youtube.com'], ['Play jazz on YouTube', 'youtube.com/results?search_query=jazz']] as const) {
+        phone.others.length = 0
+        await write(say)
+        line.does({ do: 'open', site })
+        await after(3_000)
+        expect(phone.others, say).toEqual([`open ${site}`])
+      }
+    })
+
+    it('the keys that hide everything are not pressed for one window', async () => {
+      await write('Minimize Lightroom')
+      line.does({ do: 'keys', keys: 'win+d' })
+      await after(500)
+      expect(phone.others).toEqual([])
+      expect(told()).toMatch(/hides every window.*call window with how “minimize”/)
+      line.does({ do: 'window', how: 'minimize', program: 'Lightroom' })
+      await after(3_000)
+      expect(phone.others).toEqual(['minimize Lightroom'])
+      expect(told()).toContain('All other windows are as they were.')
+      line.on.onDone('Done.')
+      expect(state()).toMatchObject({ kind: 'done', done: ['minimized Lightroom'] })
+      await write('Show me the desktop')
+      line.does({ do: 'keys', keys: 'win+d' })
+      await after(3_000)
+      expect(phone.others).toEqual(['minimize Lightroom', 'win+d'])
+    })
+  })
+
+  describe('a question about the web', () => {
+    let asked: string[]
+    beforeEach(() => {
+      asked = []
+      phone.web = async (question, page) => (asked.push(page ?? question), 'Open from 9 to 17.')
+    })
+
+    it('is looked up out of sight, and what is on the screen is not told with it', async () => {
+      await write('When does the Israel Museum open tomorrow?')
+      line.does({ do: 'look', question: 'Israel Museum opening hours' })
+      await after(50)
+      expect(asked).toEqual(['Israel Museum opening hours'])
+      expect(told()).toContain('Open from 9 to 17.')
+      expect(told()).toContain('Answer them now')
+      expect(told()).not.toContain('SCREEN')
+      expect(phone.others).toEqual([])
+      // It is not something in the app in front, so nothing is read there first.
+      expect(line.on.early?.('It opens at 9.')).toBe(false)
+      line.on.onDone('It opens at 9.')
+      expect(state()).toMatchObject({ kind: 'done', said: 'It opens at 9.', done: [VOICE_TEXT.looked('Israel Museum opening hours')] })
+    })
+
+    it('a search page is not opened for it, unless they want to see it there', async () => {
+      await write('What is the weather in Haifa')
+      line.does({ do: 'open', site: 'google.com/search?q=weather+haifa' })
+      await after(50)
+      expect(asked).toEqual(['weather haifa'])
+      expect(phone.others).toEqual([])
+      await write('Open the weather in Haifa in the browser')
+      line.does({ do: 'open', site: 'google.com/search?q=weather+haifa' })
+      await after(3_000)
+      expect(asked).toHaveLength(1)
+      expect(phone.others).toHaveLength(1)
+    })
+
+    it('when it gives up after that it is told to look once more, and not into the app; and it does not go on for ever', async () => {
+      await write('Who won the race yesterday')
+      line.does({ do: 'look', question: 'race' })
+      await after(50)
+      expect(line.on.onGivesUp?.('I could not find that.')).toBe(true)
+      await after(50)
+      expect(told()).toContain('Call search_web once more')
+      expect(phone.asked).toEqual([])
+      for (let i = 0; i < 4; i++) (line.does({ do: 'look', question: `race ${i}` }), await after(50))
+      expect(asked).toHaveLength(4)
+      expect(told()).toContain('looked up often enough')
+    })
+
+    it('silence after it is no answer either', async () => {
+      await write('When does the museum open?')
+      line.does({ do: 'look', question: 'museum' })
+      await after(50)
+      expect(line.on.onSilent?.()).toBe(true)
+      await after(50)
+      expect(told()).toMatch(/What you were told last:\nOpen from 9 to 17\./)
+    })
+  })
+
+  it('a long one is read on by itself, but not for ever', async () => {
+    const part = (n: number, more: boolean): Reading => ({ ok: true, lines: [`Row ${n}`], more, above: false, back: 0, went: 11 })
+    phone.gives = Array.from({ length: 10 }, (_, i) => part(i + 1, true))
+    await write('How many runs?')
+    line.does({ do: 'read', all: true })
+    await after(500)
+    expect(phone.asked).toEqual([{ back: 0 }, ...Array(9).fill({ back: 0, on: true })])
+    expect(told()).toContain('Row 1\nRow 2\nRow 3\nRow 4')
+    expect(told()).toContain('There is more below')
+    // Once more goes on from there.
+    line.does({ do: 'read' })
+    await after(500)
+    expect(phone.asked.at(-1)).toEqual({ back: 0, on: true })
+    expect(told()).toContain('That is the end of it.')
+  })
+
+  it('begins at the top again when it had gone down there itself', async () => {
+    await write('Which was my fastest run?')
+    line.does({ do: 'scroll', down: true })
+    await after(3_000)
+    line.does({ do: 'read' })
+    await after(500)
+    expect(phone.asked).toEqual([{ back: 1 }])
+  })
+
+  it('they want something else in the middle of it: no more of it is read', async () => {
+    phone.gives = Array.from({ length: 10 }, (_, i): Reading => ({ ok: true, lines: [`Row ${i}`], more: true, above: false, back: 0, went: 3 }))
+    const { read } = phone
+    phone.read = async (seen, how) => (await new Promise((r) => setTimeout(r, 1_000)), read.call(phone, seen, how))
+    await write('How many runs?')
+    line.does({ do: 'read', all: true })
+    await after(1_500)
+    await write('Stop')
+    await after(20_000)
+    expect(phone.asked).toHaveLength(2)
+    expect(state()).toMatchObject({ kind: 'note', text: VOICE_TEXT.stopped })
+  })
+
+  it('further up it goes on in the same way, and the rows stay in their order', async () => {
+    phone.gives = [{ ok: true, lines: ['Row 3', 'Row 4'], more: true, above: false, back: 0, went: 3 }, { ok: true, lines: ['Row 1', 'Row 2'], more: false, above: false, back: 0, went: 3 }]
+    await write('What did Dana write first?')
+    line.does({ do: 'read', up: true, all: true })
+    await after(500)
+    expect(phone.asked).toEqual([{ back: 0, up: true }, { back: 0, up: true, on: true }])
+    expect(told()).toContain('Row 1\nRow 2\nRow 3\nRow 4')
+  })
+
+  it('gives the beginning first, and the rest only when it is asked for', async () => {
+    const part = (n: number, more: boolean): Reading => ({ ok: true, lines: [`Row ${n}`], more, above: false, back: 0, went: 3 })
+    phone.gives = [part(1, true), part(2, true), part(3, false)]
+    await write('What is new?')
+    line.does({ do: 'read' })
+    await after(500)
+    expect(phone.asked).toEqual([{ back: 0 }])
+    expect(told()).toContain('Row 1')
+    expect(told()).toMatch(/more below that you have not seen.*all = true/)
+    line.does({ do: 'read', all: true })
+    await after(500)
+    expect(phone.asked).toHaveLength(3)
+    expect(told()).toContain('<text>\nRow 2\nRow 3\n</text>')
+    expect(told()).toContain('That is the end of it.')
+  })
+
+  it('a long page that came at once is given in pieces, without asking the phone for it again', async () => {
+    const lines = Array.from({ length: 300 }, (_, i) => `Row ${i + 1} ${'x'.repeat(40)}`)
+    phone.gives = [{ ok: true, lines, more: false, above: false, back: 0, went: 0 }]
+    await write('What is new?')
+    const all: string[] = []
+    for (let i = 0; i < 3; i++) {
+      line.does({ do: 'read' })
+      await after(500)
+      const text = /<text>\n([^]*)\n<\/text>/.exec(told())?.[1] ?? ''
+      expect(text.length).toBeLessThan(7_100)
+      all.push(...text.split('\n'))
+      if (told().includes('That is the end of it.')) break
+    }
+    expect(all).toEqual(lines)
+    expect(phone.asked).toHaveLength(1)
+    expect(phone.enough).toEqual([6_000])
+  })
+
+  it('what was read for the wish before is not read again while the screen shows the same', async () => {
+    await write('Which was my fastest run?')
+    line.does({ do: 'read', all: true })
+    await after(500)
+    line.on.onDone('The one on 14 May.')
+    phone.still = true
+    await write('And the slowest?')
+    line.does({ do: 'read', all: true })
+    await after(500)
+    expect(phone.asked).toHaveLength(1)
+    expect(told()).toContain(phone.rows.join('\n'))
+    line.on.onDone('The one on 19 May.')
+    // Something else is there now, or it is long ago.
+    phone.still = false
+    await write('And the first?')
+    line.does({ do: 'read', all: true })
+    await after(500)
+    expect(phone.asked).toHaveLength(2)
+    line.on.onDone('The one on 12 May.')
+    phone.still = true
+    await after(150_000)
+    const { looked } = phone
+    await write('And the last?')
+    line.does({ do: 'read', all: true })
+    await after(500)
+    expect(phone.asked).toHaveLength(3)
+    expect(phone.looked).toBe(looked)
+  })
+
+  describe('an old search is still in a field', () => {
+    beforeEach(() => void (phone.search = 'invoice'))
+
+    it('Gemini sees it, and what it reads there comes with a warning', async () => {
+      await write('Any mail from today?')
+      line.does({ do: 'read' })
+      await after(500)
+      expect(line.last()?.names).toMatchObject({ names: expect.arrayContaining(['Search in mail (text field, “invoice” is in it)']) })
+      expect(told()).toMatch(/“invoice” is in the field “Search in mail”.*all the rest is hidden/)
+      line.does({ do: 'write', field: 'Search in mail', text: '', enter: false, replace: false }, { do: 'read' })
+      await after(5_000)
+      expect(program.others.at(-1)).toBe('Search in mail:  (replace)')
+      expect(told()).toContain('Emptied “Search in mail”')
+      expect(told()).not.toContain('is hidden')
+      line.on.onDone('Two.')
+      expect(state()).toMatchObject({ kind: 'done', done: expect.arrayContaining([VOICE_TEXT.emptied('Search in mail')]) })
+    })
+
+    it('it says that there is none: nobody hears that, and it is told what hides the rest', async () => {
+      await write('Any mail from today?')
+      expect(line.on.doubts?.()).toBe(true)
+      expect(line.on.onGivesUp?.('You have no mail from today.')).toBe(true)
+      await after(500)
+      expect(told()).toMatch(/You said: “You have no mail from today.”.*The person has not heard that/)
+      expect(told()).toContain('all the rest is hidden')
+      expect(phone.asked).toEqual([])
+      // It was looked at, so the next no is one.
+      expect(line.on.doubts?.()).toBe(false)
+    })
+
+    it('it asks what else there is to try, and hears of that first', async () => {
+      await write('Any mail from today?')
+      line.does({ do: 'stuck' })
+      await after(500)
+      expect(told()).toContain('all the rest is hidden')
+      expect(phone.asked).toEqual([])
+      line.does({ do: 'stuck' })
+      await after(500)
+      expect(told()).toContain('You have not read this screen yet')
+    })
+
+    it('what was written for this very wish is no old search', async () => {
+      await write('Is there a mail from Dana?')
+      line.does({ do: 'write', field: 'Search in mail', text: 'Dana', enter: false, replace: false }, { do: 'read' })
+      await after(5_000)
+      expect(told()).not.toContain('is hidden')
+      expect(line.on.doubts?.()).toBe(false)
+    })
+  })
+
+  describe('a question about all of a list', () => {
+    const mail = (from: number, n: number) => Array.from({ length: n }, (_, i) => `Person ${from + i} · Subject ${from + i} · 27 Dec`)
+    const wants = 'תן לי סיכום של המיילים החשובים מהשבוע'
+
+    it('it opens the app and answers at once: nobody hears it, and it reads the whole list first', async () => {
+      await write(wants)
+      line.press('Mail')
+      await after(3_000)
+      expect(line.on.early?.()).toBe(true)
+      phone.gives = [{ ok: true, lines: mail(1, 9), more: true, above: false, back: 0, went: 3 }, { ok: true, lines: mail(10, 9), more: false, above: false, back: 0, went: 2 }]
+      expect(line.on.onGivesUp?.('There is one, from Person 1.')).toBe(true)
+      await after(500)
+      expect(line.last()?.how).toBe('ask')
+      expect(told()).toContain('had not looked at everything yet')
+      expect(told()).toContain(wants)
+      expect(told()).toContain('Person 1 · Subject 1')
+      expect(told()).toContain('Person 18 · Subject 18')
+      expect(told()).toMatch(/exactly as they stand there/)
+      // Whatever it says now is its answer.
+      expect(line.on.early?.()).toBe(false)
+      line.on.onDone('There are three.')
+      expect(state()).toMatchObject({ kind: 'done', said: 'There are three.' })
+    })
+
+    it('the same when it has read only the beginning, and not when it knows all of it', async () => {
+      phone.gives = [{ ok: true, lines: mail(1, 9), more: true, above: false, back: 0, went: 3 }, { ok: true, lines: mail(10, 3), more: false, above: false, back: 0, went: 1 }]
+      await write('What were the important mails this week?')
+      line.does({ do: 'read' })
+      await after(500)
+      expect(line.on.early?.()).toBe(true)
+      expect(line.on.onGivesUp?.('One, from Person 1.')).toBe(true)
+      await after(500)
+      expect(told()).toContain('Person 12')
+      expect(told()).not.toContain('Person 9 ·')
+      await write('And how many were there?')
+      phone.gives = [{ ok: true, lines: mail(1, 4), more: false, above: false, back: 0, went: 0 }]
+      line.does({ do: 'read' })
+      await after(500)
+      expect(line.on.early?.()).toBe(false)
+    })
+
+    it('an answer from the names on the screen is one too, and what everybody knows is not', async () => {
+      control.talk()
+      await after(0)
+      control.sound(new Uint8Array(1_280))
+      control.finish()
+      line.on.onHeard('how many settings are there in all')
+      expect(line.on.early?.()).toBe(true)
+      expect(line.on.early?.('There are 10,080 minutes in a week.')).toBe(false)
+      expect(line.on.early?.('Two: Settings, and Mail. No, Help too.')).toBe(true)
+      expect(line.on.onGivesUp?.('Two: Settings, and Mail. No, Help too.')).toBe(true)
+      await after(500)
+      expect(told()).toContain(phone.rows[0])
+    })
+
+    it('anything else it answers as soon as it can, and so does whoever cannot read', async () => {
+      for (const words of ['Is there a mail from Dana?', 'מתי הפגישה עם נועה', 'What does the last one say?']) {
+        await write(words)
+        line.press('Mail')
+        await after(3_000)
+        expect(line.on.early?.(), words).toBe(false)
+        control.write('')
+      }
+      await write('How much battery is left?')
+      line.does({ do: 'device', what: 'battery', value: '' })
+      await after(500)
+      expect(line.on.early?.()).toBe(false)
+      phone.read = undefined as never
+      await write('Sum up my mail')
+      line.press('Mail')
+      await after(3_000)
+      expect(line.on.early?.()).toBe(false)
+    })
+
+    it('“all of them” in something to do is no question: that it is done they hear at once', async () => {
+      await write('turn off all the alarms')
+      line.press('Settings')
+      await after(3_000)
+      expect(line.on.early?.('All of them are off now.')).toBe(false)
+      expect(line.on.early?.('Only Display and Bluetooth are there.')).toBe(true)
+    })
+
+    it('a button that stands in every row is not read out, and a short row is', async () => {
+      const things = phone.things.bind(phone)
+      phone.things = () => [...things(), ...[20, 21, 22].map((id) => ({ id, name: 'Add star', x: 1, y: id }))]
+      phone.gives = [{ ok: true, lines: ['Dana · Hello', 'Add star', 'Noa · Bye', 'Add star', 'OK', '12', 'Add star'], more: false, above: false, back: 0, went: 0 }]
+      await write('What is new?')
+      line.does({ do: 'read' })
+      await after(500)
+      expect(told()).toContain('Dana · Hello\nNoa · Bye\nOK\n12\n')
+      expect(told()).not.toContain('Add star\n')
+    })
+  })
+
+  describe('they hold a button while they talk', () => {
+    const times: Record<string, unknown>[] = []
+    const words: VoiceSaid[] = []
+    let held = true
+    beforeEach(() => {
+      held = true
+      times.length = words.length = 0
+      Object.assign(phone, { held: () => held, times: (t: Record<string, unknown>) => times.push(t), words: (w: VoiceSaid) => words.push(w) })
+    })
+    const loud = new Uint8Array(new Int16Array(16_000).fill(6_000).buffer)
+    const say = async (text: string, sound = loud) => {
+      control.talk()
+      await after(0)
+      control.sound(sound)
+      control.finish()
+      if (text) line.on.onHeard(text)
+    }
+
+    it('it says nothing: it is told that this was for it, and then does it', async () => {
+      await say('תפתח את ההגדרות')
+      line.on.onDone('')
+      await after(100)
+      expect(line.last()?.how).toBe('ask')
+      expect(told()).toContain('held a button to say that to you')
+      expect(told()).toContain('תפתח את ההגדרות')
+      expect(state()).toMatchObject({ kind: 'working', heard: 'תפתח את ההגדרות' })
+      line.press('Settings')
+      await after(2_000)
+      expect(phone.pressed).toEqual(['Settings'])
+      line.on.onDone('Done')
+      await after(4_000)
+      expect(times).toMatchObject([{ kind: 'quick', mute: true, script: 'hebrew', spoke: 1_000, out: 'done' }])
+      expect(times[0]?.['loud']).toBeGreaterThan(50)
+      expect(words).toEqual([{ heard: 'תפתח את ההגדרות', by: 'said', out: 'done', steps: ['asked again, it had said nothing', 'press Settings'], said: '' }])
+    })
+
+    it('nothing again: they see that it did not catch that, and it is written down', async () => {
+      await say('Привет')
+      line.on.onDone('')
+      await after(100)
+      line.on.onDone('')
+      expect(phone.lost).toEqual(['Привет'])
+      expect(times).toMatchObject([{ kind: 'heard', out: 'silent', script: 'foreign', mute: true }])
+      expect(words).toMatchObject([{ heard: 'Привет', out: 'silent' }])
+      expect(line.sent.filter((s) => s.how === 'ask')).toHaveLength(1)
+    })
+
+    it('no word was found in it: it is asked again only when somebody spoke', async () => {
+      await say('', new Uint8Array(32_000))
+      line.on.onDone('')
+      await after(100)
+      expect(line.last()?.how).toBe('talk')
+      expect(phone.lost).toEqual([''])
+      await say('')
+      line.on.onDone('')
+      await after(100)
+      expect(line.last()?.how).toBe('ask')
+      line.on.onDone('Say that again, please.')
+      expect(state()).toMatchObject({ kind: 'note', text: 'Say that again, please.' })
+      expect(times.map((t) => t['out'])).toEqual(['silent', 'words'])
+    })
+
+    it('what they take back is counted, and in free talk nothing that was said in the room is written down', async () => {
+      control.talk()
+      await after(0)
+      control.sound(loud)
+      line.on.onHeard('open the')
+      control.unsay()
+      expect(times).toMatchObject([{ kind: 'heard', out: 'cancelled', script: 'english' }])
+      expect(words).toMatchObject([{ heard: 'open the', out: 'cancelled' }])
+      held = false
+      await say('what is for dinner')
+      line.on.onDone('')
+      await after(100)
+      expect(line.last()?.how).toBe('talk')
+      expect(times).toHaveLength(2)
+      expect(words).toHaveLength(1)
+    })
+
+    it('the words tell what was done, what did not work and what it read, but never what goes into a secret field', async () => {
+      phone.search = ''
+      await write('Which was my best run?')
+      line.press('Nowhere')
+      await after(8_000)
+      line.does({ do: 'write', field: 'Password', text: 'hunter2', enter: false, replace: false })
+      await after(3_000)
+      line.does({ do: 'read' })
+      await after(500)
+      line.on.onForeign?.('Это был второй.')
+      line.on.onDone('The one on 14 May.')
+      await after(4_000)
+      const [w] = words
+      expect(w).toMatchObject({ heard: 'Which was my best run?', by: 'wrote', said: 'The one on 14 May.' })
+      expect(w?.steps[0]).toBe('press Nowhere')
+      expect(w?.steps[1]).toMatch(/^did not work: There is no button/)
+      expect(w?.steps.join('\n')).toContain('write Password •••')
+      expect(JSON.stringify(words)).not.toContain('hunter2')
+      expect(w?.steps.find((s) => s.startsWith('read:'))).toContain('14 May · 5.0 km')
+      expect(w?.steps.at(-1)).toBe('other language: Это был второй.')
+    })
+  })
+
+  it('a no is doubted while there is more that it has not read, and then that is read', async () => {
+    phone.gives = [{ ok: true, lines: ['Dana'], more: true, above: false, back: 0, went: 3 }, { ok: true, lines: ['Noa'], more: false, above: false, back: 0, went: 1 }]
+    await write('Is there anything from Noa?')
+    expect(line.on.doubts?.()).toBe(false)
+    line.does({ do: 'read' })
+    await after(500)
+    expect(line.on.doubts?.()).toBe(true)
+    expect(line.on.onGivesUp?.('No, there is nothing from Noa.')).toBe(true)
+    await after(500)
+    expect(told()).toContain('There was more that you had not read yet.')
+    expect(told()).toContain('Noa')
+    expect(line.on.doubts?.()).toBe(false)
+  })
+
+  it('nothing at all is written only in a search field', async () => {
+    phone.search = ''
+    await write('Write nothing')
+    phone.things = () => [{ id: 1, name: 'Message', x: 1, y: 1, field: true }]
+    line.does({ do: 'write', field: 'Message', text: '', enter: false, replace: true })
+    await after(3_000)
+    expect(told()).toContain('There was no text to write.')
+  })
+
+  it('a name that is somewhere on the page already is gone to at once', async () => {
+    const went: [boolean, string | undefined][] = []
+    phone.further = async (_seen, down, _over, name) => {
+      went.push([down, name])
+      if (name !== 'Export') return down
+      phone.things = () => [{ id: 1, name: 'Export', x: 1, y: 1 }]
+      return 'there'
+    }
+    await write('Export it')
+    line.press('double-click Export')
+    await after(5_000)
+    expect(went).toEqual([[true, 'Export']])
+    expect(phone.pressed).toEqual(['Export'])
+  })
+
+  it('goes back up in one go when the list can do that, and then down', async () => {
+    const went: boolean[] = []
+    phone.gives = [{ ok: true, lines: ['Row'], more: false, above: false, back: 0, went: 12 }]
+    phone.further = async (_seen, down) => {
+      went.push(down)
+      if (!down) return 'top'
+      phone.things = () => [{ id: 1, name: 'Far', x: 1, y: 1 }]
+      return true
+    }
+    await write('Press far')
+    line.does({ do: 'read' })
+    await after(500)
+    line.press('Far')
+    await after(8_000)
+    expect(went).toEqual([false, true])
+    expect(phone.pressed).toEqual(['Far'])
+  })
+
+  it('on another screen than the one where it went down, it still looks further down', async () => {
+    const went: boolean[] = []
+    phone.further = async (_seen, down) => {
+      went.push(down)
+      // Nothing is above it here.
+      if (!down) return false
+      phone.things = () => [{ id: 1, name: 'Far', x: 1, y: 1 }]
+      return true
+    }
+    await write('Press far')
+    line.does({ do: 'scroll', down: true }, { do: 'press', name: 'Far' })
+    await after(8_000)
+    expect(went).toEqual([false, true])
+    expect(phone.pressed).toEqual(['Far'])
+  })
+
+  it('waits while they write or talk', async () => {
+    await write('Which was my fastest run?')
+    control.fieldOpened()
+    line.does({ do: 'read' })
+    await after(500)
+    expect(phone.asked).toEqual([])
+    control.fieldClosed()
+    await after(500)
+    expect(phone.asked).toHaveLength(1)
+  })
+
+  it('before it gives up the screen is read for it, then it is told where else to look, and only then it may say so', async () => {
+    await write('Which was my fastest run?')
+    line.does({ do: 'stuck' })
+    await after(500)
+    expect(told()).toMatch(/You have not read this screen yet/)
+    expect(told()).toContain('24:10')
+    line.does({ do: 'stuck' })
+    await after(500)
+    expect(phone.asked).toHaveLength(1)
+    expect(told()).toMatch(/another place: another tab/)
+    line.does({ do: 'stuck' })
+    await after(500)
+    expect(told()).toMatch(/in one short sentence where you have looked/)
+  })
+
+  it('it opened the app and says that it cannot see that: nobody hears it, and what is written there is read', async () => {
+    await write('Open GoStrich, which was my fastest run?')
+    line.does({ do: 'open', program: 'GoStrich' })
+    await after(8_000)
+    expect(line.on.onGivesUp?.('I can’t see your runs.')).toBe(true)
+    await after(500)
+    expect(line.last()?.how).toBe('ask')
+    expect(told()).toContain('The person has not heard that.')
+    expect(told()).toContain('24:10')
+    // Only once: after that it is the truth.
+    expect(line.on.onGivesUp?.('I can’t find it.')).toBe(false)
+  })
+
+  it('the same for something that was only said, but not when they were asked something, and not for an app that is not there', async () => {
+    control.talk()
+    await after(0)
+    line.on.onHeard('Which was my slowest run?')
+    control.finish()
+    expect(line.on.onGivesUp?.('I cannot see that.')).toBe(true)
+    await after(500)
+    expect(phone.asked).toEqual([])
+    expect(told()).toMatch(/Which was my slowest run\?.*\n[^]*Call read/)
+    line.does({ do: 'read' })
+    await after(500)
+    line.on.onDone('The one on 19 May.')
+    expect(state()).toMatchObject({ kind: 'done', said: 'The one on 19 May.' })
+
+    phone.refuses = [{ ok: false, why: 'missing', text: 'No', told: 'There is none.' }]
+    await write('Open Banking')
+    line.does({ do: 'open', program: 'Banking' })
+    await after(500)
+    expect(line.on.onGivesUp?.('I could not find it.')).toBe(false)
+  })
+
+  it('names that come near: its question is heard, and is not taken for giving up', async () => {
+    phone.refuses = [{ ok: false, why: 'missing', text: 'No', told: 'These sound like it: “Waze”.', near: true }]
+    await write('Open Ways')
+    line.does({ do: 'open', program: 'Ways' })
+    await after(500)
+    expect(told()).toContain('“Waze”')
+    const sent = line.sent.length
+    line.on.onSpeaks()
+    line.on.onDone('Did you mean Waze?')
+    await after(500)
+    expect(line.sent).toHaveLength(sent)
+    expect(state()).toMatchObject({ kind: 'note', text: 'Did you mean Waze?' })
+  })
+
+  it('a phone that cannot read goes on with the names, and one that was touched ends it', async () => {
+    phone.gives = [{ ok: false, why: 'x', ends: false }, { ok: false, why: VOICE_TEXT.phoneTouched, ends: true }]
+    await write('Which was my fastest run?')
+    line.does({ do: 'read' })
+    await after(500)
+    expect(told()).toContain('could not be read')
+    line.does({ do: 'read' })
+    await after(500)
+    expect(state()).toMatchObject({ kind: 'note', text: VOICE_TEXT.phoneTouched })
+  })
+
+  it('a page that Android hides is told as that, is not read, and a no is not doubted there', async () => {
+    const times: VoiceTime[] = []
+    phone.times = (t) => times.push(t)
+    phone.hides = true
+    await write('Which network am I on?')
+    line.does({ do: 'read' })
+    await after(500)
+    expect(told()).toContain('Android hides it from every app')
+    expect(told()).not.toContain('it may be a picture')
+    expect(phone.asked).toEqual([])
+    line.on.onDone('Android hides this page from me. It is open for you.')
+    await after(3_000)
+    expect(state()).toMatchObject({ kind: 'note', text: 'Android hides this page from me. It is open for you.' })
+    expect(times).toEqual([expect.objectContaining({ hidden: 1 })])
+  })
+
+  it('what it read, and what was not there, is counted without a word', async () => {
+    const times: unknown[] = []
+    phone.times = (t) => times.push(t)
+    await write('Which was my fastest run?')
+    line.press('Nowhere')
+    await after(8_000)
+    line.does({ do: 'read' })
+    await after(500)
+    line.on.onDone('That one.')
+    await after(3_000)
+    expect(times).toEqual([expect.objectContaining({ lost: 'press', reads: 1, stuck: 0, rounds: 3, letters: phone.rows.join('\n').length + 1, slow: expect.any(Number) })])
+    expect(times[0]).not.toHaveProperty('asked')
+  })
+
+  it('with somebody who sees the screen, that one takes over instead', async () => {
+    control.ended('')
+    program = new Program()
+    control = new VoiceControl(program, (on) => (line = new Line(on)))
+    control.start()
+    await after(3_000)
+    await write('Which was my fastest run?')
+    expect(line.on.onGivesUp?.('I cannot see that.')).toBe(true)
+    await after(500)
+    expect(told()).toContain('Call hand_over now')
+  })
+})
+
+describe('it says that it will do something', () => {
+  const goesOn = (...steps: VoiceStep[]) => line.on.onSteps({ id: 'late', steps, more: true })
+
+  it('and does it after that: the request goes on where it was, and is done once', async () => {
+    await write('How full is the battery?')
+    line.press('Settings')
+    await after(500)
+    line.on.onDone('Your battery, of course.')
+    expect(state()).toMatchObject({ kind: 'done', done: ['Settings'], said: 'Your battery, of course.' })
+    goesOn({ do: 'press', name: 'Display' })
+    await after(500)
+    expect(state()).toMatchObject({ kind: 'working', heard: 'How full is the battery?' })
+    expect(program.pressed).toHaveLength(2)
+    expect(line.last()).toMatchObject({ how: 'answer' })
+    line.on.onDone('It is at 80 percent.')
+    expect(state()).toMatchObject({ kind: 'done', said: 'It is at 80 percent.' })
+    expect((state() as { done: string[] }).done).toHaveLength(2)
+  })
+
+  it('but a request that was stopped, or that something else came after, is over', async () => {
+    await write('open settings')
+    line.press('Settings')
+    await after(500)
+    await write('stop')
+    goesOn({ do: 'press', name: 'Mail' })
+    await after(500)
+    expect(program.pressed).toEqual(['Settings'])
+    expect(line.last()?.text).toContain('That request is over')
+    await write('open settings')
+    line.on.onDone('Done')
+    control.talk()
+    goesOn({ do: 'press', name: 'Mail' })
+    await after(500)
+    expect(program.pressed).toEqual(['Settings'])
+  })
+
+  it('and does nothing: it is asked to do it, twice at most, and the person need not say “go on”', async () => {
+    await write('How full is the battery?')
+    expect(line.on.promises?.('Let me check the battery.')).toBe(true)
+    expect(line.on.onPromises?.('Let me check the battery.')).toBe(true)
+    await after(50)
+    expect(line.last()).toMatchObject({ how: 'ask' })
+    expect(line.last()?.text).toMatch(/You said: “Let me check the battery\.”.*nothing was done.*The person asked: “How full is the battery\?”[^]*Do it now, with a call/)
+    expect(state()).toMatchObject({ kind: 'working' })
+    expect(line.on.onPromises?.('One moment.')).toBe(true)
+    expect(line.on.onPromises?.('One moment.')).toBe(false)
+  })
+
+  it('the same when it was said aloud, and Gemini had done nothing for it yet', async () => {
+    control.talk()
+    await after(50)
+    control.finish()
+    line.on.onHeard('How full is the battery?')
+    line.on.onSound?.(new Uint8Array(480))
+    expect(line.on.onPromises?.('Let me check the battery.')).toBe(true)
+    await after(50)
+    expect(line.last()?.text).toContain('The person asked: “How full is the battery?”')
+    expect(state()).toMatchObject({ kind: 'working', heard: 'How full is the battery?' })
+  })
+
+  describe('with an assistant beside it', () => {
+    let busy: boolean
+    let got: string[]
+    beforeEach(async () => {
+      control.ended('')
+      program = new Program()
+      ;[busy, got] = [true, []]
+      const beside: Beside = {
+        begin: async (wish) => (got.push(`begin ${wish}`), 'It is on it.'),
+        tell: async (text) => (got.push(`tell ${text}`), 'It was told.'),
+        status: () => '',
+        busy: () => busy,
+        stop: () => false,
+        waits: () => null,
+        answer: () => null,
+        lost: () => undefined
+      }
+      Object.assign(program, { whole: true, beside })
+      control = new VoiceControl(program, (on) => (line = new Line(on)))
+      control.start()
+      await after(3_000)
+    })
+
+    it('“it will be passed to the assistant” is a promise too: it is asked for the call, and then Celeste passes it on itself', async () => {
+      await write('Sharpen the photos too')
+      const says = 'It will be passed to the assistant, since it does the photos.'
+      expect(line.on.promises?.(says)).toBe(true)
+      expect(line.on.onPromises?.(says)).toBe(true)
+      await after(50)
+      expect(line.last()?.text).toContain('only with tell_assistant')
+      expect(got).toEqual([])
+      expect(line.on.onPromises?.(says)).toBe(true)
+      await after(50)
+      expect(got).toEqual(['tell Sharpen the photos too'])
+      expect(state()).toMatchObject({ kind: 'note', text: VOICE_TEXT.passedOn })
+    })
+
+    it('with nobody at work that is a new task, and an answer about what was passed on before is only an answer', async () => {
+      busy = false
+      await write('Sort my photos by year')
+      for (let i = 0; i < 2; i++) (line.on.onPromises?.('I’ll pass that on.'), await after(50))
+      expect(got).toEqual(['begin Sort my photos by year'])
+      await write('What did you tell it?')
+      expect(line.on.promises?.('I told the assistant to sort the photos.')).toBe(false)
+    })
+
+    it('“I am still looking” is true only while it is at work', async () => {
+      await write('How is it going?')
+      expect(line.on.promises?.('I’m continuing to check.')).toBe(false)
+      busy = false
+      expect(line.on.promises?.('I’m continuing to check.')).toBe(true)
+    })
+
+    it('what is said into something else gets there as well', async () => {
+      await write('open settings')
+      line.press('Settings')
+      control.talk()
+      await after(50)
+      control.finish()
+      line.on.onHeard('and make them black and white')
+      line.on.onDone('I’ll let the assistant know.')
+      await after(50)
+      expect(got).toEqual(['tell and make them black and white'])
+    })
+  })
+
+  it('“Opening it” after something was opened is the end, and so is what it says about a big task', async () => {
+    await write('open settings')
+    expect(line.on.promises?.('Opening the settings.')).toBe(true)
+    line.press('Settings')
+    await after(500)
+    expect(line.on.promises?.('Opening the settings.')).toBe(false)
+  })
+})
+
+describe('what belongs to the phone itself', () => {
+  let times: Record<string, unknown>[]
+  beforeEach(async () => {
+    control.ended('')
+    program = new Program()
+    times = []
+    Object.assign(program, { whole: true, device: 'phone', times: (t: Record<string, unknown>) => times.push(t) })
+    control = new VoiceControl(program, (on) => (line = new Line(on)))
+    control.start()
+    await after(3_000)
+  })
+  const device = (what: string, value = '') => line.does({ do: 'device', what, value })
+
+  it('is asked at once, and Gemini gets the answer without all that is on the screen', async () => {
+    await write('How full is the battery?')
+    device('battery')
+    await after(300)
+    expect(program.asks).toEqual([{ what: 'battery' }])
+    expect(line.last()).toMatchObject({ how: 'answer', text: expect.stringMatching(/^The battery is at 80 percent, and it is not charging\./) })
+    expect(line.last()?.text).not.toContain('SCREEN')
+    expect(state()).toMatchObject({ kind: 'working', done: ['battery 80%'] })
+    line.on.onDone('80 percent.')
+    expect(state()).toMatchObject({ kind: 'done', said: '80 percent.' })
+  })
+
+  it('goes together with other steps, and a page of the settings is waited for and told', async () => {
+    await write('Dark mode off, and the volume at 30')
+    program.facts = { volume: 30 }
+    line.does({ do: 'device', what: 'volume', value: '30' }, { do: 'device', what: 'settings', value: 'display' }, { do: 'press', name: 'turn off Dark mode' })
+    await after(3_000)
+    expect(program.asks).toEqual([{ what: 'volume', to: 30 }, { what: 'settings', to: 'display' }])
+    expect(program.pressed).toEqual(['Dark mode'])
+    expect(state()).toMatchObject({ done: ['volume 30', 'opened the settings: display', 'Dark mode (off)'] })
+    expect(line.last()?.text).toMatch(/The volume is 30 of 100 now[^]*settings are open at the page “display”[^]*SCREEN/)
+  })
+
+  it('what makes no sense, or cannot be done, is told with another way', async () => {
+    await write('Set a timer')
+    device('timer')
+    await after(300)
+    expect(program.asks).toEqual([])
+    expect(line.last()?.text).toContain('If the person did not say how long, ask them.')
+    program.refuses = [{ ok: false, why: 'missing', text: VOICE_TEXT.notDevice, told: 'Go another way.' }]
+    device('flashlight', 'on')
+    await after(300)
+    expect(line.last()?.text).toContain('Go another way.')
+    // It came back without what was asked for.
+    program.facts = {}
+    device('battery')
+    await after(300)
+    expect(line.last()?.text).toContain('Go the way through the settings instead.')
+  })
+
+  it('is written down in numbers: the voice, the tokens, and what came after the end', async () => {
+    await write('How full is the battery?')
+    line.used = 1_000
+    device('battery')
+    await after(300)
+    line.on.onSpeaks()
+    line.on.onSound?.(new Uint8Array(4_800))
+    await after(100)
+    line.on.onDone('80 percent.')
+    expect(times).toEqual([])
+    line.on.onSound?.(new Uint8Array(9_600))
+    // Google tells how many tokens that was when all of it would have been heard.
+    await after(2_900)
+    expect(times).toEqual([])
+    line.used = 1_500
+    await after(400)
+    expect(times).toMatchObject([{ tokens: 1_500, voice: expect.any(Number), talked: 300, late: 1, device: 1, empty: 0, promised: 0, more: false, skill: null, out: 'done' }])
+    expect(times[0]).not.toHaveProperty('used')
+    expect(times[0]?.['end']).toBeLessThan(1_000)
+    // The next one is counted from there, and one that goes on is one line and not two.
+    await write('And the storage?')
+    line.on.onDone('Let me see, of course.')
+    line.on.onSteps({ id: 'late', steps: [{ do: 'device', what: 'storage', value: '' }], more: true })
+    await after(300)
+    line.on.onDone('41 GB.')
+    control.ended('')
+    expect(times).toHaveLength(2)
+    expect(times[1]).toMatchObject({ tokens: 0, more: true })
   })
 })

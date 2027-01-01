@@ -16,7 +16,7 @@ export function Field({
   const id = useId()
   return (
     <div className={cn('space-y-1.5', className)}>
-      <label htmlFor={id} className="block text-[13px] text-ink-muted">
+      <label htmlFor={id} className="block text-sm text-ink-muted">
         {label}
       </label>
       {children(id)}
@@ -30,7 +30,7 @@ export function SelectField({ className, children, ...props }: SelectHTMLAttribu
     <div className="relative">
       <select
         className={cn(
-          'h-10 w-full appearance-none rounded-control border border-edge bg-field pr-9 pl-3 text-sm text-ink',
+          'h-10 w-full appearance-none rounded-control border border-edge bg-field pr-9 pl-3 text-base text-ink',
           'transition-colors focus:border-accent-edge focus:outline-none',
           className
         )}
@@ -47,7 +47,7 @@ export function TextArea({ className, ...props }: TextareaHTMLAttributes<HTMLTex
   return (
     <textarea
       className={cn(
-        'selectable w-full resize-none rounded-control border border-edge bg-field px-3 py-2.5 text-sm leading-relaxed text-ink placeholder:text-ink-faint',
+        'selectable w-full resize-none rounded-control border border-edge bg-field px-3 py-2.5 text-base leading-relaxed text-ink placeholder:text-ink-faint',
         'transition-colors focus:border-accent-edge focus:outline-none',
         className
       )}

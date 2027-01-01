@@ -4,6 +4,21 @@
  * Light values come from the light kit, with the inner chat area proposed in softer tones.
  * Brand palette: #1F306E #553772 #8F3B76 #C7417B #F5487F
  */
+/*
+ * The only text sizes there are. In classes they are text-xs to text-4xl (index.css), in stylesheets var(--fs-xs) and so on;
+ * the phone page has the same (phone/src/styles.css). src/shared/text-sizes.test.ts keeps others out.
+ */
+:root {
+  --fs-xs: 12px; /* labels, times, badges */
+  --fs-sm: 13px; /* explanations and lists */
+  --fs-base: 14px; /* everything one presses or fills in */
+  --fs-lg: 16px; /* reading and writing, headings of cards */
+  --fs-xl: 20px; /* titles */
+  --fs-2xl: 28px; /* the heading of a screen */
+  --fs-3xl: 40px; /* the first and the last page of the setup, a picture made of letters */
+  --fs-4xl: 54px; /* the greeting, and nothing else */
+}
+
 :root,
 [data-theme='dark'] {
   color-scheme: dark;

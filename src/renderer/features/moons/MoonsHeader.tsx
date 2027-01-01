@@ -32,7 +32,7 @@ export function MoonsHeader({ session, child, moons }: { session: Session; child
         <button
           type="button"
           aria-label={working ? `${names}. ${working.name} is working. Models` : `${names}. Models`}
-          className="flex h-7 shrink-0 items-center gap-2 rounded-lg border border-edge-strong bg-pill px-2.5 text-[13px] text-ink-soft transition-colors hover:bg-raised-2 hover:text-ink data-[state=open]:bg-raised-2 data-[state=open]:text-ink"
+          className="flex h-7 shrink-0 items-center gap-2 rounded-lg border border-edge-strong bg-pill px-2.5 text-sm text-ink-soft transition-colors hover:bg-raised-2 hover:text-ink data-[state=open]:bg-raised-2 data-[state=open]:text-ink"
         >
           <span className="flex items-center gap-1" aria-hidden>
             {looks.map((l) => (
